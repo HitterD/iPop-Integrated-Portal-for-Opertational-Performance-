@@ -225,6 +225,8 @@ public class ProjectTaskDrawerTests
         foreach (var f in new[] { "ProjectKanbanBoard.razor", "ProjectTableView.razor", "ProjectTaskDrawer.razor" })
         {
             var src = RepoFile("src/IPop.Web/Components/Projects/" + f);
+            // The Table's code-behind moved into partial files in theme B1.
+            if (f == "ProjectTableView.razor") src += RepoFile("src/IPop.Web/Components/Projects/ProjectTableView.cs");
             Assert.Contains("ipop.menuSync", src);
             Assert.Contains("CloseMenuFromJs", src);
         }

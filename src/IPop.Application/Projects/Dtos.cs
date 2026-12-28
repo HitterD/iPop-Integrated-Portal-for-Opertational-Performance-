@@ -3,7 +3,9 @@ namespace IPop.Application.Projects;
 // Project DTOs
 public record CreateProjectRequest(string Name, string? Description, int Year, Guid OwnerId,
     DateTime? StartDate, DateTime? Deadline, string? Risk, string? Obstacle, string? OwnerNik = null, string? Color = null,
-    string? Goal = null);
+    string? Goal = null,
+    /// Blank projects only: start from this status set (a built-in, or a team set the creator may use). null = Standard.
+    Guid? StatusSetId = null);
 
 public record UpdateProjectRequest(string? Name, string? Description, int? Year, Guid? OwnerId,
     DateTime? StartDate, DateTime? Deadline, string? Status, string? Risk, string? Obstacle, string? OwnerNik = null, string? Color = null,
@@ -11,7 +13,7 @@ public record UpdateProjectRequest(string? Name, string? Description, int? Year,
     string? Health = null);
 
 public record ProjectDto(Guid Id, string Name, string? Description, int Year, Guid OwnerId,
-    string OwnerName, string OwnerNik, DateTime? StartDate, DateTime? Deadline,
+    string OwnerName, string? OwnerNik, DateTime? StartDate, DateTime? Deadline,
     string Status, int Progress, string? Risk, string? Obstacle, bool IsActive,
     int MemberCount, int TaskCount, int TodoCount, int DoingCount, int ReviewCount, int DoneCount,
     DateTime CreatedAt, DateTime UpdatedAt, string? Color = null,
@@ -35,10 +37,12 @@ public record DeleteGroupResultDto(bool Success, DeletedProjectGroupDto? Deleted
 // Project Member DTOs
 public record SetProjectMemberRoleRequest(string Role);
 public record AddProjectMemberRequest(Guid UserId, string Role, string? Nik = null);
-public record ProjectMemberDto(Guid UserId, string Nik, string Name, string Role, DateTime JoinedAt);
+/// Nik: legacy, admins only (the API clears it for everyone else except the caller's own row).
+public record ProjectMemberDto(Guid UserId, string? Nik, string Name, string Role, DateTime JoinedAt);
 
-/// "Add people" dialog row: who can be added to a project. Nik is the photo key only (never shown).
-public record ProjectPersonDto(Guid UserId, string Nik, string Name, string? Department);
+/// "Add people" dialog row: who can be added to a project. Email and Site tell two people with the same
+/// name apart. Nik is legacy (admins only, cleared for everyone else by the API); UserId is the key.
+public record ProjectPersonDto(Guid UserId, string? Nik, string Name, string? Department, string? Email = null, string? Site = null);
 
 // Task DTOs
 public record CreateTaskRequest(Guid ProjectId, Guid? ParentTaskId, string Title, string? Description,
@@ -84,7 +88,7 @@ public record TaskLinkRequest(Guid DependsOnTaskId, string LinkType = "FS", int 
 /// DependsOn = all finish-to-start, lag 0 (legacy). When Links is not null it wins.
 public record SetTaskDependenciesRequest(IReadOnlyList<Guid> DependsOn, IReadOnlyList<TaskLinkRequest>? Links = null);
 
-public record ProjectTaskAssigneeDto(Guid UserId, string Nik, string Name, string? Role, DateTime AssignedAt);
+public record ProjectTaskAssigneeDto(Guid UserId, string? Nik, string Name, string? Role, DateTime AssignedAt);
 
 // Kanban / List / Timeline DTOs
 // Review is the fourth lane the v6 mockup shows between In Progress and Done.
@@ -222,8 +226,10 @@ public record BulkSkippedDto(Guid Id, string Reason);
 public record BulkTaskResultDto(bool Success, int Updated, IReadOnlyList<BulkSkippedDto> Skipped, Guid? BatchId, string? Error);
 
 public record ProjectSavedViewDto(Guid Id, Guid ProjectId, Guid OwnerId, string OwnerName, string Name,
-    bool IsShared, string StateJson, int SortOrder, bool IsMine);
-public record SaveProjectViewRequest(string Name, string StateJson, bool IsShared = false);
+    bool IsShared, string StateJson, int SortOrder, bool IsMine, bool IsDefault = false);
+/// MakeDefault: true = this becomes the caller's default view of the project, false = it stops being, null = unchanged.
+public record SaveProjectViewRequest(string Name, string StateJson, bool IsShared = false, bool? MakeDefault = null);
+public record SetDefaultViewRequest(Guid? ViewId);
 public record SavedViewResultDto(bool Success, ProjectSavedViewDto? View, string? Error);
 
 public record CalendarTaskDto(Guid Id, Guid? ParentTaskId, string Title, string Status, string? Priority,
@@ -236,3 +242,6 @@ public record TaskResultDto(bool Success, ProjectTaskDto? Task, string? Error);
 public record MemberResultDto(bool Success, string? Error);
 
 public record PagedResult<T>(IReadOnlyList<T> Items, int TotalCount, int Page, int PageSize);
+
+/// The full, ordered list of a task's checklist (subtask) ids.
+public record ReorderSubtasksRequest(IReadOnlyList<Guid> Ids);

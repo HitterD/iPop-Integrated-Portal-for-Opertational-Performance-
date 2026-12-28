@@ -11,6 +11,9 @@ namespace IPop.Tests;
 /// chat group), invitees always see the meeting, and Find a time suggests slots free for everyone.
 public class CalendarSharingTests
 {
+    /// A caller that asked with NIKs gets lanes and blocks named by those NIKs (the endpoints echo the key they were given).
+    internal static Dictionary<Guid, string> NikKeys(params User[] users) => users.ToDictionary(u => u.Id, u => u.Nik);
+
     private static DateTime Day(int offset) => DateTime.SpecifyKind(DateTime.UtcNow.Date.AddDays(offset), DateTimeKind.Utc);
     private static readonly TimeZoneInfo Wib = TimeZoneInfo.CreateCustomTimeZone("WIB", TimeSpan.FromHours(7), "WIB", "WIB");
 
@@ -43,7 +46,7 @@ public class CalendarSharingTests
 
         var items = await BuildPeopleAsync(t.Db, viewer.Id, [owner.Id], Day(1), Day(4), default);
         Assert.Equal(3, items.Count);
-        Assert.All(items, i => { Assert.Equal("S1", i.Nik); Assert.Null(i.Title); Assert.Null(i.Location); });
+        Assert.All(items, i => { Assert.Equal(owner.Id, i.UserId); Assert.Null(i.Nik); Assert.Null(i.Title); Assert.Null(i.Location); });
         Assert.Equal(["busy", "busy", "private"], items.Select(i => i.Visibility));
     }
 
@@ -147,11 +150,36 @@ public class CalendarSharingTests
         await AddOtherAsync(t.Db, a.Id, "S1", default);
         await AddOtherAsync(t.Db, b.Id, "S1", default);
         await CalendarDelegateEndpoints.GrantAsync(t.Db, null, null, owner.Id, "S3", DelegateLevel.View, owner.Id, default);
-        Assert.Equal(["S2"], (await CalendarGroupShareEndpoints.FollowersWithoutAccessAsync(t.Db, owner.Id, default)).Select(f => f.Nik));
+        var offered = await CalendarGroupShareEndpoints.FollowersWithoutAccessAsync(t.Db, owner.Id, default);
+        Assert.Equal([a.Id], offered.Select(f => f.UserId));
+        Assert.All(offered, f => Assert.Null(f.Nik));   // NIK is admin-only
+        Assert.Equal(["S2"], (await CalendarGroupShareEndpoints.FollowersWithoutAccessAsync(t.Db, owner.Id, default, admin: true)).Select(f => f.Nik));
 
         Assert.False((await LoadSettingsAsync(t.Db, owner.Id, default)).SharingIntroSeen);
         await SaveSettingsAsync(t.Db, owner.Id, new SettingsDto(true, true, true), default);
         Assert.True((await LoadSettingsAsync(t.Db, owner.Id, default)).SharingIntroSeen);
+    }
+
+    [Fact]
+    public async Task All_followers_lists_granted_ones_with_their_level_while_the_intro_list_stays_unchanged()
+    {
+        using var t = new TestDb();
+        var owner = t.AddUser("S1"); var a = t.AddUser("S2"); var b = t.AddUser("S3"); t.AddUser("S4");
+        await AddOtherAsync(t.Db, a.Id, "S1", default);
+        await AddOtherAsync(t.Db, b.Id, "S1", default);
+        await CalendarDelegateEndpoints.GrantAsync(t.Db, null, null, owner.Id, "S3", DelegateLevel.View, owner.Id, default);
+        var all = await CalendarGroupShareEndpoints.AllFollowersAsync(t.Db, owner.Id, default);
+        Assert.Equal([a.Id, b.Id], all.Select(f => f.UserId));
+        Assert.All(all, f => Assert.Null(f.Nik));   // NIK is admin-only
+        Assert.Null(all.Single(f => f.UserId == a.Id).Level);
+        Assert.Equal(DelegateLevel.View, all.Single(f => f.UserId == b.Id).Level);
+        // the one-time card still offers only the follower without access
+        var offered = await CalendarGroupShareEndpoints.FollowersWithoutAccessAsync(t.Db, owner.Id, default);
+        Assert.Equal([a.Id], offered.Select(f => f.UserId));
+        Assert.All(offered, f => Assert.Null(f.Nik));   // NIK is admin-only
+        Assert.Equal(["S2"], (await CalendarGroupShareEndpoints.FollowersWithoutAccessAsync(t.Db, owner.Id, default, admin: true)).Select(f => f.Nik));
+        // only the caller's own followers
+        Assert.Empty(await CalendarGroupShareEndpoints.AllFollowersAsync(t.Db, a.Id, default));
     }
 
     [Fact]
@@ -216,7 +244,7 @@ public class CalendarSharingTests
     public async Task Other_calendars_list_assigns_colours_and_rejects_self_and_unknown()
     {
         using var t = new TestDb();
-        var me = t.AddUser("S1"); t.AddUser("S2"); t.AddUser("S3");
+        var me = t.AddUser("S1"); var s2 = t.AddUser("S2"); var s3 = t.AddUser("S3");
         Assert.Equal(AddOtherResult.Self, await AddOtherAsync(t.Db, me.Id, "S1", default));
         Assert.Equal(AddOtherResult.NotFound, await AddOtherAsync(t.Db, me.Id, "nobody", default));
         Assert.Equal(AddOtherResult.Added, await AddOtherAsync(t.Db, me.Id, "S2", default));
@@ -224,7 +252,9 @@ public class CalendarSharingTests
         Assert.Equal(AddOtherResult.Added, await AddOtherAsync(t.Db, me.Id, "S2", default));   // idempotent
 
         var list = await ListOthersAsync(t.Db, me.Id, default);
-        Assert.Equal(["S2", "S3"], list.Select(o => o.Nik));
+        Assert.Equal([s2.Id, s3.Id], list.Select(o => o.UserId));
+        Assert.All(list, o => Assert.Null(o.Nik));   // a non-admin never gets the NIK
+        Assert.Equal(["S2", "S3"], (await ListOthersAsync(t.Db, me.Id, default, admin: true)).Select(o => o.Nik));
         Assert.Equal(["a", "b"], list.Select(o => o.Color));
     }
 
@@ -289,13 +319,73 @@ public class CalendarSharingTests
         var m = await Event(t, me.Id, "Ours", start, attendees: [other.Id]);
         await Event(t, other.Id, "Theirs", start.AddHours(2));
 
-        var fb = await BuildFreeBusyAsync(t.Db, me.Id, [other.Id, me.Id], Day(5), Day(6), 60, Wib, Day(0), default);
+        var fb = await BuildFreeBusyAsync(t.Db, me.Id, [other.Id, me.Id], Day(5), Day(6), 60, Wib, Day(0), default, null, NikKeys(me, other));
         Assert.Equal(["S1", "S2"], fb.Lanes.Select(l => l.Nik));
         Assert.Equal(2, fb.Lanes[1].Blocks.Count);
         Assert.True(fb.Lanes[1].Blocks.Single(b => b.StartAt == start).Tentative);
 
-        var editing = await BuildFreeBusyAsync(t.Db, me.Id, [other.Id, me.Id], Day(5), Day(6), 60, Wib, Day(0), default, m.MeetingId);
+        var editing = await BuildFreeBusyAsync(t.Db, me.Id, [other.Id, me.Id], Day(5), Day(6), 60, Wib, Day(0), default, m.MeetingId, NikKeys(me, other));
         Assert.Empty(editing.Lanes[0].Blocks);
         Assert.Single(editing.Lanes[1].Blocks);
+    }
+    /// A "Show as Free" mirror (CalendarEvent.IsFree, e.g. a Google holiday calendar) as the sync writes it.
+    private static CalendarEvent Free(TestDb t, Guid owner, string title, DateTime start, DateTime end, bool allDay = false)
+    {
+        var e = new CalendarEvent
+        {
+            Id = Guid.NewGuid(), OwnerId = owner, Title = title, StartAt = start, EndAt = end, AllDay = allDay, IsFree = true,
+            Visibility = CalendarVisibility.Public, Source = CalendarSources.Google, ExternalId = "cal:" + Guid.NewGuid(),
+            ExternalCalendarName = "Holidays in Indonesia", CreatedAt = DateTime.UtcNow,
+        };
+        t.Db.CalendarEvents.Add(e);
+        t.Db.SaveChanges();
+        return e;
+    }
+
+    /// First weekday (in WIB) at least five days ahead, as its UTC midnight.
+    private static DateTime Weekday()
+    {
+        for (var n = 5; ; n++)
+            if (Day(n).DayOfWeek is not (DayOfWeek.Saturday or DayOfWeek.Sunday)) return Day(n);
+    }
+
+    [Fact]
+    public async Task Show_as_free_events_never_make_the_owner_busy_for_anyone()
+    {
+        using var t = new TestDb();
+        var owner = t.AddUser("S1"); var viewer = t.AddUser("S2");
+        var now = DateTime.UtcNow;
+        var day = Weekday();
+        // Public detail granted on purpose: even then a free event is not a block.
+        await CalendarDelegateEndpoints.GrantAsync(t.Db, null, null, owner.Id, "S2", DelegateLevel.Titles, owner.Id, default);
+        Free(t, owner.Id, "Christmas Day", day, day.AddDays(1), allDay: true);
+        Free(t, owner.Id, "Gym (free)", day.AddHours(1), day.AddHours(3));          // 08:00–10:00 WIB
+        Free(t, owner.Id, "Out of office? no, free", now.AddMinutes(-30), now.AddMinutes(30));
+        await Event(t, owner.Id, "Dentist", day.AddHours(6));                          // 13:00 WIB, busy
+
+        // /calendar/person/{nik} overlay and "My calendar as they see it": only the busy event.
+        var people = await BuildPeopleAsync(t.Db, viewer.Id, [owner.Id], day.AddHours(-7), day.AddHours(17), default);
+        Assert.Equal("Dentist", Assert.Single(people).Title);
+        var preview = await BuildPreviewAsync(t.Db, owner.Id, DelegateLevel.Titles, day.AddHours(-7), day.AddHours(17), default);
+        Assert.Equal("Dentist", Assert.Single(preview).YourTitle);
+
+        // Find a time: one busy block on the lane, and the 08:00 WIB slot (under the free event) is suggested.
+        var fb = await BuildFreeBusyAsync(t.Db, viewer.Id, [owner.Id, viewer.Id], day.AddHours(-7), day.AddHours(17), 60, Wib, Day(0), default, null, NikKeys(owner, viewer));
+        var lane = Assert.Single(fb.Lanes, l => l.Nik == "S1");
+        Assert.Equal(day.AddHours(6), Assert.Single(lane.Blocks).StartAt);
+        Assert.Contains(day.AddHours(1), fb.Suggestions);
+        Assert.DoesNotContain(day.AddHours(6), fb.Suggestions);
+
+        // Free now: person card and People search both say free while only a free event is running.
+        var p = await LoadPersonAsync(t.Db, viewer.Id, "S1", default);
+        Assert.Null(p!.NowBusyUntil);
+        var hit = Assert.Single(await new IPop.Infrastructure.Search.SearchService(t.Verify()).SearchAsync(viewer.Id, "User S1", default),
+            r => r.Group == "People");
+        Assert.Equal("free", hit.Status);
+
+        // A busy (opaque) event at the same moment still counts.
+        Assert.Equal(SaveResult.Ok, (await CreateEventAsync(t.Db, owner.Id,
+            new SaveEventRequest("Call", now.AddMinutes(-10), now.AddMinutes(50)), default)).Item1);
+        Assert.NotNull((await LoadPersonAsync(t.Db, viewer.Id, "S1", default))!.NowBusyUntil);
     }
 }

@@ -67,7 +67,8 @@ public class InvitePickerTests
 
         var s = await SuggestionsAsync(t.Db, me.Id, DateTime.UtcNow, default);
         Assert.Equal(["Ani", "Budi", "Citra"], s.Frequent.Select(p => p.Name));
-        Assert.Equal(["S2", "S3", "S4"], s.Frequent.Select(p => p.Key));
+        // Key = the user id, never the NIK (office rule: NIK is admin-only).
+        Assert.Equal([a.Id.ToString(), b.Id.ToString(), c.Id.ToString()], s.Frequent.Select(p => p.Key));
     }
 
     [Fact]

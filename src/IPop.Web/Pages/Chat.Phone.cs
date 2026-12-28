@@ -31,8 +31,8 @@ public partial class Chat
         if (ChatSvc.ActiveRoom is null) return Task.CompletedTask;
         CloseDetail();
         if (ChatSvc.ActiveRoom.Type == "group") return StartGroupCall();
-        var other = ChatSvc.ActiveRoom.Members.FirstOrDefault(m => m.Nik != GetCurrentUserNik());
-        return other is null ? Task.CompletedTask : StartCallWith(other.Nik);
+        var other = ChatSvc.ActiveRoom.Members.FirstOrDefault(m => m.UserId != GetCurrentUserId());
+        return other is null ? Task.CompletedTask : StartCallWith(other.UserId);
     }
 
     /// CH3: ph-kit.js long-press on a bubble (450 ms, no movement).

@@ -33,7 +33,7 @@
                         <span class="mrr-stk">
                             @foreach (var f in sum.Faces)
                             {
-                                <PersonAvatar Nik="@f.UserKey" Name="@MailReceiptView.TitleCase(f.Name)" Photo="@PhotoUrl(f.PhotoId)" Size="18" Decorative="true" />
+                                <PersonAvatar UserId="@MailReceiptView.UserId(f.UserKey)" Name="@MailReceiptView.TitleCase(f.Name)" Photo="@PhotoUrl(f.PhotoId)" Size="18" Decorative="true" />
                             }
                         </span>
                     }
@@ -192,7 +192,7 @@
     private RenderFragment Person(MailReceiptPerson p, int size) => __builder =>
     {
         <div class="mrr-pr">
-            <PersonAvatar Nik="@p.UserKey" Name="@MailReceiptView.TitleCase(p.Name)" Photo="@PhotoUrl(p.PhotoId)" Size="size" Decorative="true" />
+            <PersonAvatar UserId="@MailReceiptView.UserId(p.UserKey)" Name="@MailReceiptView.TitleCase(p.Name)" Photo="@PhotoUrl(p.PhotoId)" Size="size" Decorative="true" />
             <span class="mrr-t"><b>@MailReceiptView.DisplayName(p)</b>
                 @if (MailReceiptView.Place(p) is { Length: > 0 } place) { <span>@place</span> }</span>
             @if (p.SeenAt is { } at)

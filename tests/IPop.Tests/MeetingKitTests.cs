@@ -25,7 +25,7 @@ public class MeetingKitTests
     [Theory]
     [InlineData("room", "kalosi", "kb r-kalosi", "video", "Kalosi")]
     [InlineData("room", "kapal-api", "kb r-kapal-api", "video", "Kapal Api")]
-    [InlineData("voice", null, "kb k-voice", "headphones", "Voice call")]
+    [InlineData("voice", null, "kb k-voice", "headphones", "Group call")]
     [InlineData("inperson", null, "kb k-person", "map-pin", "In person")]
     public void KindBadge_class_icon_and_label_per_kind(string kind, string? roomKey, string cls, string icon, string label)
     {
@@ -42,7 +42,7 @@ public class MeetingKitTests
     public void KindBadge_unknown_room_falls_back_to_voice_colour_and_null_kind_renders_nothing()
     {
         using var ctx = Context(new Api());
-        var cut = ctx.Render<KindBadge>(p => p.Add(c => c.Kind, "room").Add(c => c.RoomKey, "gayo"));
+        var cut = ctx.Render<KindBadge>(p => p.Add(c => c.Kind, "room").Add(c => c.RoomKey, "bourbon"));
         Assert.Equal("kb k-voice", cut.Find("span.kb").GetAttribute("class"));
         Assert.Equal("Meeting room", cut.Find("span.kb").TextContent.Trim());
         Assert.Empty(cut.FindAll(".sw"));
@@ -61,8 +61,8 @@ public class MeetingKitTests
         var kb = ctx.Render<KindBadge>(p => p.Add(c => c.Kind, "voice").Add(c => c.Compact, true)).Find("span.kb");
         Assert.Contains("compact", kb.GetAttribute("class"));
         Assert.Equal("", kb.TextContent.Trim());
-        Assert.Equal("Voice call", kb.GetAttribute("title"));
-        Assert.Equal("Voice call", kb.GetAttribute("aria-label"));
+        Assert.Equal("Group call", kb.GetAttribute("title"));
+        Assert.Equal("Group call", kb.GetAttribute("aria-label"));
     }
 
     [Fact]
@@ -73,7 +73,7 @@ public class MeetingKitTests
         Assert.Equal("k-event", MeetingKinds.CssClass(null, null));
         Assert.Equal("calendar", MeetingKinds.Icon(null));
         Assert.Equal("Kapal Api", MeetingKinds.RoomName("kapal-api"));
-        Assert.Null(MeetingKinds.RoomName("gayo"));
+        Assert.Null(MeetingKinds.RoomName("bourbon"));
         Assert.Equal("1 h 30 min", MeetingKinds.Duration(TimeSpan.FromMinutes(90)));
         Assert.Equal("40 min", MeetingKinds.Duration(TimeSpan.FromMinutes(40)));
         Assert.Equal("2 h", MeetingKinds.Duration(TimeSpan.FromHours(2)));
@@ -192,7 +192,7 @@ public class MeetingKitTests
         var join = early.Find(".joinbar .bigjoin");
         Assert.True(join.HasAttribute("disabled"));
         Assert.Contains("Join Kalosi", join.TextContent);
-        Assert.Equal("Join opens 10 min before", join.QuerySelector("small")!.TextContent.Trim());
+        Assert.Matches(@"^Join opens at \d{2}:\d{2}$", join.QuerySelector("small")!.TextContent.Trim());
 
         var open = Detail(ctx, Meeting("room", start), start.AddMinutes(-9));
         var link = open.Find("a.bigjoin");
@@ -278,7 +278,7 @@ public class MeetingKitTests
 
         var voice = Detail(ctx, Meeting("voice", DateTime.UtcNow.AddMinutes(-5)), DateTime.UtcNow);
         Assert.Contains("k-voice", voice.Find(".band").GetAttribute("class"));
-        Assert.Equal("Voice call", voice.Find(".band-top .gcap").TextContent.Trim());
+        Assert.Equal("Group call", voice.Find(".band-top .gcap").TextContent.Trim());
         Assert.Equal("Live now", voice.Find(".band-top .gcap.state").TextContent.Trim());
         Assert.Contains("live", voice.Find(".band-top .gcap.state").GetAttribute("class"));
 
@@ -297,7 +297,8 @@ public class MeetingKitTests
         Assert.Empty(attendee.FindAll(".ir .change"));
         Assert.Single(attendee.FindAll(".act.host"));
         Assert.Single(attendee.FindAll(".act.calendar"));
-        Assert.Single(attendee.FindAll(".act.copy"));
+        Assert.Single(attendee.FindAll(".act.invite"));   // a room is shared with its invitation, not with a room address
+        Assert.Empty(attendee.FindAll(".act.copy"));
 
         int edits = 0, cancels = 0, changes = 0, opens = 0;
         var organizer = ctx.Render<MeetingDetail>(p => p
@@ -358,14 +359,14 @@ public class MeetingKitTests
         using var ctx = Context(api, Me);
         var start = DateTime.UtcNow.AddDays(1);
         var invited = Detail(ctx, Meeting("room", start), DateTime.UtcNow);
-        invited.WaitForAssertion(() => Assert.Single(invited.FindAll(".mrt-pw-box")));
+        invited.WaitForAssertion(() => Assert.Single(invited.FindAll(".minv-copy")));
 
         // Someone who opens it through a calendar share but is not on the invite: no box, no request.
         var outsider = Guid.NewGuid();
         var gets = api.MeetingGets;
         var cut = Detail(ctx, Meeting("room", start), DateTime.UtcNow, me: outsider);
         Thread.Sleep(80);
-        Assert.Empty(cut.FindAll(".mrt-pw-box"));
+        Assert.Empty(cut.FindAll(".minv"));
         Assert.Equal(gets, api.MeetingGets);
 
         // Declined: not shown either. Voice: never.
@@ -382,14 +383,17 @@ public class MeetingKitTests
         var mid = Guid.NewGuid();
         var e = new Calendar.EventDetail(Guid.NewGuid(), "Weekly ICT", start, start.AddHours(1), false, "SJA Hall · Toraja", null, "Agenda text", 15,
             null, null, mid, null, "Alphin Host", true,
-            [new Calendar.Person(Host, HostNik, "Alphin Host", "accept"), new Calendar.Person(Me, MeNik, "Bagas Me", "pending")],
-            OwnerNik: HostNik, RecurrenceText: "Weekly on Tuesday", MeetingKind: "room", RoomKey: "toraja");
+            [new Calendar.Person(Host, null, "Alphin Host", "accept"), new Calendar.Person(Me, MeNik, "Bagas Me", "pending")],
+            RecurrenceText: "Weekly on Tuesday", MeetingKind: "room", RoomKey: "toraja", OwnerId: Host);
         var m = MeetingDetailModel.FromEvent(e, Me);
         Assert.Equal(("room", "toraja", "Agenda text", "Weekly on Tuesday", 15), (m.Kind, m.RoomKey, m.Agenda, m.RepeatText, m.ReminderMinutes));
         Assert.Equal("meeting-" + mid.ToString("N"), m.JoinRoomName);
         Assert.True(m.CanManage);
         Assert.True(m.ShowsPassword);
-        Assert.Equal(HostNik, m.OrganizerKey);
+        // Keyed by user id: a non-admin never holds the organizer's NIK.
+        Assert.Equal(Host.ToString("D"), m.OrganizerKey);
+        Assert.Equal(Host, m.OrganizerId);
+        Assert.Contains(m.People, p => p.IsOrganizer && p.UserId == Host);
 
         // Old row without a kind: inferred from the place.
         var old = MeetingDetailModel.FromEvent(e with { MeetingKind = null, RoomKey = null, Location = "Online · iPop Meeting" }, Me);
@@ -427,6 +431,8 @@ public class MeetingKitTests
         ctx.Services.AddSingleton(new ConfirmService());
         ctx.Services.AddSingleton<PeopleLinks>();
         ctx.Services.AddScoped<PhotoViewerState>();
+        ctx.Services.AddScoped<MailComposerHost>();
+        ctx.Services.AddSingleton(new PhoneState(ctx.JSInterop.JSRuntime));
         return ctx;
     }
 
@@ -439,6 +445,10 @@ public class MeetingKitTests
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
         {
             var seg = request.RequestUri!.AbsolutePath.Split('/');
+            if (seg[^1] == "invitation" && Meetings.ContainsKey(Guid.Parse(seg[^2])))
+                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(
+                    $$"""{"meetingId":"{{seg[^2]}}","meetingCode":"482193706","passcode":"482917","title":"Weekly ICT","roomKey":"kalosi","roomName":"Kalosi","startAt":"2026-12-22T03:00:00Z","endAt":"2026-12-22T04:00:00Z","organizerId":"{{Host}}","organizerName":"Alphin Host","utcOffsetMinutes":420}""",
+                    Encoding.UTF8, "application/json") });
             if (request.Method == HttpMethod.Get && request.RequestUri.AbsolutePath.StartsWith("/api/meetings/") && Guid.TryParse(seg[^1], out var mid))
             {
                 Interlocked.Increment(ref meetingGets);

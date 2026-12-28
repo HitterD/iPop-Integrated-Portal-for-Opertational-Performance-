@@ -11,7 +11,7 @@ namespace IPop.Tests;
 /// skeleton up or showing a false "empty". Failures keep what is already on screen, never move
 /// the paging cursor, and 403/404 drop cached data for a room the user can no longer see.
 /// Stale answers (a superseded open or retry) never paint over the current room.
-public class ChatRoomLoadingTests
+public partial class ChatRoomLoadingTests
 {
     // ── Scripted HTTP: first matching rule answers; a rule can hold its response on a gate ──
 

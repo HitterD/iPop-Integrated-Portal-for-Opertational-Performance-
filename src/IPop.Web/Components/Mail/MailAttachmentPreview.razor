@@ -1,0 +1,182 @@
+@inject IJSRuntime JS
+@inject AuthState Auth
+@inject HttpClient Http
+@inject MediaStream Media
+@implements IAsyncDisposable
+@using IPop.Web.Services
+
+@* The attachment viewer (reading pane cards, composer chips): image / PDF / video / text in an overlay with zoom,
+   previous / next, Open in new tab and Download; other types download. The endpoints need a bearer token, so files
+   are fetched through ipop.authBlob2 into blob: URLs (owned and revoked here). Pending uploads and drafts use the
+   same endpoints: the uploader may read their own. Open it with OpenAsync(list, start). *@
+@if (current is not null)
+{
+    var kind = MailAttachmentKinds.KindOf(current);
+    <div class="mail-preview-overlay" role="dialog" aria-modal="true" aria-label="@($"Preview {current.FileName}")" @onclick="Close">
+        <div class="mail-preview-bar" @onclick:stopPropagation>
+            <i data-lucide="@MailAttachmentKinds.Icon(kind)"></i>
+            <span class="name">@current.FileName</span>
+            <span class="size">@MailAttachmentKinds.HumanSize(current.FileSize)</span>
+            <span style="flex:1"></span>
+            @if (kind is "image" or "pdf")
+            {
+                <span class="mail-preview-zoom">
+                    <button type="button" class="icon-btn" title="Zoom out" aria-label="Zoom out" disabled="@(zoom <= 50)" @onclick="() => Zoom(-25)"><i data-lucide="zoom-out"></i></button>
+                    <span>@zoom%</span>
+                    <button type="button" class="icon-btn" title="Zoom in" aria-label="Zoom in" disabled="@(zoom >= 300)" @onclick="() => Zoom(25)"><i data-lucide="zoom-in"></i></button>
+                </span>
+            }
+            @if (items.Count > 1)
+            {
+                <button type="button" class="icon-btn" title="Previous" aria-label="Previous attachment" @onclick="() => Step(-1)"><i data-lucide="chevron-left"></i></button>
+                <span class="mail-preview-pos">@(items.IndexOf(current) + 1) / @items.Count</span>
+                <button type="button" class="icon-btn" title="Next" aria-label="Next attachment" @onclick="() => Step(1)"><i data-lucide="chevron-right"></i></button>
+            }
+            <button type="button" class="btn-sm surface" disabled="@(url is null)" @onclick="OpenInTab"><i data-lucide="external-link"></i> Open in new tab</button>
+            <button type="button" class="btn-sm surface" @onclick="() => DownloadAsync(current)"><i data-lucide="download"></i> Download</button>
+            <button type="button" class="icon-btn" title="Close (Esc)" aria-label="Close preview" @onclick="Close"><i data-lucide="x"></i></button>
+        </div>
+        <div class="mail-preview-stage" @onclick:stopPropagation>
+            @if (url is null)
+            {
+                <div class="mail-preview-msg">@(failed ? (kind == "video" ? MediaStream.Explain(reason) : "Preview unavailable. Use Download instead.") : kind == "video" ? "Preparing video…" : "Loading preview…")</div>
+            }
+            else if (kind == "image")
+            {
+                <div class="mail-preview-zoomwrap"><img src="@url" alt="@current.FileName" style="@(zoom == 100 ? null : $"width:{zoom}%;max-width:none;max-height:none")" /></div>
+            }
+            else if (kind == "video")
+            {
+                @* Streamed with Range requests: plays while it loads; Download stays in the bar above. *@
+                <video class="mail-preview-video" src="@url" controls autoplay playsinline
+                       @onerror="() => { Media.Forget(url); url = null; reason = null; failed = true; }"></video>
+            }
+            else
+            {
+                <iframe src="@(kind == "pdf" && zoom != 100 ? $"{url}#zoom={zoom}" : url)" title="@current.FileName"></iframe>
+            }
+        </div>
+    </div>
+}
+
+@code {
+    private List<MailAttachment> items = [];
+    private MailAttachment? current;
+    private string? url;
+    private bool failed;
+    private string? reason;
+    private int zoom = 100;
+    private readonly List<string> blobs = [];
+    private DotNetObjectReference<MailAttachmentPreview>? selfRef;
+
+    public bool IsOpen => current is not null;
+
+    protected override Task OnAfterRenderAsync(bool firstRender) => current is null ? Task.CompletedTask : JS.InvokeVoidAsync("ipop.icons").AsTask();
+
+    /// Shows `start` (and lets the person page through `list`); a type that cannot preview downloads instead.
+    public async Task OpenAsync(IReadOnlyList<MailAttachment> list, MailAttachment start)
+    {
+        items = list.ToList();
+        if (!MailAttachmentKinds.CanPreview(MailAttachmentKinds.KindOf(start))) { await DownloadAsync(start); return; }
+        await ShowAsync(start);
+    }
+
+    private async Task ShowAsync(MailAttachment a)
+    {
+        current = a;
+        zoom = 100;
+        Release(url);
+        url = null;
+        failed = false;
+        reason = null;
+        StateHasChanged();
+        var kind = MailAttachmentKinds.KindOf(a);
+        string? found;
+        if (kind == "video")
+        {
+            // A NAS attachment is copied to the server first: keep "Preparing video…" until it can stream.
+            found = await Media.MailAsync(a.Id);
+            var why = found is null ? Media.LastError ?? "server" : await Media.WhenReadyAsync(found, () => current?.Id == a.Id);
+            if (why is not null) { reason = why; found = null; }
+        }
+        // PDFs open from a URL that ends in the file name, so the viewer and its "Save" show the real name.
+        else if (kind == "pdf") found = await Media.ViewMailAsync(a.Id) ?? await FetchBlob($"/api/mail/attachments/{a.Id}/download?inline=true");
+        else found = await FetchBlob($"/api/mail/attachments/{a.Id}/download?inline=true");
+        if (current?.Id != a.Id) { Release(found); return; }
+        url = found;
+        failed = found is null;
+        selfRef ??= DotNetObjectReference.Create(this);
+        await JS.InvokeVoidAsync("ipop.mailPreviewKeys", selfRef);
+        StateHasChanged();
+    }
+
+    private async Task Step(int delta)
+    {
+        if (current is null || items.Count < 2) return;
+        await ShowAsync(items[(items.IndexOf(current) + delta + items.Count) % items.Count]);
+    }
+
+    private void Zoom(int delta) => zoom = Math.Clamp(zoom + delta, 50, 300);
+
+    private Task OpenInTab() => url is null ? Task.CompletedTask : JS.InvokeVoidAsync("window.open", url, "_blank").AsTask();
+
+    [JSInvokable]
+    public async Task OnPreviewKey(string key)
+    {
+        if (key == "Escape") Close();
+        else if (key == "ArrowLeft") await Step(-1);
+        else if (key == "ArrowRight") await Step(1);
+        StateHasChanged();
+    }
+
+    public void Close()
+    {
+        current = null;
+        Release(url);
+        url = null;
+        _ = JS.InvokeVoidAsync("ipop.mailPreviewKeys", null).AsTask().ContinueWith(_ => { });
+    }
+
+    public async Task DownloadAsync(MailAttachment a)
+    {
+        var target = new Uri(Http.BaseAddress!, $"/api/mail/attachments/{a.Id}/download").ToString();
+        await JS.InvokeVoidAsync("ipop.authDownload", target, Auth.AccessToken, a.FileName);
+    }
+
+    private sealed class BlobResult { public string? Url { get; set; } public int Status { get; set; } }
+
+    private async Task<string?> FetchBlob(string path)
+    {
+        try
+        {
+            var full = new Uri(Http.BaseAddress!, path).ToString();
+            var res = await JS.InvokeAsync<BlobResult?>("ipop.authBlob2", full, Auth.AccessToken);
+            if (res?.Url is null && res?.Status is 401 && await Auth.TryRestoreAsync())
+                res = await JS.InvokeAsync<BlobResult?>("ipop.authBlob2", full, Auth.AccessToken);
+            if (res?.Url is null) return null;
+            blobs.Add(res.Url);
+            return res.Url;
+        }
+        catch { return null; }
+    }
+
+    /// Full-size previews (up to 50 MB each) are freed as soon as they leave the screen.
+    private void Release(string? blob)
+    {
+        if (blob is null || !blobs.Remove(blob)) return;
+        _ = JS.InvokeVoidAsync("ipop.revokeBlob", blob).AsTask().ContinueWith(_ => { });
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        try
+        {
+            await JS.InvokeVoidAsync("ipop.mailPreviewKeys", null);
+            foreach (var u in blobs) await JS.InvokeVoidAsync("ipop.revokeBlob", u);
+        }
+        catch (JSDisconnectedException) { }
+        catch (ObjectDisposedException) { }
+        blobs.Clear();
+        selfRef?.Dispose();
+    }
+}

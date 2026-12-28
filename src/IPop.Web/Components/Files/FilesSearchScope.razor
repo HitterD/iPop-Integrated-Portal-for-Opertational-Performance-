@@ -1,0 +1,47 @@
+@* U-6: where the search looks ("In '2026'" · SPJ · All sites), how many results each site gave, and which sites were not
+   searched and why (their status icon + title, never colour alone). *@
+
+<div class="fx-scope p62-scope" role="group" aria-label="Search in">
+    <span class="lbl">Search in</span>
+    <div class="fx-seg" role="radiogroup" aria-label="Search scope">
+        @if (FolderLabel is not null) { @Seg("folder", FolderLabel) }
+        @Seg("site", SiteLabel)
+        @Seg("all", "All sites")
+    </div>
+    <span class="p62-tallies" aria-live="polite">
+        @foreach (var t in Tallies)
+        {
+            @if (t.Searched)
+            {
+                <span class="p62-tally"><b>@t.Label</b>@if (t.Running) { <i data-lucide="loader-circle" class="nas-spin" aria-label="Searching"></i> }<em>@t.Count</em></span>
+            }
+            else
+            {
+                <span class="p62-tally down" title="@($"{t.Label}: {t.View.Title}, not searched")">
+                    <span class="p62-stat st-@t.View.Tone" aria-hidden="true"><i data-lucide="@t.View.Icon"></i></span>@t.Label not searched
+                </span>
+            }
+        }
+        @if (Running) { <button type="button" class="p62-tally stop" @onclick="OnStop">Stop</button> }
+    </span>
+</div>
+
+@code {
+    /// "In '2026'", or null at a site's top level (there is no folder to search in).
+    [Parameter] public string? FolderLabel { get; set; }
+    [Parameter, EditorRequired] public string SiteLabel { get; set; } = "";
+    /// folder | site | all
+    [Parameter] public string Scope { get; set; } = "folder";
+    [Parameter] public IReadOnlyList<SearchTally> Tallies { get; set; } = [];
+    [Parameter] public bool Running { get; set; }
+    [Parameter] public EventCallback<string> OnScope { get; set; }
+    [Parameter] public EventCallback OnStop { get; set; }
+
+    private string Effective => Scope == "folder" && FolderLabel is null ? "site" : Scope;
+
+    private RenderFragment Seg(string key, string text) => __builder =>
+    {
+        var on = Effective == key;
+        <button type="button" role="radio" aria-checked="@(on ? "true" : "false")" class="@(on ? "on" : "")" title="@text" @onclick="() => OnScope.InvokeAsync(key)">@text</button>
+    };
+}

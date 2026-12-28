@@ -5,8 +5,10 @@ using IPop.Application.Rbac;
 using IPop.Infrastructure.Calendar;
 using IPop.Infrastructure.Rbac;
 using IPop.Application.Dashboard;
+using IPop.Application.Notifications;
 using IPop.Core.Presence;
 using IPop.Infrastructure.Persistence;
+using IPop.Infrastructure.Search;
 using Microsoft.EntityFrameworkCore;
 
 namespace IPop.Infrastructure.Dashboard;
@@ -14,7 +16,7 @@ namespace IPop.Infrastructure.Dashboard;
 /// Aggregates the v6 Dashboard in one call. Every list is capped small — the page is a
 /// summary; each card links through to its module for the full view.
 public sealed class DashboardService(IPopDbContext db, ILiveKitTokenService? liveKit = null, IPermissionEvaluator? permissions = null,
-    DashboardSharedCache? shared = null) : IDashboardService
+    DashboardSharedCache? shared = null, IPop.Infrastructure.Files.SynologySessionCache? nasSessions = null) : IDashboardService
 {
     public async Task<DashboardDto?> GetAsync(Guid userId, CancellationToken ct = default)
     {
@@ -25,10 +27,32 @@ public sealed class DashboardService(IPopDbContext db, ILiveKitTokenService? liv
         finally { await db.Database.CloseConnectionAsync(); }
     }
 
+    /// <summary>
+    /// "n of m connected" counts only sites with a live session or a recent successful call in this API
+    /// process (BIGIS #55 B11), not stored rows. Signed-in sites nobody has opened yet are "not checked".
+    /// </summary>
+    internal DashboardStatusItem NasDashboardStatus(
+        IReadOnlyList<(string Server, bool IsInvalid, string? Username)> rows, Guid userId)
+    {
+        if (rows.Count == 0) return new("Synology NAS", "unknown", "Not connected");
+        var cache = nasSessions ?? new IPop.Infrastructure.Files.SynologySessionCache();
+        var states = rows.Select(r => IPop.Infrastructure.Files.NasSiteStatus
+            .Compute(r.Server, true, r.IsInvalid, r.Username, userId, cache).State).ToList();
+        var connected = states.Count(s => s == IPop.Application.Files.SiteStates.Connected);
+        var notChecked = states.Count(s => s == IPop.Application.Files.SiteStates.Unchecked);
+        var detail = $"{connected} of {rows.Count} connected" + (notChecked > 0 ? $", {notChecked} not checked yet" : "");
+        return new("Synology NAS", states.Any(IPop.Application.Files.SiteStates.NeedsAttention) ? "warn" : "ok", detail);
+    }
+
     private async Task<DashboardDto?> BuildAsync(Guid userId, CancellationToken ct)
     {
         var me = await db.Users.AsNoTracking().FirstOrDefaultAsync(u => u.Id == userId, ct);
         if (me is null) return null;
+
+        // Roles are read once, first: projects, news targeting and the calendar's news part use them, and so does the
+        // NIK rule (only an admin gets a NIK in the lists below).
+        var roles = await db.UserRoles.AsNoTracking().Where(ur => ur.UserId == userId).Select(ur => ur.Role.Name).ToListAsync(ct);
+        var isAdmin = roles.Contains("Admin");
 
         var now = DateTime.UtcNow;
         var tz = ResolveTimeZone(me.TimeZoneId);
@@ -77,7 +101,7 @@ public sealed class DashboardService(IPopDbContext db, ILiveKitTokenService? liv
         }
         var chatUnread = roomIds.Sum(UnreadIn);
 
-        var topRooms = rooms.Take(4).ToList();
+        var topRooms = rooms.Take(8).ToList(); // the page shows 4, and up to 8 on a tall, wide monitor
         var topIds = topRooms.Select(r => r.Id).ToList();
         var lastMsgs = await db.ChatMessages.AsNoTracking()
             .Where(m => topIds.Contains(m.RoomId) && m.ThreadParentId == null && m.Type != "system")
@@ -86,33 +110,32 @@ public sealed class DashboardService(IPopDbContext db, ILiveKitTokenService? liv
             .ToListAsync(ct);
         var dmPeers = await db.ChatRoomMembers.AsNoTracking()
             .Where(m => topIds.Contains(m.RoomId) && m.UserId != userId)
-            .Select(m => new { m.RoomId, m.User.Name, m.User.Nik })
+            .Select(m => new { m.RoomId, m.UserId, m.User.Name, m.User.Nik })
             .ToListAsync(ct);
         var chats = topRooms.Select(r =>
         {
             var last = lastMsgs.FirstOrDefault(m => m.RoomId == r.Id);
             var peer = r.Type == "dm" ? dmPeers.FirstOrDefault(p => p.RoomId == r.Id) : null;
-            var name = r.Type == "dm" ? peer?.Name ?? "Direct message" : r.Name ?? "Group";
-            var text = last is null ? null : last.IsDeleted ? "Message deleted" : Snip(last.Content, 80);
-            return new DashboardChatItem(r.Id, r.Type, name, text, last?.CreatedAt ?? r.LastMessageAt, UnreadIn(r.Id), r.AvatarColor, peer?.Nik);
+            var name = r.Type == "dm" ? peer?.Name ?? "Direct message" : PasscodeMask.Title(r.Name ?? "Group");
+            var text = last is null ? null : last.IsDeleted ? "Message deleted" : ChatSnip(last.Content, 80);
+            return new DashboardChatItem(r.Id, r.Type, name, text, last?.CreatedAt ?? r.LastMessageAt, UnreadIn(r.Id), r.AvatarColor,
+                peer is null ? null : PeopleViewer.Nik(isAdmin, peer.Nik), peer?.UserId);
         }).ToList();
 
         // ── Tasks ──
         var openTasks = await db.ProjectTasks.AsNoTracking()
             .Where(t => t.Status != "done" && !t.IsTemplate && t.Project.IsActive
                 && t.Assignees.Any(a => a.UserId == userId))
-            .Select(t => new { t.Id, t.ProjectId, t.Title, ProjectName = t.Project.Name, t.DueDate })
+            .Select(t => new { t.Id, t.ProjectId, t.Title, ProjectName = t.Project.Name, t.DueDate, t.Status, t.StatusOptionId })
             .ToListAsync(ct);
         var sortedTasks = openTasks.OrderBy(t => t.DueDate ?? DateTime.MaxValue).ThenBy(t => t.Title).ToList();
         bool IsOverdue(DateTime? due) => due is { } d && d.Date < localToday;
         var overdue = sortedTasks.Count(t => IsOverdue(t.DueDate));
         var myTasks = sortedTasks.Take(5)
-            .Select(t => new DashboardTaskItem(t.Id, t.ProjectId, t.Title, t.ProjectName, t.DueDate, IsOverdue(t.DueDate)))
+            .Select(t => new DashboardTaskItem(t.Id, t.ProjectId, t.Title, t.ProjectName, t.DueDate, IsOverdue(t.DueDate), t.Status, t.StatusOptionId))
             .ToList();
 
-        // ── Who I am ── read once; projects, news targeting and the calendar's news part all use these.
-        var roles = await db.UserRoles.AsNoTracking().Where(ur => ur.UserId == userId).Select(ur => ur.Role.Name).ToListAsync(ct);
-        var isAdmin = roles.Contains("Admin");
+        // ── Who I am ── (roles are read at the top of the build)
         var deptCode = me.DepartmentId is null ? null
             : await db.Departments.AsNoTracking().Where(d => d.Id == me.DepartmentId).Select(d => d.Code).FirstOrDefaultAsync(ct);
         var memberOfIds = await db.ProjectMembers.AsNoTracking().Where(pm => pm.UserId == userId).Select(pm => pm.ProjectId).ToListAsync(ct);
@@ -147,8 +170,10 @@ public sealed class DashboardService(IPopDbContext db, ILiveKitTokenService? liv
                 : i.StartAt < dayEndUtc && i.EndAt > dayStartUtc)
             .OrderBy(i => i.AllDay ? 0 : 1).ThenBy(i => i.StartAt).ThenBy(i => i.Title)
             .Select(i => new DashboardAgendaItem(
-                i.Kind switch { "task-overdue" => "task", "ticket-due" => "ticket", "company-holiday" => "holiday", _ => i.Kind },
-                ParseFeedEntityId(i.Id), i.Title, i.Subtitle ?? "Calendar",
+                i.Kind switch { "task-overdue" => "task", "ticket-due" => "ticket", "company-holiday" or "cuti-holiday" => "holiday", _ => i.Kind },
+                ParseFeedEntityId(i.Id), i.Title,
+                // A chat meeting's subtitle is the room name, typed by people.
+                (i.Source == "chat" ? PasscodeMask.Title(i.Subtitle) : i.Subtitle) is { Length: > 0 } sub ? sub : "Calendar",
                 i.AllDay ? null : i.StartAt, i.AllDay ? null : i.EndAt,
                 !i.AllDay && i.EndAt < now,
                 i.Kind == "task-overdue" || (!i.AllDay && (i.Source is "projects" or "tickets") && i.EndAt < now),
@@ -187,7 +212,7 @@ public sealed class DashboardService(IPopDbContext db, ILiveKitTokenService? liv
         // ── Needs your attention ──
         var attention = new List<DashboardAttentionItem>();
         attention.AddRange(ackPending.Select(n => new DashboardAttentionItem("ack",
-            $"Acknowledge “{n.Title}”", "Memo requires your acknowledgement", "Read", $"/news?post={n.Id}")));
+            $"Acknowledge “{n.Title}”", "Memo requires your acknowledgement", "Read", $"/news?post={n.Id}", RefId: n.Id)));
 
         // Two days of my missed calls: the total is counted in SQL and only the newest three rows are read. Loading
         // every row and counting in memory sized the read by how busy the account was, not by what the card shows.
@@ -203,40 +228,52 @@ public sealed class DashboardService(IPopDbContext db, ILiveKitTokenService? liv
         var callers = missedCallIds.Count == 0 ? [] : await db.CallParticipants.AsNoTracking()
             .Where(p => missedCallIds.Contains(p.CallId) && p.UserId != userId)
             .OrderBy(p => p.Id)
-            .Select(p => new { p.CallId, p.User.Name, p.User.Nik })
+            .Select(p => new { p.CallId, p.UserId, p.User.Name, p.User.Nik })
             .ToListAsync(ct);
         attention.AddRange(missedTop
-            .Select(m => new { m.StartedAt, Caller = callers.FirstOrDefault(c => c.CallId == m.CallId) })
+            .Select(m => new { m.CallId, m.StartedAt, Caller = callers.FirstOrDefault(c => c.CallId == m.CallId) })
             .Where(m => m.Caller is not null)
             .Select(m => new DashboardAttentionItem("missed-call",
-                $"Missed call from {m.Caller!.Name}", LocalLabel(m.StartedAt, tz, localToday), "Call back", "/calls", m.Caller.Nik)));
+                $"Missed call from {m.Caller!.Name}", LocalLabel(m.StartedAt, tz, localToday), "Call back", "/calls", PeopleViewer.Nik(isAdmin, m.Caller.Nik), m.Caller.UserId, m.CallId)));
+
+        // Tickets iDesk marked resolved wait for the requester (same rule as TicketsBadgeProvider).
+        var confirmTickets = await db.Tickets.AsNoTracking()
+            .Where(x => x.UserId == userId && x.RemovedAt == null && x.Status == IPop.Application.Tickets.TicketStatus.Resolved)
+            .OrderByDescending(x => x.ResolvedAt ?? x.UpdatedAt)
+            .Take(5)
+            .Select(x => new { x.Id, x.Title, x.Url, At = x.ResolvedAt ?? x.UpdatedAt })
+            .ToListAsync(ct);
+        attention.AddRange(confirmTickets.Select(x => new DashboardAttentionItem("ticket", x.Title,
+            $"ICT marked it fixed · {LocalLabel(x.At, tz, localToday)}", "Confirm", $"/tickets/{x.Id}", RefId: x.Id,
+            ActionUrl: IPop.Infrastructure.Tickets.HttpIdeskClient.PublicLink(x.Url))));
 
         var mentions = await db.ChatMentions.AsNoTracking()
-            .Where(x => x.UserId == userId && x.Message.SenderId != userId && !x.Message.IsDeleted && x.CreatedAt >= now.AddDays(-7))
+            .Where(x => x.UserId == userId && x.Message.SenderId != userId && !x.Message.IsDeleted && x.CreatedAt >= now.AddDays(-7) && x.ReadAt == null)
             .OrderByDescending(x => x.CreatedAt)
             .Take(10)
-            .Select(x => new { x.Message.RoomId, x.Message.CreatedAt, x.Message.Content, Sender = x.Message.Sender.Name, Room = x.Message.Room.Name, x.Message.Room.Type })
+            .Select(x => new { x.MessageId, x.Message.RoomId, x.Message.CreatedAt, x.Message.Content, Sender = x.Message.Sender.Name, Room = x.Message.Room.Name, x.Message.Room.Type })
             .ToListAsync(ct);
         attention.AddRange(mentions
             .Where(x => !(settingsByRoom.TryGetValue(x.RoomId, out var s) && s.LastReadMessageAt is { } lr && x.CreatedAt <= lr))
             .Take(3)
             .Select(x => new DashboardAttentionItem("mention",
-                x.Type == "group" && x.Room is not null ? $"{FirstName(x.Sender)} mentioned you in {x.Room}" : $"{FirstName(x.Sender)} mentioned you",
-                Snip(x.Content, 90) ?? "", "Reply", $"/chat/{x.RoomId}")));
+                x.Type == "group" && x.Room is not null ? $"{FirstName(x.Sender)} mentioned you in {PasscodeMask.Title(x.Room)}" : $"{FirstName(x.Sender)} mentioned you",
+                ChatSnip(x.Content, 90) ?? "", "Reply", $"/chat/{x.RoomId}", RefId: x.MessageId)));
 
         // Notes mentions / comment replies arrive as gateway notifications; unread ones still need a look.
         var noteNotes = await db.NotificationDeliveries.AsNoTracking()
-            .Where(d => d.UserId == userId && d.ReadAt == null && d.CreatedAt >= now.AddDays(-7)
+            .Where(d => d.UserId == userId && d.ReadAt == null && d.DoneAt == null && d.CreatedAt >= now.AddDays(-7)
                 && (d.Request.EventType == "note.mention" || d.Request.EventType == "note.comment"))
             .OrderByDescending(d => d.CreatedAt)
             .Take(3)
-            .Select(d => new { d.Request.Title, d.Request.Body, d.Request.TargetUrl, d.CreatedAt })
+            .Select(d => new { d.Id, d.Request.Title, d.Request.Body, d.Request.TargetUrl, d.CreatedAt })
             .ToListAsync(ct);
-        attention.AddRange(noteNotes.Select(n => new DashboardAttentionItem("note", n.Title,
-            $"Notes · {LocalLabel(n.CreatedAt, tz, localToday)}", "Open", n.TargetUrl ?? "/notes")));
+        // The title carries the page name, typed by people: hidden like the Notifications page's row title.
+        attention.AddRange(noteNotes.Select(n => new DashboardAttentionItem("note", PasscodeMask.Title(n.Title),
+            $"Notes · {LocalLabel(n.CreatedAt, tz, localToday)}", "Open", n.TargetUrl ?? "/notes", RefId: n.Id)));
 
         attention.AddRange(sortedTasks.Where(t => IsOverdue(t.DueDate)).Take(3).Select(t => new DashboardAttentionItem("overdue",
-            $"“{t.Title}” is overdue", $"{t.ProjectName} · due {t.DueDate:dd MMM}", "Open", $"/projects/{t.ProjectId}?task={t.Id}")));
+            $"“{t.Title}” is overdue", $"{t.ProjectName} · due {t.DueDate:dd MMM}", "Open", $"/projects/{t.ProjectId}?task={t.Id}", RefId: t.Id)));
 
         // ── Notes ── pages I visited lately, topped up with ones I own (filtered to live openable access).
         var visitedCandidates = await db.NoteVisits.AsNoTracking()
@@ -276,7 +313,7 @@ public sealed class DashboardService(IPopDbContext db, ILiveKitTokenService? liv
             .ToListAsync(ct);
 
         // ── Team online ──
-        var online = await OnlineListAsync(userId, now, ct);
+        var online = await OnlineListAsync(userId, isAdmin, now, ct);
 
         // ── System status ── admins only: HRIS/mail/NAS health is operational detail, not for every employee
         // (the page already hid it, but the API sent it to everyone).
@@ -295,11 +332,8 @@ public sealed class DashboardService(IPopDbContext db, ILiveKitTokenService? liv
                 ? new("HRIS sync", "unknown", "No runs yet")
                 : new("HRIS sync", system.HrisSucceeded ? "ok" : "warn", "Last run " + LocalLabel(hrisAt, tz, localToday)));
             var nas = await db.SynologyCredentials.AsNoTracking().Where(c => c.UserId == userId)
-                .Select(c => new { c.Server, c.IsInvalid }).ToListAsync(ct);
-            status.Add(nas.Count == 0
-                ? new("Synology NAS", "unknown", "Not connected")
-                : new("Synology NAS", nas.Any(n => n.IsInvalid) ? "warn" : "ok",
-                    $"{nas.Count(n => !n.IsInvalid)} of {nas.Count} connected"));
+                .Select(c => new { c.Server, c.IsInvalid, c.Username }).ToListAsync(ct);
+            status.Add(NasDashboardStatus(nas.Select(n => (n.Server, n.IsInvalid, (string?)n.Username)).ToList(), userId));
         }
 
         return new DashboardDto(
@@ -336,19 +370,19 @@ public sealed class DashboardService(IPopDbContext db, ILiveKitTokenService? liv
 
     public async Task<DashboardOnlineDto> OnlineAsync(Guid userId, CancellationToken ct = default)
     {
-        var online = await OnlineListAsync(userId, DateTime.UtcNow, ct);
+        var online = await OnlineListAsync(userId, await PeopleViewer.CanSeeNikAsync(db, userId, ct), DateTime.UtcNow, ct);
         return new DashboardOnlineDto(online.Take(10).ToList(), online.Count);
     }
 
-    private async Task<List<DashboardPersonItem>> OnlineListAsync(Guid userId, DateTime now, CancellationToken ct)
+    private async Task<List<DashboardPersonItem>> OnlineListAsync(Guid userId, bool admin, DateTime now, CancellationToken ct)
     {
         var awayCutoff = now - PresenceStatus.OfflineAfter;
         var present = await db.Users.AsNoTracking()
             .Where(u => u.IsActive && u.Id != userId && u.PresenceLastSeenAt > awayCutoff)
-            .Select(u => new { u.Nik, u.Name, u.PresenceLastSeenAt, u.PresenceManualStatus, u.PresenceIsIdle })
+            .Select(u => new { u.Id, u.Nik, u.Name, u.PresenceLastSeenAt, u.PresenceManualStatus, u.PresenceIsIdle })
             .ToListAsync(ct);
         return present
-            .Select(u => new DashboardPersonItem(u.Nik, u.Name, PresenceStatus.ComputeStatus(u.PresenceLastSeenAt, u.PresenceManualStatus, now, u.PresenceIsIdle)))
+            .Select(u => new DashboardPersonItem(u.Id, u.Name, PresenceStatus.ComputeStatus(u.PresenceLastSeenAt, u.PresenceManualStatus, now, u.PresenceIsIdle), PeopleViewer.Nik(admin, u.Nik) ?? ""))
             .Where(p => p.Status != "off")
             .OrderBy(p => p.Status == "on" ? 0 : p.Status == "busy" ? 1 : 2).ThenBy(p => p.Name)
             .ToList();
@@ -368,6 +402,25 @@ public sealed class DashboardService(IPopDbContext db, ILiveKitTokenService? liv
 
     private static string? Snip(string? s, int max) =>
         s is null ? null : s.Length <= max ? s : s[..max].TrimEnd() + "…";
+
+    /// Chat message text for a Dashboard snippet. Outside Chat a typed passcode, OTP or password is hidden (PasscodeMask, as on
+    /// the Notifications page), and hidden before the cut so no part of it is left. A poll message is "[poll]{json}" and its Votes hold voter keys (NIKs in old
+    /// rows), so it is never shown raw: "Poll: <question>", or just "Poll" when there is no readable question.
+    private static string? ChatSnip(string? content, int max)
+    {
+        if (content is null) return null;
+        // Mention tokens read as "@Name" (Chat's own flattening), flattened before the cut so no half token or id is left.
+        if (!IPop.Application.Chat.PollVotes.IsPoll(content)) return Snip(PasscodeMask.Body(IPop.Application.Chat.Mentions.MentionPlainText.Project(content)), max);
+        string? question = null;
+        try
+        {
+            if (System.Text.Json.Nodes.JsonNode.Parse(content[IPop.Application.Chat.PollVotes.Prefix.Length..]) is System.Text.Json.Nodes.JsonObject poll
+                && poll["Question"] is System.Text.Json.Nodes.JsonValue q && q.TryGetValue<string>(out var text))
+                question = string.Join(' ', IPop.Application.Chat.Mentions.MentionPlainText.Project(text).Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
+        }
+        catch (Exception) { /* not valid JSON, or too deep: fall back to plain "Poll" */ }
+        return string.IsNullOrEmpty(question) ? "Poll" : Snip(PasscodeMask.Body("Poll: " + question), max);
+    }
 
     private static string LocalLabel(DateTime utc, TimeZoneInfo tz, DateTime localToday)
     {

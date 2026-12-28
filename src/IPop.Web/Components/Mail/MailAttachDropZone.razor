@@ -1,0 +1,29 @@
+@using IPop.Application.Mail
+@*
+    Attach area of the New Message window: a dashed drop zone on the desktop, four tiles on the phone (mockup
+    docs/mockups/mail-compose-window.html). The drop itself is handled by ipop.mailBindDropZone on the whole window (real
+    files, folders refused with a message); while a file is dragged over, ipopMailAttach.bindDropCount fills "Release to
+    attach N files". The 20 files x 500 MB limit is checked by the upload, which always says what it refused.
+*@
+<div class="mc-dz" role="group" aria-label="Attach files">
+    <span class="mc-dz-ic"><i data-lucide="upload-cloud"></i></span>
+    <div class="mc-dz-tx">
+        <b class="off">Drop files here to attach</b>
+        <b class="on">Release to attach <span class="mc-dz-n">files</span></b>
+        <span class="off">or <button type="button" class="mc-dz-link" @onclick="OnLocal">browse this computer</button> · <button type="button" class="mc-dz-link" @onclick="OnNas">iPop Files</button></span>
+    </div>
+    <small>Up to 20 files<br />500 MB each</small>
+</div>
+<div class="mc-tiles">
+    <button type="button" aria-label="Photos" @onclick="OnPhotos"><i data-lucide="image"></i>Photos</button>
+    <button type="button" aria-label="Camera" @onclick="OnCamera"><i data-lucide="camera"></i>Camera</button>
+    <button type="button" aria-label="Files" @onclick="OnLocal"><i data-lucide="file"></i>Files</button>
+    <button type="button" aria-label="iPop Files" @onclick="OnNas"><i data-lucide="hard-drive"></i>iPop Files</button>
+</div>
+
+@code {
+    [Parameter] public EventCallback OnLocal { get; set; }
+    [Parameter] public EventCallback OnNas { get; set; }
+    [Parameter] public EventCallback OnPhotos { get; set; }
+    [Parameter] public EventCallback OnCamera { get; set; }
+}

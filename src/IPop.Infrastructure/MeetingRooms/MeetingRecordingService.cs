@@ -14,11 +14,14 @@ namespace IPop.Infrastructure.MeetingRooms;
 
 public sealed class MeetingRecordingService(IPopDbContext db, ILiveKitRoomAdmin liveKit, ILiveKitEgress egress, ISettings settings, IConfiguration config,
     RoomOccupancyTracker? occupancyTracker = null, IFileAccessService? nas = null, RecordingFileCache? fileCache = null,
-    ILogger<MeetingRecordingService>? log = null, MeetingRoomMedia? mediaRooms = null)
+    ILogger<MeetingRecordingService>? log = null, MeetingRoomMedia? mediaRooms = null, RecorderLoad? recorderLoad = null)
     : IMeetingRecordingService
 {
     private readonly RoomOccupancyTracker occupancy = occupancyTracker ?? new RoomOccupancyTracker();
+    private readonly RecorderLoad recorders = recorderLoad ?? new RecorderLoad();
     private readonly MeetingRoomMedia media = mediaRooms ?? new MeetingRoomMedia(config);
+    // One start at a time from counting the running recordings to saving the new one; PostgreSQL also locks across processes.
+    private static readonly SemaphoreSlim StartGate = new(1, 1);
     private string OutDir => (config["MeetingRooms:EgressOutDir"] ?? "/out").TrimEnd('/');
 
     private string TemplateUrl(string room, string title, DateTime date) =>
@@ -67,9 +70,8 @@ public sealed class MeetingRecordingService(IPopDbContext db, ILiveKitRoomAdmin 
             if (Guid.TryParse(p.Identity, out var uid) && row.Viewers.All(v => v.UserId != uid)
                 && RoomAccess.MayEnter(await RoomAccess.RoleAsync(db, booking, uid, ct)))
                 row.Viewers.Add(new MeetingRecordingViewer { RecordingId = id, UserId = uid });
-        db.MeetingRecordings.Add(row);
-        try { await db.SaveChangesAsync(ct); }
-        catch (DbUpdateException) { return new(null, "already_recording"); }   // unique filtered index lost the race
+        var (others, refused) = await ReserveAsync(row, ct);
+        if (refused is not null) return new(null, refused);
 
         // From here the row must end consistent even if the caller goes away (closed tab, aborted request):
         // the compensating remove and the EgressId save never use the request token, or a stuck
@@ -77,9 +79,14 @@ public sealed class MeetingRecordingService(IPopDbContext db, ILiveKitRoomAdmin 
         try { row.EgressId = await egress.StartRoomCompositeAsync(lkRoom, $"{OutDir}/{rel}", TemplateUrl(room.Name, row.Title, now), ct); }
         catch (Exception e) when (e is HttpRequestException or TaskCanceledException)
         {
-            db.MeetingRecordings.Remove(row);
-            await db.SaveChangesAsync(CancellationToken.None);
-            return new(null, "egress_unavailable");
+            // No recorder took it. With every recorder busy LiveKit does not answer "full": it holds the request until one is
+            // free, so our 10 s timeout ends it (measured with Egress v1.15). A stopped service looks the same, so "full" also
+            // needs another recording to be running.
+            var full = !ct.IsCancellationRequested && (e is HttpRequestException { StatusCode: System.Net.HttpStatusCode.TooManyRequests }
+                || (others > 0 && (e is TaskCanceledException or HttpRequestException { StatusCode: System.Net.HttpStatusCode.ServiceUnavailable })));
+            if (full) recorders.Refused(others);
+            log?.LogWarning(e, "Meeting room {Room}: server recording not started ({Running} already running)", key, others);
+            return new(await DropAsync(row), full ? "recorders_full" : "egress_unavailable");
         }
         await db.SaveChangesAsync(CancellationToken.None);
         await PublishStateAsync(row.RoomKey, null, CancellationToken.None);
@@ -89,6 +96,43 @@ public sealed class MeetingRecordingService(IPopDbContext db, ILiveKitRoomAdmin 
         return new(await DtoAsync(row.Id, userId, false, ct), null);
     }
 
+    /// Saves the row unless every recorder is busy. Counting and saving are one step: two rooms starting together would
+    /// otherwise count each other and both be refused.
+    private async Task<(int Others, string? Error)> ReserveAsync(MeetingRecording row, CancellationToken ct)
+    {
+        await StartGate.WaitAsync(ct);
+        try
+        {
+            await using var tx = db.Database.IsNpgsql() ? await db.Database.BeginTransactionAsync(ct) : null;
+            if (tx is not null)
+                await db.Database.ExecuteSqlRawAsync("SELECT pg_advisory_xact_lock(hashtext('ipop-meeting-recorders'))", ct);
+            if (await db.MeetingRecordings.AnyAsync(r => r.RoomKey == row.RoomKey && r.Status == MeetingRecordingStatus.Recording, ct))
+                return (0, "already_recording");
+            var others = await RunningAsync(ct);
+            if (recorders.IsFull(config, others)) return (others, "recorders_full");
+            db.MeetingRecordings.Add(row);
+            try { await db.SaveChangesAsync(ct); }
+            catch (DbUpdateException) { return (others, "already_recording"); }   // unique filtered index
+            if (tx is not null) await tx.CommitAsync(CancellationToken.None);
+            return (others, null);
+        }
+        finally { StartGate.Release(); }
+    }
+
+    /// Server recordings running now.
+    private Task<int> RunningAsync(CancellationToken ct) =>
+        db.MeetingRecordings.CountAsync(r => r.Status == MeetingRecordingStatus.Recording, ct);
+
+    public async Task<bool> RecordersFullAsync(CancellationToken ct) => recorders.IsFull(config, await RunningAsync(ct));
+
+    /// Takes back a recording that never started (never with the request token: see StartAsync).
+    private async Task<MeetingRecordingDto?> DropAsync(MeetingRecording row)
+    {
+        db.MeetingRecordings.Remove(row);
+        await db.SaveChangesAsync(CancellationToken.None);
+        return null;
+    }
+
     public async Task<MeetingRecordingResult> StopAsync(Guid userId, Guid recordingId, CancellationToken ct)
     {
         var row = await db.MeetingRecordings.FirstOrDefaultAsync(r => r.Id == recordingId && r.Status == MeetingRecordingStatus.Recording, ct);
@@ -96,17 +140,26 @@ public sealed class MeetingRecordingService(IPopDbContext db, ILiveKitRoomAdmin 
         IReadOnlyList<LiveKitParticipant> inside;
         try { inside = await liveKit.ListAsync(media.Room(row.RoomKey, row.MeetingId ?? Guid.Empty), ct); }
         catch (Exception e) when (e is HttpRequestException or TaskCanceledException) { return new(null, "egress_unavailable"); }
-        if (inside.All(p => p.Identity != userId.ToString())) return new(null, "not_in_room");
+        var present = inside.Any(p => p.Identity == userId.ToString());
+        // LiveKit that lost its data lost the participant list too: whoever was in the recording may still stop it.
+        if (!present && !await db.MeetingRecordingViewers.AnyAsync(v => v.RecordingId == row.Id && v.UserId == userId, ct))
+            return new(null, "not_in_room");
+        var lost = false;
         try
         {
+            if (string.IsNullOrEmpty(row.EgressId)) return new(null, present ? "egress_unavailable" : "not_in_room");
             var info = await egress.GetAsync(row.EgressId, ct);
-            if (info is null || !RecordingBoundary.Belongs(media, row, info)) return new(null, "egress_unavailable");
+            if (info is not null && !present) return new(null, "not_in_room");
+            if (info is not null && !RecordingBoundary.Belongs(media, row, info)) return new(null, "egress_unavailable");
+            lost = info is null;
             await egress.StopAsync(row.EgressId, ct);
+            lost = false;   // a recorder took the stop: its data comes back when it ends
         }
         catch (HttpRequestException e) when (e.StatusCode == System.Net.HttpStatusCode.NotFound)
         { /* already ended; the worker reads the final state */ }
         catch (Exception e) when (e is HttpRequestException or TaskCanceledException) { return new(null, "egress_unavailable"); }
         row.Status = MeetingRecordingStatus.Processing;
+        if (lost) row.Error = RecordingBoundary.LostData;
         row.EndedAt = DateTime.UtcNow;
         await db.SaveChangesAsync(ct);
         await PublishStateAsync(row.RoomKey, row.Id, ct);
@@ -235,7 +288,7 @@ public sealed class MeetingRecordingService(IPopDbContext db, ILiveKitRoomAdmin 
             CanDelete = admin || x.StartedById == userId
                 || (x.MeetingId != null && db.Meetings.Any(m => m.Id == x.MeetingId && m.OrganizerId == userId)),
         }).SingleAsync(ct);
-        var name = HallBooking.Rooms.FirstOrDefault(x => x.Key == r.RoomKey).Name ?? r.RoomKey;
+        var name = HallBooking.NameOf(r.RoomKey) ?? r.RoomKey;
         return new(r.Id, r.RoomKey, name, r.Title, r.By ?? "", r.StartedAt, r.DurationSeconds, r.SizeBytes, r.People,
             r.Status.ToString().ToLowerInvariant(), r.StartedAt.AddDays(days), r.CanDelete, ChatCount: r.Chat);
     }

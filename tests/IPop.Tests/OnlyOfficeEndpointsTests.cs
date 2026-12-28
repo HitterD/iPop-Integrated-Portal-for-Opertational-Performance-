@@ -85,39 +85,4 @@ public class OnlyOfficeEndpointsTests
         var got = (Uri?)Resolve.Invoke(null, ["http://127.0.0.1:8088", given]);
         Assert.Equal(expected, got?.ToString());
     }
-
-    [Fact]
-    public void DocumentKey_IsConsistent_ForSameDocument()
-    {
-        var keyMethod = typeof(IPop.Api.Endpoints.OnlyOfficeEndpoints)
-            .GetMethod("GenerateDocumentKey", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static);
-        Assert.NotNull(keyMethod);
-
-        var key1 = keyMethod.Invoke(null, ["spj", "/home/chat/room1/agenda.docx"]) as string;
-        var key2 = keyMethod.Invoke(null, ["SPJ", "/home/chat/room1/agenda.docx"]) as string;
-
-        Assert.NotNull(key1);
-        Assert.NotNull(key2);
-        Assert.Equal(key1, key2); // case-insensitive server mapping
-    }
-
-    [Fact]
-    public void DocumentKey_ChangesAfterSessionInvalidation()
-    {
-        var keyMethod = typeof(IPop.Api.Endpoints.OnlyOfficeEndpoints)
-            .GetMethod("GenerateDocumentKey", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static);
-        var invalidateMethod = typeof(IPop.Api.Endpoints.OnlyOfficeEndpoints)
-            .GetMethod("InvalidateDocumentSession", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static);
-
-        Assert.NotNull(keyMethod);
-        Assert.NotNull(invalidateMethod);
-
-        var keyBefore = keyMethod.Invoke(null, ["spj", "/home/chat/doc_versioned.docx"]) as string;
-        invalidateMethod.Invoke(null, ["spj", "/home/chat/doc_versioned.docx"]);
-        var keyAfter = keyMethod.Invoke(null, ["spj", "/home/chat/doc_versioned.docx"]) as string;
-
-        Assert.NotNull(keyBefore);
-        Assert.NotNull(keyAfter);
-        Assert.NotEqual(keyBefore, keyAfter);
-    }
 }

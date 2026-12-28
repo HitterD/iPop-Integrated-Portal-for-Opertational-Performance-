@@ -37,6 +37,11 @@ spec:
             # SSO setup reads its keys from the database while the app is being built; on a fresh,
             # unmigrated database that table does not exist yet. Migrations never need SSO.
             - { name: Oidc__Enabled, value: "false" }
+            # First-install admin password (AdminBootstrap): used ONLY when user ipopadmin does not exist yet,
+            # never to change an existing account. Created by hand, referenced by name only; optional so the
+            # Job runs without it (docs/deploy/k3s/03-secrets.md).
+            - name: Bootstrap__AdminPassword
+              valueFrom: { secretKeyRef: { name: ipop-admin-bootstrap, key: password, optional: true } }
           resources:
             requests: { cpu: 200m, memory: 256Mi }
             limits: { memory: 1Gi }

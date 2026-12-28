@@ -12,10 +12,12 @@ namespace IPop.Api.Chat;
 /// Chat real-time hub. Group name pattern: "chat:{roomId}".
 /// Handles messaging, typing indicators, delivery/read receipts.
 /// </summary>
-public class ChatHub(IChatService chatService, IChatNotifier notifier, IPopDbContext db, IPermissionEvaluator perms, IRealtime realtime) : Hub
+public class ChatHub(IChatService chatService, IChatNotifier notifier, IPopDbContext db, IPermissionEvaluator perms, IRealtime realtime,
+    IPop.Infrastructure.Notifications.Push.IDesktopToastSink? desktop = null, ILogger<ChatHub>? log = null,
+    IPop.Application.Notifications.INotificationNeeds? needs = null) : Hub
 {
-    // Typing state: roomId → { userNik → lastTypingBroadcast }
-    private static readonly ConcurrentDictionary<Guid, ConcurrentDictionary<string, DateTime>> TypingState = new();
+    // Typing state: roomId → { userId → lastTypingBroadcast }
+    private static readonly ConcurrentDictionary<Guid, ConcurrentDictionary<Guid, DateTime>> TypingState = new();
 
     // ──────────────────────────────────────────────────────────────────────────
     // Connection lifecycle
@@ -202,14 +204,22 @@ public class ChatHub(IChatService chatService, IChatNotifier notifier, IPopDbCon
         if (userId is null) return;
 
         if (!await chatService.RecordReadAsync(userId.Value, messageId, Context.ConnectionAborted)) return;
+        var readAdvanced = chatService is IPop.Infrastructure.Chat.ChatService { LastReadAdvanced: true };
         var receiptsChanged = chatService is not IPop.Infrastructure.Chat.ChatService { LastReceiptChanged: false };
+
+        // The reader's own Notifier closes this room's popup/toast. Only when the read position really moved, and sent
+        // regardless of the reader's read-receipt setting (it goes to the reader alone, not to the room). Fire-and-forget.
+        // Not the connection's token: the read is saved, and a tab closing now must not leave the mention waiting.
+        var readRoom = await db.ChatMessages.AsNoTracking().Where(m => m.Id == messageId).Select(m => m.RoomId).FirstOrDefaultAsync(CancellationToken.None);
+        if (readAdvanced) _ = ChatReadSignal.Send(desktop, log, userId.Value, readRoom);
+        // Mentions the reader has now passed no longer wait for a reply (also with read receipts off, and on a re-read).
+        await IPop.Infrastructure.Chat.ChatMentionNeeds.ResolveIfReadAsync(db, needs, userId.Value, readRoom, log);
 
         // The reader's other tabs clear this room's unread badge (debounced reload client-side).
         if (GetNik() is { } nik)
             await realtime.ToUserAsync(nik, RealtimeEvents.ChatRoomsChanged, ct: Context.ConnectionAborted);
 
         // The room's history row on /notifications and in the Notifier follows the chat: read here = read there.
-        var readRoom = await db.ChatMessages.AsNoTracking().Where(m => m.Id == messageId).Select(m => m.RoomId).FirstOrDefaultAsync(Context.ConnectionAborted);
         if (readRoom != Guid.Empty && await IPop.Infrastructure.Notifications.ChatHistoryNotifications.SyncAfterReadAsync(db, userId.Value, readRoom, Context.ConnectionAborted)
             && GetNik() is { } nik2)
             await realtime.ToUserAsync(nik2, RealtimeEvents.NotificationsChanged, ct: Context.ConnectionAborted);
@@ -241,12 +251,11 @@ public class ChatHub(IChatService chatService, IChatNotifier notifier, IPopDbCon
     public async Task StartTyping(Guid roomId)
     {
         var userId = GetUserId();
-        var nik = GetNik();
-        if (userId is null || nik is null) return;
+        if (userId is null) return;
         if (!await IsMemberAsync(userId.Value, roomId)) return;
 
         // Debounce: max one broadcast per 3s per user per room (Req 21.3)
-        var roomTyping = TypingState.GetOrAdd(roomId, _ => new ConcurrentDictionary<string, DateTime>());
+        var roomTyping = TypingState.GetOrAdd(roomId, _ => new ConcurrentDictionary<Guid, DateTime>());
         var now = DateTime.UtcNow;
 
         // Opportunistic eviction: drop stale typing entries >60s
@@ -254,31 +263,30 @@ public class ChatHub(IChatService chatService, IChatNotifier notifier, IPopDbCon
             if ((now - kv.Value).TotalSeconds > 60)
                 roomTyping.TryRemove(kv.Key, out _);
 
-        if (roomTyping.TryGetValue(nik, out var lastBroadcast) && (now - lastBroadcast).TotalSeconds < 3)
+        if (roomTyping.TryGetValue(userId.Value, out var lastBroadcast) && (now - lastBroadcast).TotalSeconds < 3)
             return;
 
-        roomTyping[nik] = now;
+        roomTyping[userId.Value] = now;
 
-        var displayName = await GetDisplayNameAsync(nik);
-        await notifier.NotifyTypingAsync(roomId, nik, displayName, true, Context.ConnectionId, Context.ConnectionAborted);
+        var displayName = await GetDisplayNameAsync(userId.Value);
+        await notifier.NotifyTypingAsync(roomId, userId.Value, GetNik() ?? "", displayName, true, Context.ConnectionId, Context.ConnectionAborted);
     }
 
     public async Task StopTyping(Guid roomId)
     {
         var userId = GetUserId();
-        var nik = GetNik();
-        if (userId is null || nik is null) return;
+        if (userId is null) return;
         if (!await IsMemberAsync(userId.Value, roomId)) return;
 
         if (TypingState.TryGetValue(roomId, out var roomTyping))
         {
-            roomTyping.TryRemove(nik, out _);
+            roomTyping.TryRemove(userId.Value, out _);
             if (roomTyping.IsEmpty)
                 TypingState.TryRemove(roomId, out _);
         }
 
-        var displayName = await GetDisplayNameAsync(nik);
-        await notifier.NotifyTypingAsync(roomId, nik, displayName, false, Context.ConnectionId, Context.ConnectionAborted);
+        var displayName = await GetDisplayNameAsync(userId.Value);
+        await notifier.NotifyTypingAsync(roomId, userId.Value, GetNik() ?? "", displayName, false, Context.ConnectionId, Context.ConnectionAborted);
     }
 
     // ──────────────────────────────────────────────────────────────────────────
@@ -298,12 +306,13 @@ public class ChatHub(IChatService chatService, IChatNotifier notifier, IPopDbCon
 
     private string? GetNik() => Context.User?.FindFirst("nik")?.Value;
 
-    private async Task<string> GetDisplayNameAsync(string nik)
+    /// The typing indicator's name. Never falls back to the NIK (office rule): an unknown user is "Someone".
+    private async Task<string> GetDisplayNameAsync(Guid userId)
     {
         var name = await db.Users.AsNoTracking()
-            .Where(u => u.Nik == nik)
+            .Where(u => u.Id == userId)
             .Select(u => u.Name)
             .FirstOrDefaultAsync(Context.ConnectionAborted);
-        return name ?? nik;
+        return name ?? "Someone";
     }
 }

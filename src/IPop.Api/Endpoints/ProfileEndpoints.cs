@@ -65,12 +65,16 @@ public static class ProfileEndpoints
             return Results.NoContent();
         }).RequireAuthorization();
 
-        // Which people have a photo, as nik → photo id. The client caches it and renders
-        // avatars from it, so no list DTO has to carry photo fields.
-        app.MapGet("/api/photos", async (IPopDbContext db, CancellationToken ct) =>
-            await db.Users.AsNoTracking().Where(u => u.PhotoPath != null && u.IsActive)
-                .ToDictionaryAsync(u => u.Nik, u => u.PhotoPath!, ct))
-            .RequireAuthorization();
+        // Which people have a photo: user id → photo id for everyone (?by=id or not). Only an Admin's default map (no ?by=id)
+        // also carries the NIK keys, for the Admin pages that still look a person up by NIK. A normal user never gets a NIK key,
+        // nor one map holding both keys: the shared photo id would pair every NIK with its user id. The client caches it and
+        // renders avatars from it, so no list DTO has to carry photo fields.
+        // Admin = the DB role (PeopleViewer), like every other Directory read (item 277: Chat B2 #120 is live, no NIK-keyed client left).
+        app.MapGet("/api/photos", async (string? by, HttpContext http, IPopDbContext db, CancellationToken ct) =>
+        {
+            var byId = string.Equals(by, "id", StringComparison.OrdinalIgnoreCase);
+            return await DirectoryPeople.PhotoMapCore(db, byId, admin: !byId && await DirectoryPeople.CanSeeNikAsync(http, db, ct), ct);
+        }).RequireAuthorization();
 
         // Anonymous on purpose: <img> cannot send a bearer token. The id is a random GUID that
         // changes on every upload, so it is unguessable and the bytes behind it never change.

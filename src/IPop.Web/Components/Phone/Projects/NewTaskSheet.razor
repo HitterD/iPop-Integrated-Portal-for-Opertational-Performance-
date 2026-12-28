@@ -2,7 +2,7 @@
     <form class="m-project-new-task" @onsubmit="Submit" @onsubmit:preventDefault="true">
         <label for="m-project-new-title">Task title</label>
         <input id="m-project-new-title" aria-label="Task title" placeholder="What needs to be done?" maxlength="500" @bind="title" @bind:event="oninput" disabled="Busy" />
-        <p>Starts in To do. Add people, dates, checklist and files after creating.</p>
+        <p>Starts in To do. Add people, dates, subtasks and files after creating.</p>
         @if (!string.IsNullOrEmpty(Error)) { <p role="alert">@Error</p> }
         <button type="submit" class="m-project-move" disabled="@(Busy || string.IsNullOrWhiteSpace(title))">@(Busy ? "Creating…" : "Create task")</button>
     </form>

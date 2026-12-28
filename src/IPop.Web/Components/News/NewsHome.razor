@@ -1,89 +1,81 @@
-@* News front page (magazine): one featured story, three side stories, then a Latest grid.
-   Condolences are never featured. Posts without a picture get their category illustration. *@
+@* News front page hero (A1): one featured story with its whole 16:9 picture and the text underneath (never over the
+   picture), and a "Latest" column of four stories so the column is as tall as the banner. Condolences are never
+   featured. Posts without a picture get their category illustration. The "All news" grid is NewsAllNews. *@
 @using IPop.Web.Models
 
-@if (Items.Count == 0) { return; }
-
-<div class="nh">
-    @if (Featured is { } f)
-    {
-        <div class="nh-hero">
-            <button type="button" class="nh-feature @Kind(f.Type)" @onclick="() => OnOpen.InvokeAsync(f.Id)">
+@if (Featured is { } f)
+{
+    var unread = IsUnread(f);
+    <div class="nh-hero v2">
+        <button type="button" class="nh-feature v2 @Kind(f.Type)" @onclick="() => OnOpen.InvokeAsync(f.Id)">
+            <span class="nh-pic">
                 @if (f.Video is { } fv) { <NewsVideoThumb Video="@fv" CssClass="nh-media" /> }
                 else if (HasCover(f)) { <NewsCoverThumb PostId="@f.Id" MediaId="@f.CoverMediaId!.Value" /> }
                 else { <span class="nh-ill big"><i data-lucide="@Icon(f.Type)"></i></span> }
-                <span class="nh-shade"></span>
-                <span class="nh-ftxt">
-                    <span class="nh-chip glass"><i data-lucide="@Icon(f.Type)"></i>@NewsUiHelper.GetCategoryLabel(f.Type)</span>
-                    <span class="nh-ftitle">@f.Title</span>
-                    @if (!string.IsNullOrWhiteSpace(f.Summary)) { <span class="nh-fsum">@f.Summary</span> }
-                    <span class="nh-fmeta">@f.AuthorName · @When(f)@(f.ViewCount > 0 ? $" · {f.ViewCount} views" : "")</span>
+            </span>
+            <span class="nh-ftxt2">
+                <span class="nh-r1">
+                    <span class="nh-chip"><i data-lucide="@Icon(f.Type)"></i>@Label(f.Type)</span>
+                    @if (f.IsPinned) { <span class="nh-pinned"><i data-lucide="pin"></i>Pinned</span> }
                 </span>
-            </button>
-            @if (Side.Count > 0)
-            {
-                <div class="nh-side">
-                    @foreach (var s in Side)
-                    {
-                        var p = s;
-                        <button type="button" class="nh-mini @Kind(p.Type)" @onclick="() => OnOpen.InvokeAsync(p.Id)">
-                            <span class="nh-th">
-                                @if (p.Video is { } sv) { <NewsVideoThumb Video="@sv" CssClass="nh-media sm" /> }
-                                else if (HasCover(p)) { <NewsCoverThumb PostId="@p.Id" MediaId="@p.CoverMediaId!.Value" /> }
-                                else { <span class="nh-ill"><i data-lucide="@Icon(p.Type)"></i></span> }
-                            </span>
-                            <span class="nh-mtxt">
-                                <span class="nh-chip"><i data-lucide="@Icon(p.Type)"></i>@NewsUiHelper.GetCategoryLabel(p.Type)</span>
-                                <span class="nh-mtitle">@if (Unread(p)) { <span class="nh-udot" title="Unread"></span> }@p.Title</span>
-                                <Meta Post="p" />
-                            </span>
-                        </button>
-                    }
-                </div>
-            }
-        </div>
-    }
-
-    @if (Rest.Count > 0)
-    {
-        <div class="nh-sec"><h3>Latest</h3><span>@Rest.Count more @(Rest.Count == 1 ? "post" : "posts")</span></div>
-        <div class="nh-grid">
-            @foreach (var r in Rest)
-            {
-                var p = r;
-                <button type="button" class="nh-card @Kind(p.Type)" @onclick="() => OnOpen.InvokeAsync(p.Id)">
-                    <span class="nh-th">
-                        @if (p.Video is { } gv) { <NewsVideoThumb Video="@gv" CssClass="nh-media" /> }
-                        else if (HasCover(p)) { <NewsCoverThumb PostId="@p.Id" MediaId="@p.CoverMediaId!.Value" /> }
-                        else { <span class="nh-ill"><i data-lucide="@Icon(p.Type)"></i></span> }
-                    </span>
-                    <span class="nh-bd">
-                        <span class="nh-r1"><span class="nh-chip"><i data-lucide="@Icon(p.Type)"></i>@NewsUiHelper.GetCategoryLabel(p.Type)</span><span class="nh-when">@When(p)</span></span>
-                        <span class="nh-ctitle">@if (Unread(p)) { <span class="nh-udot" title="Unread"></span> }@p.Title</span>
-                        @if (!string.IsNullOrWhiteSpace(p.Summary)) { <span class="nh-csum">@p.Summary</span> }
-                        <span class="nh-ft">
-                            <span class="nh-by">@p.AuthorName</span>
-                            @if (p.AttachmentCount > 0) { <span class="nh-clip"><i data-lucide="paperclip"></i>@p.AttachmentCount</span> }
-                            <Meta Post="p" Compact="true" />
+                <span class="nh-ftitle">@if (unread) { <span class="nh-udot" title="Unread"></span> }@f.Title</span>
+                @if (!string.IsNullOrWhiteSpace(f.Summary)) { <span class="nh-fsum">@f.Summary</span> }
+                <span class="nh-fmeta"><span>@f.AuthorName</span><span>·</span><span>@When(f)</span><span>·</span><span class="v"><i data-lucide="eye"></i>@f.ViewCount views</span></span>
+            </span>
+        </button>
+        @if (Side.Count > 0)
+        {
+            <div class="nh-side v2">
+                <div class="nh-side-h">Latest</div>
+                @foreach (var s in Side)
+                {
+                    var p = s;
+                    var pUnread = IsUnread(p);
+                    <button type="button" class="nh-mini @Kind(p.Type) @(pUnread ? "unread" : "")" @onclick="() => OnOpen.InvokeAsync(p.Id)">
+                        <span class="nh-th">
+                            @if (p.Video is { } sv) { <NewsVideoThumb Video="@sv" CssClass="nh-media sm" /> }
+                            else if (HasCover(p)) { <NewsCoverThumb PostId="@p.Id" MediaId="@p.CoverMediaId!.Value" /> }
+                            else { <span class="nh-ill"><i data-lucide="@Icon(p.Type)"></i></span> }
                         </span>
-                    </span>
-                </button>
-            }
-        </div>
-    }
-</div>
+                        <span class="nh-mtxt">
+                            <span class="nh-chip"><i data-lucide="@Icon(p.Type)"></i>@Label(p.Type)</span>
+                            <span class="nh-mtitle">@if (pUnread) { <span class="nh-udot" title="Unread"></span> }@p.Title</span>
+                            <Meta Post="p" />
+                        </span>
+                    </button>
+                }
+            </div>
+        }
+    </div>
+}
 
 @code {
     [Parameter, EditorRequired] public IReadOnlyList<NewsSummaryDto> Items { get; set; } = [];
     [Parameter] public EventCallback<Guid> OnOpen { get; set; }
 
     /// Pinned or the newest non-condolence post; condolences never lead the page.
-    private NewsSummaryDto? Featured =>
-        Items.FirstOrDefault(p => p.IsPinned && !IsCondolence(p.Type))
-        ?? Items.FirstOrDefault(p => !IsCondolence(p.Type));
+    private NewsSummaryDto? Featured => Feature(Items);
+    private List<NewsSummaryDto> Side => SideOf(Items);
 
-    private List<NewsSummaryDto> Side => Items.Where(p => p.Id != Featured?.Id).Take(3).ToList();
-    private List<NewsSummaryDto> Rest => Items.Where(p => p.Id != Featured?.Id).Skip(3).ToList();
+    /// How many stories sit in the "Latest" column.
+    internal const int SideCount = 4;
+
+    internal static NewsSummaryDto? Feature(IReadOnlyList<NewsSummaryDto> items) =>
+        items.FirstOrDefault(p => p.IsPinned && !IsCondolence(p.Type)) ?? items.FirstOrDefault(p => !IsCondolence(p.Type));
+
+    internal static List<NewsSummaryDto> SideOf(IReadOnlyList<NewsSummaryDto> items)
+    {
+        var f = Feature(items);
+        return f is null ? [] : items.Where(p => p.Id != f.Id).Take(SideCount).ToList();
+    }
+
+    /// The posts the hero already shows (featured + Latest): the All news grid skips them.
+    internal static HashSet<Guid> HeroIds(IReadOnlyList<NewsSummaryDto> items)
+    {
+        var ids = SideOf(items).Select(p => p.Id).ToHashSet();
+        if (Feature(items) is { } f) ids.Add(f.Id);
+        return ids;
+    }
 
     internal static bool IsCondolence(string type) => type is "condolence" or "duka";
     internal static string Kind(string type) => type switch
@@ -94,8 +86,13 @@
     {
         "memo" => "file-text", "announcement" => "megaphone", "condolence" or "duka" => "flower-2", _ => "building-2",
     };
-    private static bool HasCover(NewsSummaryDto p) => p.CoverMediaId is not null && p.CoverMode != "none";
-    private static bool Unread(NewsSummaryDto p) => p.Status == "published" && !p.IsRead;
+    /// Category name on chips and ribbons; matches the category tabs.
+    internal static string Label(string type) => type switch
+    {
+        "memo" => "Memo", "announcement" => "Announcement", "condolence" or "duka" => "Condolence", _ => "Company news",
+    };
+    internal static bool HasCover(NewsSummaryDto p) => p.CoverMediaId is not null && p.CoverMode != "none";
+    internal static bool IsUnread(NewsSummaryDto p) => p.Status == "published" && !p.IsRead;
     internal static string When(NewsSummaryDto p)
     {
         var d = (p.PublishedAt ?? p.CreatedAt).ToLocalTime();

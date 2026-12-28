@@ -39,6 +39,8 @@ public static class FilesRealtime
     {
         foreach (var scope in dirs.Select(d => Scope(server, d)).Distinct(StringComparer.OrdinalIgnoreCase))
         {
+            // The API's short listing cache goes first, so the refetch this push triggers is never answered from it.
+            FilesListCache.Shared.Invalidate(server, scope[(scope.IndexOf(':') + 1)..]);
             try { await realtime.ToAllAsync(RealtimeEvents.FilesChanged, scope); }
             catch (Exception) { /* advisory; clients also reload on navigation and reconnect */ }
         }

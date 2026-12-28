@@ -13,7 +13,8 @@
         <!-- Hero -->
         <div class="contact-hero">
             <div class="contact-av-wrap">
-                <PersonAvatar Nik="@Person.Nik" Name="@Person.Name" Size="72" Color="@Person.Color" Class="contact-av" Viewable="true" />
+                @* UserId from Directory rows; Nik only for callers that still build the Employee without one (Chat). *@
+                <PersonAvatar UserId="@Person.UserId" Nik="@(Person.UserId is null ? Person.Nik : null)" Name="@Person.Name" Size="72" Color="@Person.Color" Class="contact-av" Viewable="true" />
                 @if (!string.IsNullOrWhiteSpace(Person.Status))
                 {
                     <span class="presence @Person.Status"></span>
@@ -46,13 +47,13 @@
                         <div class="hero-btn-ic"><i data-lucide="phone"></i></div>
                         <span>Call</span>
                     </button>
-                    <a class="hero-btn" href="@PLinks.Calendar(Person.Nik)" title="View calendar" aria-label="View @Person.Name's calendar">
+                    <a class="hero-btn" href="@(Person.UserId is { } calId ? PLinks.Calendar(calId) : PLinks.Calendar(Person.Key))" title="View calendar" aria-label="View @Person.Name's calendar">
                         <div class="hero-btn-ic"><i data-lucide="calendar-search"></i></div>
                         <span>Calendar</span>
                     </a>
                 </div>
                 <div class="hero-invite">
-                    <a href="@CalLinks.NewMeeting(niks: [Person.Nik], from: $"Meeting with {Person.Name}")"><i data-lucide="calendar-plus"></i>Invite to meeting</a>
+                    <a href="@CalLinks.NewMeeting(niks: [Person.Key], from: $"Meeting with {Person.Name}")"><i data-lucide="calendar-plus"></i>Invite to meeting</a>
                 </div>
             }
         </div>
@@ -96,7 +97,7 @@
                     @if (!string.IsNullOrWhiteSpace(Person.Manager) && Person.Manager != "—")
                     {
                         <div class="contact-manager-row">
-                            <PersonAvatar Nik="@Person.ManagerNik" Name="@Person.Manager" Size="36" Class="contact-manager-av" />
+                            <PersonAvatar UserId="@Person.ManagerId" Nik="@(Person.ManagerId is null ? Person.ManagerNik : null)" Name="@Person.Manager" Size="36" Class="contact-manager-av" />
                             <div class="contact-manager-info">
                                 <div class="contact-manager-name">@Person.Manager</div>
                                 <div class="contact-manager-sub">Direct Manager</div>
@@ -113,21 +114,24 @@
             </div>
 
             <!-- Options / Favorite -->
-            <div class="inset-group">
-                <div class="inset-sec-title">Options</div>
-                <div class="inset-box">
-                    @{
-                        var isFav = Favorites.IsFavorite(Person.Nik);
-                    }
-                    <button type="button" class="inset-action-row" @onclick="ToggleFavorite">
-                        <div class="inset-action-left">
-                            <i data-lucide="star" style="color:@(isFav ? "var(--warn)" : "var(--ink-3)");fill:@(isFav ? "currentColor" : "none")"></i>
-                            <span>@(isFav ? "Remove from Favorites" : "Add to Favorites")</span>
-                        </div>
-                        <i data-lucide="chevron-right" class="inset-action-chev"></i>
-                    </button>
+            @if (FavoriteKey.Length > 0)
+            {
+                <div class="inset-group">
+                    <div class="inset-sec-title">Options</div>
+                    <div class="inset-box">
+                        @{
+                            var isFav = Favorites.IsFavorite(FavoriteKey);
+                        }
+                        <button type="button" class="inset-action-row" @onclick="ToggleFavorite">
+                            <div class="inset-action-left">
+                                <i data-lucide="star" style="color:@(isFav ? "var(--warn)" : "var(--ink-3)");fill:@(isFav ? "currentColor" : "none")"></i>
+                                <span>@(isFav ? "Remove from Favorites" : "Add to Favorites")</span>
+                            </div>
+                            <i data-lucide="chevron-right" class="inset-action-chev"></i>
+                        </button>
+                    </div>
                 </div>
-            </div>
+            }
         </div>
     </div>
 }
@@ -157,9 +161,9 @@
             return;
         }
         if (OnClose.HasDelegate) await OnClose.InvokeAsync();
-        if (Person is not null && !string.IsNullOrWhiteSpace(Person.Nik))
+        if (Person is not null && !string.IsNullOrWhiteSpace(Person.Key))
         {
-            Nav.NavigateTo(PLinks.Chat(Person.Nik));
+            Nav.NavigateTo(PLinks.Chat(Person.Key));
         }
     }
 
@@ -171,9 +175,9 @@
             return;
         }
         if (OnClose.HasDelegate) await OnClose.InvokeAsync();
-        if (Person is not null && !string.IsNullOrWhiteSpace(Person.Nik))
+        if (Person is not null && !string.IsNullOrWhiteSpace(Person.Key))
         {
-            Nav.NavigateTo(PLinks.Mail(Person.Nik));
+            Nav.NavigateTo(PLinks.Mail(Person.Key));
         }
     }
 
@@ -185,9 +189,10 @@
             return;
         }
         if (OnClose.HasDelegate) await OnClose.InvokeAsync();
-        if (Person is not null && !string.IsNullOrWhiteSpace(Person.Nik))
+        // Person.Key = the user id (a NIK only for a caller that builds the Employee without one): /api/calls takes either.
+        if (Person is not null && !string.IsNullOrWhiteSpace(Person.Key))
         {
-            var room = await CallSvc.CreateAsync(Person.Nik);
+            var room = await CallSvc.CreateAsync(Person.Key);
             if (room is null)
             {
                 Toasts.Show(!string.IsNullOrWhiteSpace(CallSvc.LastError)
@@ -208,11 +213,15 @@
         catch { Toasts.Show("Could not copy to the clipboard.", ToastKind.Error); }
     }
 
+    /// Favorites go by user id: the server takes another person's NIK from an Admin only (item 230 step C2). Every caller
+    /// builds the Employee with its UserId (Directory rows, Chat's profile and DM cards); a person without one has no favorite key.
+    private string FavoriteKey => Person?.UserId is { } id ? IPop.Web.Models.AvatarPhotos.Key(id) : "";
+
     private async Task ToggleFavorite()
     {
-        if (Person is not null && !string.IsNullOrWhiteSpace(Person.Nik))
+        if (Person is not null && !string.IsNullOrWhiteSpace(FavoriteKey))
         {
-            await Favorites.ToggleAsync(Person.Nik);
+            await Favorites.ToggleAsync(FavoriteKey);
             StateHasChanged();
         }
     }

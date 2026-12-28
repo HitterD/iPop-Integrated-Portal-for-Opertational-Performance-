@@ -1,0 +1,15 @@
+@using IPop.Application.Tickets
+
+<div class="tk-tl">
+    @foreach (var ev in TicketUi.Activity(Ticket))
+    {
+        <div class="ev @ev.Css @(Fresh.Contains(ev.Key) ? "fresh" : "")" @key="ev.Key">
+            <span class="b"><i data-lucide="@ev.Icon"></i></span>@ev.Text<small>@ev.Sub</small>
+        </div>
+    }
+</div>
+
+@code {
+    [Parameter, EditorRequired] public TicketDetailDto Ticket { get; set; } = default!;
+    [Parameter] public IReadOnlySet<string> Fresh { get; set; } = new HashSet<string>();
+}

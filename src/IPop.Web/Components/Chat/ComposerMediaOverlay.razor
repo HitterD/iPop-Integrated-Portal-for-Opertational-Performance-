@@ -1,0 +1,150 @@
+@using IPop.Web.Models
+@using IPop.Web.Services
+
+@if (IsOpen && Items.Count > 0)
+{
+    var safeIdx = Math.Clamp(SelectedIndex, 0, Items.Count - 1);
+    var active = Items[safeIdx];
+    var dto = active.AsDto();
+    var kind = ChatAttachments.Kind(dto);
+    var dur = ChatAttachments.FormatDuration(active.DurationSeconds);
+
+    <div class="comp-overlay" role="dialog" aria-modal="true" aria-label="Pratinjau Media">
+        <div class="co-head">
+            <button type="button" class="co-close" title="Minimize preview" aria-label="Minimize preview" @onclick="OnClose">
+                <i data-lucide="x"></i>
+            </button>
+            <div class="co-title">Pratinjau Media (@Items.Count dari maks @ChatUploadPolicy.MaxFiles file)</div>
+            <button type="button" class="co-discard" title="Hapus semua lampiran" @onclick="OnDiscardAll">
+                Hapus Semua
+            </button>
+        </div>
+
+        <div class="co-stage">
+            <div class="co-preview-box">
+                @if (kind == AttachmentKind.Video)
+                {
+                    @if (!string.IsNullOrEmpty(active.LocalVideoUrl))
+                    {
+                        <video @key="active.Id" src="@active.LocalVideoUrl" poster="@active.PreviewUrl" controls playsinline preload="metadata"></video>
+                    }
+                    else if (!string.IsNullOrEmpty(active.PreviewUrl))
+                    {
+                        <img src="@active.PreviewUrl" alt="@active.FileName" />
+                    }
+                    else
+                    {
+                        <div class="co-doc-preview">
+                            <span class="co-doc-ic" style="background:rgba(14,116,144,0.14);color:#0e7490"><i data-lucide="video"></i></span>
+                            <b>@active.FileName</b>
+                            <span style="font-size:12px;opacity:.75">@ChatAttachments.FormatSize(active.FileSize)</span>
+                        </div>
+                    }
+                    <span class="co-file-chip">
+                        <i data-lucide="video" style="width:13px;height:13px"></i>
+                        @active.FileName@(!string.IsNullOrEmpty(dur) ? $" · {dur}" : "")
+                    </span>
+                }
+                else if (kind == AttachmentKind.Image && !string.IsNullOrEmpty(active.PreviewUrl))
+                {
+                    <img src="@active.PreviewUrl" alt="@active.FileName" />
+                    <span class="co-file-chip">@active.FileName</span>
+                }
+                else
+                {
+                    <div class="co-doc-preview">
+                        <span class="co-doc-ic" style="background:color-mix(in srgb, @ChatAttachments.Accent(dto) 14%, transparent);color:@ChatAttachments.Accent(dto)">
+                            <i data-lucide="@ChatAttachments.Icon(dto)"></i>
+                        </span>
+                        <b>@active.FileName</b>
+                        <span style="font-size:12px;opacity:.75">@ChatAttachments.TypeLabel(dto) · @ChatAttachments.FormatSize(active.FileSize)</span>
+                    </div>
+                }
+            </div>
+        </div>
+
+        <div class="co-bottom">
+            @MentionHost
+
+            <div class="co-strip">
+                @for (var i = 0; i < Items.Count; i++)
+                {
+                    var idx = i;
+                    var item = Items[i];
+                    var itemDto = item.AsDto();
+                    var itemKind = ChatAttachments.Kind(itemDto);
+                    var itemDur = ChatAttachments.FormatDuration(item.DurationSeconds);
+                    <div @key="item.Id" class="co-thumb @(idx == safeIdx ? "active" : "")" @onclick="() => OnSelectIndex.InvokeAsync(idx)" title="@item.FileName">
+                        @if (!string.IsNullOrEmpty(item.PreviewUrl))
+                        {
+                            <img src="@item.PreviewUrl" alt="@item.FileName" />
+                        }
+                        else
+                        {
+                            <span style="color:@ChatAttachments.Accent(itemDto)"><i data-lucide="@ChatAttachments.Icon(itemDto)"></i></span>
+                        }
+                        @if (itemKind == AttachmentKind.Video)
+                        {
+                            <span class="lb-strip-dur">
+                                <svg viewBox="0 0 24 24"><path d="m22 8-6 4 6 4V8Z" /><rect x="2" y="6" width="14" height="12" rx="2" /></svg>
+                                @if (!string.IsNullOrEmpty(itemDur))
+                                {
+                                    <span>@itemDur</span>
+                                }
+                            </span>
+                        }
+                        <button type="button" class="co-rm" title="Hapus" aria-label="Remove @item.FileName"
+                                @onclick="() => OnRemoveItem.InvokeAsync(item.Id)" @onclick:stopPropagation>×</button>
+                    </div>
+                }
+
+                <button type="button" class="co-add-btn"
+                        disabled="@(Uploading || Items.Count >= ChatUploadPolicy.MaxFiles)"
+                        title="@(Items.Count >= ChatUploadPolicy.MaxFiles ? "Maksimal 5 file" : "Tambah file")"
+                        @onclick="OnAddMore">
+                    <span style="font-size:18px;line-height:1">+</span>
+                    <span>@(Items.Count >= ChatUploadPolicy.MaxFiles ? "Maks 5" : "Tambah")</span>
+                </button>
+            </div>
+
+            <div class="co-caption-row">
+                <div class="co-caption-box">
+                    @CaptionInput
+                    @if (IsGroup)
+                    {
+                        <button type="button" class="co-mention-hint" @onclick="OnOpenMention">@@Mention</button>
+                    }
+                </div>
+                <button type="button" class="co-send-btn" disabled="@Uploading" @onclick="OnSend">
+                    @if (Uploading)
+                    {
+                        <span>Mengunggah…</span>
+                    }
+                    else
+                    {
+                        <i data-lucide="send" style="width:15px;height:15px"></i>
+                        <span>Kirim</span>
+                    }
+                </button>
+            </div>
+        </div>
+    </div>
+}
+
+@code {
+    [Parameter] public bool IsOpen { get; set; }
+    [Parameter] public IReadOnlyList<PendingAttachmentItem> Items { get; set; } = [];
+    [Parameter] public int SelectedIndex { get; set; }
+    [Parameter] public bool Uploading { get; set; }
+    [Parameter] public bool IsGroup { get; set; }
+    [Parameter] public RenderFragment? CaptionInput { get; set; }
+    [Parameter] public RenderFragment? MentionHost { get; set; }
+
+    [Parameter] public EventCallback OnClose { get; set; }
+    [Parameter] public EventCallback OnDiscardAll { get; set; }
+    [Parameter] public EventCallback<int> OnSelectIndex { get; set; }
+    [Parameter] public EventCallback<Guid> OnRemoveItem { get; set; }
+    [Parameter] public EventCallback OnAddMore { get; set; }
+    [Parameter] public EventCallback OnOpenMention { get; set; }
+    [Parameter] public EventCallback OnSend { get; set; }
+}

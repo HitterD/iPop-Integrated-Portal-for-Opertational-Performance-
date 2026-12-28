@@ -91,4 +91,20 @@ public interface INotificationGatewayService
         => idempotencyKey is null
             ? PublishInternalAsync(clientSlug, eventType, title, message, target, priority, targetUrl, ct)
             : PublishInternalAsync(clientSlug, eventType, title, message, target, idempotencyKey, priority, targetUrl, ct);
+
+    /// Same, with tags, a target key or a needed action (<see cref="NotificationMeta"/>). The default implementation drops
+    /// the meta (test fakes); NotificationGatewayService stores it.
+    Task<NotificationEnqueueResult> PublishInternalAsync(
+        string clientSlug,
+        string eventType,
+        string title,
+        string message,
+        NotificationTarget target,
+        NotificationMeta meta,
+        Guid? actorUserId = null,
+        string? idempotencyKey = null,
+        string priority = "normal",
+        string? targetUrl = null,
+        CancellationToken ct = default)
+        => PublishInternalAsync(clientSlug, eventType, title, message, target, actorUserId, idempotencyKey, priority, targetUrl, ct);
 }

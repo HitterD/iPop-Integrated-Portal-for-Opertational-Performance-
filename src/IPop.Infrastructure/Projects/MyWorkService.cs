@@ -68,7 +68,7 @@ public sealed class MyWorkService(IPopDbContext db) : IMyWorkService
             {
                 Mine = d.DependsOnTaskId, MineTitle = d.DependsOn.Title, d.DependsOn.ProjectId, ProjectName = d.DependsOn.Project.Name,
                 d.Task.UpdatedAt,
-                Who = d.Task.Assignees.OrderBy(a => a.AssignedAt).Select(a => new { a.User.Name, a.User.Nik }).FirstOrDefault()
+                Who = d.Task.Assignees.OrderBy(a => a.AssignedAt).Select(a => new { a.User.Name, a.User.Nik, a.UserId }).FirstOrDefault()
             }).ToListAsync(ct);
         foreach (var g in blocked.GroupBy(b => b.Mine))
         {
@@ -76,7 +76,7 @@ public sealed class MyWorkService(IPopDbContext db) : IMyWorkService
             var n = g.Count();
             var who = g.Select(x => x.Who).FirstOrDefault(w => w is not null);
             waiting.Add(new MyWorkWaitingDto("blocked", $"{n} task{(n == 1 ? "" : "s")} wait{(n == 1 ? "s" : "")} for {first.MineTitle}",
-                g.Key, first.ProjectId, first.ProjectName, who?.Name ?? "", who?.Nik ?? "", g.Max(x => x.UpdatedAt)));
+                g.Key, first.ProjectId, first.ProjectName, who?.Name ?? "", who?.Nik ?? "", g.Max(x => x.UpdatedAt), who?.UserId));
         }
 
         // Request: new intake tasks made through a request form and assigned to me.
@@ -87,10 +87,11 @@ public sealed class MyWorkService(IPopDbContext db) : IMyWorkService
             {
                 s.TaskId, s.ProjectId, ProjectName = s.Task.Project.Name, s.Task.Title, s.CreatedAt,
                 Name = db.Users.Where(u => u.Id == s.SubmitterId).Select(u => u.Name).FirstOrDefault(),
-                Nik = db.Users.Where(u => u.Id == s.SubmitterId).Select(u => u.Nik).FirstOrDefault()
+                Nik = db.Users.Where(u => u.Id == s.SubmitterId).Select(u => u.Nik).FirstOrDefault(),
+                s.SubmitterId
             }).ToListAsync(ct);
         waiting.AddRange(requests.Select(r => new MyWorkWaitingDto("request", $"New request: {r.Title}", r.TaskId, r.ProjectId,
-            r.ProjectName, r.Name ?? "", r.Nik ?? "", r.CreatedAt)));
+            r.ProjectName, r.Name ?? "", r.Nik ?? "", r.CreatedAt, (Guid?)r.SubmitterId)));
 
         return waiting.OrderByDescending(w => w.At).Take(50).ToList();
     }

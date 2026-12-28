@@ -1,28 +1,35 @@
 @using IPop.Web.Services
+@* The organization tree in the phone's "Organization" sheet: the chevron opens a unit, the name filters the list by it. *@
 <div class="m-directory-departments">
-    <div class="m-directory-chips" aria-label="Sites">
-        <button type="button" aria-pressed="@(site is null ? "true" : "false")" @onclick="() => site = null">All sites</button>
-        @foreach (var node in Navigation.Nodes.Where(n => n.Kind == "site"))
-        {
-            <button type="button" aria-pressed="@(site == node.SiteCode ? "true" : "false")" @onclick="() => site = node.SiteCode">@node.Name <small>@node.Count</small></button>
-        }
+    <div class="m-directory-find">
+        <i data-lucide="search"></i>
+        <input type="search" enterkeyhint="search" autocomplete="off" placeholder="Find a department" aria-label="Find a department" value="@Navigation.Search" @oninput="e => Navigation.Search = e.Value?.ToString() ?? string.Empty" />
     </div>
-    @foreach (var node in Navigation.Visible().Where(n => site is null || n.SiteCode == site))
+    @if (string.IsNullOrWhiteSpace(Navigation.Search))
     {
-        <div class="m-directory-tree-row" style="--level:@node.Depth">
-            @if (Navigation.HasChildren(node))
-            {
-                <button type="button" class="m-directory-icon" aria-label="@(Navigation.IsOpen(node) ? "Collapse" : "Expand") @node.Name" aria-expanded="@(Navigation.IsOpen(node) ? "true" : "false")" @onclick="() => OnToggle.InvokeAsync(node)"><i data-lucide="@(Navigation.IsOpen(node) ? "chevron-down" : "chevron-right")"></i></button>
-            }
-            else { <span class="m-directory-tree-spacer"></span> }
-            <button type="button" class="m-directory-tree-name" data-node="@node.Key" @onclick="() => OnSelect.InvokeAsync(node)"><span>@node.Name</span><small>@node.Count</small></button>
+        <div class="m-directory-tree-row @(SelectedKey is null ? "on" : null)" style="--level:0">
+            <span class="m-directory-tree-spacer all"><i data-lucide="users"></i></span>
+            <button type="button" class="m-directory-tree-name" data-node="all" @onclick="() => OnSelect.InvokeAsync(null)"><span>All people</span><small>@AllCount.ToString("N0")</small></button>
         </div>
     }
-    <p class="m-directory-note">Tap a chevron to open a department; tap the name to see its people. Empty departments are hidden.</p>
+    @foreach (var node in Navigation.Visible())
+    {
+        var open = Navigation.IsOpen(node);
+        <div @key="node.Key" class="m-directory-tree-row @(SelectedKey == node.Key ? "on" : null)" style="--level:@node.Depth">
+            @if (Navigation.HasChildren(node))
+            {
+                <button type="button" class="m-directory-twist" aria-label="@(open ? "Collapse" : "Expand") @node.Name" aria-expanded="@(open ? "true" : "false")" @onclick="() => OnToggle.InvokeAsync(node)"><i data-lucide="chevron-right"></i></button>
+            }
+            else { <span class="m-directory-tree-spacer"></span> }
+            <button type="button" class="m-directory-tree-name" data-node="@node.Key" aria-pressed="@(SelectedKey == node.Key ? "true" : "false")" @onclick="() => OnSelect.InvokeAsync(node)"><span>@node.Name</span><small>@node.Count.ToString("N0")</small></button>
+        </div>
+    }
 </div>
 @code {
     [Parameter, EditorRequired] public DirectoryNavigation Navigation { get; set; } = new();
+    [Parameter] public string? SelectedKey { get; set; }
+    [Parameter] public int AllCount { get; set; }
     [Parameter] public EventCallback<DirectoryNavNode> OnToggle { get; set; }
-    [Parameter] public EventCallback<DirectoryNavNode> OnSelect { get; set; }
-    private string? site;
+    /// The tapped unit, or null for "All people".
+    [Parameter] public EventCallback<DirectoryNavNode?> OnSelect { get; set; }
 }

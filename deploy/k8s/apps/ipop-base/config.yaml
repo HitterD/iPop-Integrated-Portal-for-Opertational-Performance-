@@ -36,13 +36,34 @@ data:
   Oidc__WebBase: "https://ipop.santos.co.id"
   Cors__WebOrigins__0: "https://ipop.santos.co.id"
   Cors__WebOrigins__1: "http://192.168.2.89"
-  # Ingress pods + Zoraxy + old NPM may report the real browser address.
+  # Connected calendars (#110). CalDAV host is fixed here (users never type a URL); https only.
+  CalDav__BaseUrl: "https://mail.kapalapi.co.id"
+  # Google Calendar OAuth client (GCP project ipop-santos). Empty = "not configured" in Settings; the secret
+  # GoogleCalendar__ClientSecret lives in ipop-api-integrations (bootstrap/secrets-integrations.sh).
+  # Redirect URI defaults to {App__PublicWebUrl}/api/calendar/connect/google/callback.
+  GoogleCalendar__ClientId: ""
+  # Who may tell the API the browser's address (ClientAddress: the right-most forwarded hop that is NOT one of these).
+  # Chain: browser -> Zoraxy 192.168.2.2 -> Traefik (hostNetwork on the nodes, trusts only Zoraxy) -> API pod.
+  # 10.42.0.0/16 = the pod network: Traefik reaches the pod from the node's flannel/cni0 address (10.42.N.0/.1);
+  # the node LAN addresses cover a SNAT'd hop; 192.168.2.2/.3 = Zoraxy / the old NPM. Without these the Notifier
+  # same-PC detection (push pause, silent banner) and the audit/session IPs would see the proxy for everyone.
   Notifier__TrustedProxies__0: "10.42.0.0/16"
   Notifier__TrustedProxies__1: "192.168.2.2"
   Notifier__TrustedProxies__2: "192.168.2.3"
+  Notifier__TrustedProxies__3: "192.168.2.88"
+  Notifier__TrustedProxies__4: "192.168.2.112"
+  Notifier__TrustedProxies__5: "192.168.2.113"
+  # Audit only (item 319, option B): app servers whose X-Forwarded-For on /connect/token names the person's PC in
+  # auth.login / auth.login_failed / auth.locked. Not a trusted proxy: limiters and RemoteIpAddress keep the server.
+  # 192.168.2.136 = SPJ-PRD-DOCKER-02 (iDesk).
+  Sso__AuditForwardedFor__Peers__0: "192.168.2.136"
   Notifier__ReleasesPath: "/data/notifier/releases"
   Notifier__LogPath: "/data/notifier-logs"
   AndroidApp__LatestPath: "/data/android/latest.json"
+  AndroidApp__ReleasePath: "/data/android/release.json"
+  # NIK is admin-only (office rule): with true a normal user gets no NIK but their own from any Mail endpoint and NIK keys are refused.
+  # Notifier 1.9.4 (mandatory, all users) replies by user id; verified in the release feed 2026-12-18. false = rollback. Code default stays off; staging stays off.
+  Mail__HideNik: "true"
   # ONLYOFFICE runs in the cluster; the browser reaches it through the same host at /onlyoffice.
   OnlyOffice__ServerUrl: "http://onlyoffice.ipop.svc"
   OnlyOffice__PublicServerUrl: "https://ipop.santos.co.id/onlyoffice"
@@ -55,11 +76,13 @@ data:
   Calls__IceServers__0__urls__0: "stun:192.168.2.88:3478"
   Calls__IceServers__1__urls__0: "stun:192.168.2.112:3478"
   Calls__IceServers__2__urls: "stun:stun.l.google.com:19302"
+  Calls__Video__Enabled: "true"   # 1:1 video + share kill switch: "false" + restart the API pods = off from the next call
   MeetingRooms__DeploymentMode: "Production"
   MeetingRooms__TemplateUrl: "http://ipop-web.ipop.svc/recording/index.html"
   MeetingRooms__EgressOutDir: "/out"
   MeetingRooms__SpoolDir: "/data/recordings-spool"
   MeetingRooms__CacheDir: "/data/recordings-cache"
+  MeetingRooms__ServerRecorders: "1"   # server recordings at once (load test 2026-12-22: Egress refused the 2nd); more = "full" message. Restart the API to apply
   Fcm__ProjectId: "ipop-santos"
   Fcm__ServiceAccountPath: "/secrets/firebase/service-account.json"
   Fcm__ApplicationId: "1:866594314599:android:566901a5fb27c2c4b977c2"
@@ -81,11 +104,11 @@ data:
   IDesk__PublicUrl: "https://idesk.santos.co.id"
   IDesk__ClientId: "ipop"
   IDesk__SignInWithIpop: "true"
+  # Chat__HideNik: "false"   # EMERGENCY ONLY (docs/deploy/chat-hide-nik.md): default is true = no NIK of others for ordinary users. false rolls the privacy rule BACK.
   Oidc__Enabled: "true"
   Oidc__AllowHttp: "true"
   Logging__LogLevel__Default: "Information"
-  Logging__LogLevel__Microsoft.AspNetCore: "Warning"
-  Logging__LogLevel__Microsoft.EntityFrameworkCore.Database.Command: "Warning"
+  # No names with a dot or dash here: the API starts through sh, which drops them. Levels per category: src/IPop.Api/appsettings.json.
   Logging__Console__FormatterName: "simple"
   TZ: "Asia/Jakarta"
 ---
@@ -96,7 +119,9 @@ metadata:
   name: ipop-web-env
 data:
   DOTNET_gcConcurrent: "0"            # see ipop-api-env
+  Logging__LogLevel__Microsoft.AspNetCore: "Warning"   # Information logs every URL with its query (reset-password token)
   AndroidApp__PackageName: "id.co.santos.ipop"
   AndroidApp__Sha256CertFingerprints__0: "D1:3E:A8:9E:2C:4A:4B:FC:27:F0:EC:47:DC:89:4C:A3:9A:B0:6E:03:E3:D8:5B:33:BE:2B:8F:90:C6:D5:D1:11"
   AndroidApp__ApkPath: "/data/android/ipop.apk"
+  AndroidApp__ReleaseDir: "/data/android"
   Notifier__ReleasesPath: "/data/notifier/releases"

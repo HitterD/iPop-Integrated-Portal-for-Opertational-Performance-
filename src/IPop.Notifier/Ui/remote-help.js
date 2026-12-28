@@ -25,7 +25,7 @@
     allowed = new Set((m.defaults || 'control,clipboard').split(',').filter(k => max.has(k) && !(viewOnly && k === 'control')));
     $('#aAv').textContent = m.initials; $('#aTitle').textContent = m.joining ? `${m.helper} from ICT wants to watch` : `${m.helper} from ICT wants to help`;
     $('#aSub').textContent = m.joining ? 'Someone is already helping · view only' : 'Remote help · ' + (m.from ? 'from ' + m.from : m.machine);
-    $('#aText').textContent = viewOnly ? `${m.helper.split(' ')[0]} will see your screen but can't click or type.` : `${m.helper.split(' ')[0]} will see your screen and can use the mouse and keyboard. You can end it any time.`;
+    $('#aText').textContent = viewOnly ? `${firstName(m.helper)} will see your screen but can't click or type.` : `${firstName(m.helper)} will see your screen and can use the mouse and keyboard. You can end it any time.`;
     drawOpts(viewOnly);
     const c = $('#cnt'); c.style.transition = 'none'; c.style.width = '100%';
     requestAnimationFrame(() => requestAnimationFrame(() => { c.style.transition = `width ${m.seconds}s linear`; c.style.width = '0%'; }));
@@ -79,8 +79,13 @@
   // Chat: kept while the session lasts (never stored). A message from ICT opens the chat and beeps once.
   let chatOn = false;
   const openChat = on => { chatOn = on; $('#chat').classList.toggle('on', on); if (on) $('#tdot').hidden = true; };
-  function addMsg(text, me) { const d = document.createElement('div'); d.className = 'msg ' + (me ? 'me' : 'them'); d.textContent = text; $('#msgs').appendChild(d); d.scrollIntoView({ block: 'end' }); }
-  app.on('chat', m => { addMsg(m.text, false); if (!chatOn) { $('#tdot').hidden = false; openChat(true); } });
+  // from = another ICT person in the room (not the one helping): their name goes above the message.
+  function addMsg(text, me, from) {
+    const d = document.createElement('div'); d.className = 'msg ' + (me ? 'me' : 'them');
+    if (from) { const b = document.createElement('b'); b.className = 'who'; b.textContent = from; d.appendChild(b); d.appendChild(document.createElement('br')); }
+    d.appendChild(document.createTextNode(text)); $('#msgs').appendChild(d); d.scrollIntoView({ block: 'end' });
+  }
+  app.on('chat', m => { addMsg(m.text, false, m.from); if (!chatOn) { $('#tdot').hidden = false; openChat(true); } });
   $('#chatBtn').onclick = () => { openChat(!chatOn); if (chatOn) $('#chatIn').focus(); };
   $('#chatX').onclick = () => openChat(false);
   const send = () => { const v = $('#chatIn').value.trim(); if (!v) return; post({ type: 'chatSend', text: v }); addMsg(v, true); $('#chatIn').value = ''; };

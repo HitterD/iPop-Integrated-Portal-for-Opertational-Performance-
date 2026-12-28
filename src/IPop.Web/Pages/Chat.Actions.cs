@@ -52,6 +52,12 @@ public partial class Chat
 
     private void StartReply(Guid msgId)
     {
+        ctxMsgId = null;
+        _ = GuardDiscard(() => { EndEdit(); ReplyTo(msgId); return Task.CompletedTask; });
+    }
+
+    private void ReplyTo(Guid msgId)
+    {
         replyToMsg = ChatSvc.ActiveMessages.FirstOrDefault(m => m.Id == msgId);
         ctxMsgId = null;
         // The click left focus on the Reply button (or on <body> once the menu closed);
@@ -66,60 +72,12 @@ public partial class Chat
         focusComposerPending = true;
     }
 
-    // ---- Edit & Delete (Task 13.3) ----
-
-    private void StartEdit(Guid msgId)
-    {
-        var m = ChatSvc.ActiveMessages.FirstOrDefault(x => x.Id == msgId);
-        if (m is not null)
-        {
-            editingMsgId = msgId;
-            // Mentions show as readable "@Name"; SaveEdit turns them back into tokens.
-            (editText, editPickedMentions) = ComposerMentionModel.FromWire(m.Content);
-            focusEditPending = true;
-        }
-        ctxMsgId = null;
-    }
-
-    private async Task SaveEdit()
-    {
-        if (editingMsgId is null) return;
-        var wire = ComposerMentionModel.ToWire(editText, ComposerMentionModel.Prune(editText, editPickedMentions));
-        await Auth.SendAsync(HttpMethod.Put, $"/api/chat/rooms/{ChatSvc.ActiveRoomId}/messages/{editingMsgId}", new { content = wire });
-        editingMsgId = null;
-        editText = "";
-        editPickedMentions = [];
-        focusComposerPending = true;
-    }
-
-    /// Mentions carried by the message being edited (see StartEdit / SaveEdit).
-    private List<IPop.Application.Chat.Mentions.MentionSegment> editPickedMentions = [];
-
-    /// Ctrl/Cmd+Enter saves; plain Enter keeps adding lines. Esc is handled by the chat
-    /// escape chain (HandleChatEscape → CancelEdit).
-    private async Task OnEditKeyDown(Microsoft.AspNetCore.Components.Web.KeyboardEventArgs e)
-    {
-        if (e.Key == "Enter" && (e.CtrlKey || e.MetaKey))
-            await SaveEdit();
-    }
-
-    private void CancelEdit()
-    {
-        editingMsgId = null;
-        editText = "";
-        focusComposerPending = true;
-    }
+    // ---- Delete (Task 13.3; editing lives in Chat.Edit.cs) ----
 
     private async Task ConfirmDelete(Guid msgId)
     {
         ctxMsgId = null;
         await Auth.SendAsync(HttpMethod.Delete, $"/api/chat/rooms/{ChatSvc.ActiveRoomId}/messages/{msgId}");
-    }
-
-    private bool CanEditMsg(Guid msgId)
-    {
-        var m = ChatSvc.ActiveMessages.FirstOrDefault(x => x.Id == msgId);
-        return m is not null && m.SenderNik == GetCurrentUserNik() && !m.IsDeleted && (DateTime.UtcNow - m.CreatedAt).TotalHours < 24;
     }
 
     // ---- Forward (Task 13.4) ----
@@ -136,6 +94,7 @@ public partial class Chat
     {
         if (forwardMsgId is null || forwarding) return;
         forwarding = true;
+        var operation = forwardOperationKey;
         try
         {
             using var res = await Auth.SendAsync(HttpMethod.Post,
@@ -145,8 +104,8 @@ public partial class Chat
                 Toasts.Show("Message forwarded successfully.", ToastKind.Success);
             else
                 Toasts.Show("Failed to forward message.", ToastKind.Error);
-            forwardOpen = false;
-            forwardMsgId = null;
+            // Not the dialog opened since for another message (the chat was switched while this one was on its way).
+            if (forwardOperationKey == operation) { forwardOpen = false; forwardMsgId = null; }
         }
         finally { forwarding = false; }
     }
@@ -154,75 +113,9 @@ public partial class Chat
     private async Task OnPollCreated(string pollPayload)
     {
         pollModalOpen = false;
-        if (ChatSvc.ActiveRoomId is null) return;
+        if (ChatSvc.ActiveRoomId is not { } roomId) return;
         await ChatSvc.SendMessageAsync(pollPayload, null, "poll");
-        scrollToBottom = true;
-    }
-
-    private async Task StartVoiceRecord()
-    {
-        selfRef ??= DotNetObjectReference.Create(this);
-        var ok = await JS.InvokeAsync<bool>("ipop.startAudioRecord", selfRef);
-        if (ok)
-        {
-            isRecordingVoice = true;
-            MicroVoiceStarted();
-            StateHasChanged();
-        }
-        else
-        {
-            Toasts.Show("Microphone permission is required to record audio.", ToastKind.Warning);
-        }
-    }
-
-    private async Task StopAndSendVoiceRecord()
-    {
-        selfRef ??= DotNetObjectReference.Create(this);
-        MicroVoiceStopped();
-        await JS.InvokeVoidAsync("ipop.stopAudioRecord", selfRef);
-        isRecordingVoice = false;
-        StateHasChanged();
-    }
-
-    private async Task CancelVoiceRecord()
-    {
-        MicroVoiceStopped();
-        await JS.InvokeVoidAsync("ipop.cancelAudioRecord");
-        isRecordingVoice = false;
-        StateHasChanged();
-    }
-
-    [Microsoft.JSInterop.JSInvokable]
-    public async Task OnVoiceRecorded(string base64Audio, long fileSize, long durationMs)
-    {
-        if (isRecordingVoice) MicroVoiceStopped(); // 2-minute limit stopped it from JS
-        isRecordingVoice = false;
-        await InvokeAsync(StateHasChanged);
-        if (durationMs > 120000 || string.IsNullOrWhiteSpace(base64Audio) || ChatSvc.ActiveRoomId is null) return;
-        try
-        {
-            var bytes = Convert.FromBase64String(base64Audio);
-            using var form = new MultipartFormDataContent();
-            form.Add(new StringContent(ChatSvc.ActiveRoomId.Value.ToString()), "roomId");
-            var byteContent = new ByteArrayContent(bytes);
-            byteContent.Headers.ContentType = new System.Net.Http.Headers.MediaTypeHeaderValue("audio/webm");
-            form.Add(byteContent, "file", $"voice_{DateTime.UtcNow:yyyyMMdd_HHmmss}.webm");
-
-            var res = await Auth.SendMultipartAsync($"/api/chat/attachments/upload?roomId={ChatSvc.ActiveRoomId.Value}", form);
-            if (res.IsSuccessStatusCode)
-            {
-                var attachments = await res.Content.ReadFromJsonAsync<List<IPop.Application.Chat.AttachmentDto>>();
-                if (attachments?.FirstOrDefault() is { } att)
-                {
-                    await ChatSvc.SendMessageAsync("(voice)", null, "text", [att.Id], [att]);
-                    scrollToBottom = true;
-                }
-            }
-        }
-        catch (Exception ex)
-        {
-            Toasts.Show("Failed to send voice message: " + ex.Message, ToastKind.Error);
-        }
+        if (ChatSvc.ActiveRoomId == roomId) scrollToBottom = true;
     }
 
     // ---- Reactions (Task 13.5) ----
@@ -330,7 +223,7 @@ public partial class Chat
     {
         if (ChatSvc.ActiveRoomId is null || ChatSvc.ActiveRoom is null) return;
         var role = ChatSvc.ActiveRoom.CurrentUserRole;
-        var others = ChatSvc.ActiveRoom.Members.Where(m => m.Nik != GetCurrentUserNik()).ToList();
+        var others = ChatSvc.ActiveRoom.Members.Where(m => m.UserId != GetCurrentUserId()).ToList();
         if (role == "owner" && others.Count > 0)
         {
             var next = others.OrderBy(m => m.Role == "admin" ? 0 : 1).First();
@@ -346,8 +239,9 @@ public partial class Chat
     private async Task ConfirmLeaveGroup()
     {
         leaveConfirmOpen = false;
-        await Auth.SendAsync(HttpMethod.Delete, $"/api/chat/rooms/{ChatSvc.ActiveRoomId}/leave");
-        CloseDetail();
+        var roomId = ChatSvc.ActiveRoomId;
+        await Auth.SendAsync(HttpMethod.Delete, $"/api/chat/rooms/{roomId}/leave");
+        if (ChatSvc.ActiveRoomId == roomId) CloseDetail();
         await ChatSvc.LoadRoomsAsync();
     }
 
@@ -371,24 +265,11 @@ public partial class Chat
 
     private async Task DoSearch()
     {
-        if (searchQuery.Length < 2 || ChatSvc.ActiveRoomId is null) { searchResults = []; return; }
-        var result = await Auth.GetAsync<IPop.Application.Chat.PagedResult<IPop.Application.Chat.MessageDto>>($"/api/chat/rooms/{ChatSvc.ActiveRoomId}/search?q={Uri.EscapeDataString(searchQuery)}&pageSize=20");
+        if (searchQuery.Length < 2 || ChatSvc.ActiveRoomId is not { } roomId) { searchResults = []; return; }
+        var query = searchQuery;
+        var result = await Auth.GetAsync<IPop.Application.Chat.PagedResult<IPop.Application.Chat.MessageDto>>($"/api/chat/rooms/{roomId}/search?q={Uri.EscapeDataString(query)}&pageSize=20");
+        if (ChatSvc.ActiveRoomId != roomId || searchQuery != query) return;   // another chat, or newer text
         searchResults = result?.Items.ToList() ?? [];
-    }
-
-    // ---- Attachment viewer ----
-
-    private void OpenAttachment(IPop.Application.Chat.AttachmentDto att, IReadOnlyList<IPop.Application.Chat.AttachmentDto> siblings)
-    {
-        viewerSiblings = siblings;
-        if (viewerAttachment is null && IPop.Web.Services.ChatAttachments.IsImage(att)) MicroArmZoom();
-        viewerAttachment = att;
-    }
-
-    private void CloseAttachment()
-    {
-        viewerAttachment = null;
-        viewerSiblings = null;
     }
 
     /// Messages sent with files only carry the "(attachment)" placeholder as content —
@@ -397,28 +278,23 @@ public partial class Chat
         m.Attachments.Count > 0 &&
         (string.IsNullOrWhiteSpace(m.Content) || m.Content.Trim() == "(attachment)");
 
-    /// Multiple images in one message tile into a grid; mixed or single sets stack.
-    private static string AttGalleryClass(IPop.Application.Chat.MessageDto m)
-    {
-        var images = m.Attachments.Count(ChatAttachments.IsImage);
-        if (images < 2 || images != m.Attachments.Count) return "stack";
-        return images == 2 ? "grid-2" : "grid-3";
-    }
-
     // ---- Emergency Broadcast (Task 18.1) ----
 
     private async Task SendEmergency()
     {
         if (string.IsNullOrWhiteSpace(emergencyContent) || ChatSvc.ActiveRoomId is null) return;
-        await Auth.SendAsync(HttpMethod.Post, $"/api/chat/rooms/{ChatSvc.ActiveRoomId}/emergency", new { content = emergencyContent.Trim() });
+        var roomId = ChatSvc.ActiveRoomId;
+        await Auth.SendAsync(HttpMethod.Post, $"/api/chat/rooms/{roomId}/emergency", new { content = emergencyContent.Trim() });
+        if (ChatSvc.ActiveRoomId != roomId) return;
         emergencyContent = "";
         emergencyConfirmOpen = false;
     }
 
     // ---- New DM / group creation (driven by the New chat panel) ----
 
-    private async Task CreateDmWith(UserSearchResult user)
+    private async Task CreateDmWith(UserSearchResult user, (int Ticket, string Url)? asked = null)
     {
+        var pick = asked ?? NewPick();
         var response = await Auth.SendAsync(HttpMethod.Post, "/api/chat/rooms/dm", new { recipientId = user.Id });
         if (response.IsSuccessStatusCode)
         {
@@ -428,7 +304,7 @@ public partial class Chat
                 newChatOpen = false;
                 await ChatSvc.LoadRoomsAsync();
                 if (roomFilter == RoomFilter.Groups) roomFilter = RoomFilter.All;
-                OpenRoom(room.Id);
+                if (StillWanted(pick)) OpenRoom(room.Id);
                 return;
             }
         }
@@ -440,6 +316,7 @@ public partial class Chat
     private async Task<bool> CreateGroupWith(string name, IReadOnlyList<UserSearchResult> members,
         byte[]? photo = null, string? photoType = null, string? photoName = null)
     {
+        var pick = NewPick();
         var response = await Auth.SendAsync(HttpMethod.Post, "/api/chat/rooms/group", new
         {
             name,
@@ -477,7 +354,7 @@ public partial class Chat
         newChatOpen = false;
         await ChatSvc.LoadRoomsAsync();
         if (roomFilter == RoomFilter.Unread) roomFilter = RoomFilter.All;
-        OpenRoom(room.Id);
+        if (StillWanted(pick)) OpenRoom(room.Id);
         return true;
     }
 
@@ -496,14 +373,18 @@ public partial class Chat
     private async Task SearchAddMember()
     {
         if (addMemberQuery.Length < 2) { addMemberResults = []; return; }
-        var results = await Auth.GetAsync<List<UserSearchResult>>($"/api/chat/users/search?q={Uri.EscapeDataString(addMemberQuery)}");
+        var query = addMemberQuery;
+        var results = await Auth.GetAsync<List<UserSearchResult>>($"/api/chat/users/search?q={Uri.EscapeDataString(query)}");
+        if (addMemberQuery != query) return;
         addMemberResults = results ?? [];
     }
 
     private async Task AddMemberToGroup(UserSearchResult user)
     {
         if (ChatSvc.ActiveRoomId is null) return;
-        await Auth.SendAsync(HttpMethod.Post, $"/api/chat/rooms/{ChatSvc.ActiveRoomId}/members", new { userId = user.Id });
+        var roomId = ChatSvc.ActiveRoomId;
+        await Auth.SendAsync(HttpMethod.Post, $"/api/chat/rooms/{roomId}/members", new { userId = user.Id });
+        if (ChatSvc.ActiveRoomId != roomId) return;
         addMemberOpen = false;
         addMemberQuery = "";
         addMemberResults = [];
@@ -527,9 +408,9 @@ public partial class Chat
 
     private async Task ArchiveRoom()
     {
-        if (ChatSvc.ActiveRoomId is null) return;
-        await Auth.SendAsync(HttpMethod.Post, $"/api/chat/rooms/{ChatSvc.ActiveRoomId}/archive");
-        CloseDetail();
+        if (ChatSvc.ActiveRoomId is not { } roomId) return;
+        await Auth.SendAsync(HttpMethod.Post, $"/api/chat/rooms/{roomId}/archive");
+        if (ChatSvc.ActiveRoomId == roomId) CloseDetail();
         await ChatSvc.LoadRoomsAsync();
     }
 
@@ -542,20 +423,22 @@ public partial class Chat
         using var res = await Auth.SendAsync(HttpMethod.Post, $"/api/chat/rooms/{roomId}/clear-history");
         if (!res.IsSuccessStatusCode) { Toasts.Show("Could not clear history.", ToastKind.Error); return; }
         await ChatSvc.LoadActiveRoomAsync();
-        CloseDetail();
+        if (ChatSvc.ActiveRoomId == roomId) CloseDetail();
         Toasts.Show("Conversation history cleared for you.", ToastKind.Success);
     }
 
     private async Task ToggleBlockDmUser()
     {
-        var other = ChatSvc.ActiveRoom?.Members.FirstOrDefault(m => m.Nik != GetCurrentUserNik());
+        var other = ChatSvc.ActiveRoom?.Members.FirstOrDefault(m => m.UserId != GetCurrentUserId());
         if (other is null) return;
-        var method = dmUserBlocked ? HttpMethod.Delete : HttpMethod.Post;
-        if (!dmUserBlocked && !await Confirm.AskAsync("Block contact?", $"{other.Name} will no longer be able to send you direct messages.", "Block")) return;
+        var roomId = ChatSvc.ActiveRoomId;
+        var block = !dmUserBlocked;
+        var method = block ? HttpMethod.Post : HttpMethod.Delete;
+        if (block && !await Confirm.AskAsync("Block contact?", $"{other.Name} will no longer be able to send you direct messages.", "Block")) return;
         using var res = await Auth.SendAsync(method, $"/api/chat/users/{other.UserId}/block");
         if (!res.IsSuccessStatusCode) { Toasts.Show("Could not update blocked contact.", ToastKind.Error); return; }
-        dmUserBlocked = !dmUserBlocked;
-        Toasts.Show(dmUserBlocked ? "Contact blocked." : "Contact unblocked.", ToastKind.Success);
+        if (ChatSvc.ActiveRoomId == roomId) dmUserBlocked = block;
+        Toasts.Show(block ? "Contact blocked." : "Contact unblocked.", ToastKind.Success);
     }
 
     // ---- Read receipts toggle (reciprocal for DMs) ----
@@ -602,6 +485,7 @@ public partial class Chat
         {
             var role = room.Id == ChatSvc.ActiveRoomId ? ChatSvc.ActiveRoom?.CurrentUserRole
                 : (await Auth.GetAsync<IPop.Application.Chat.ChatRoomDto>($"/api/chat/rooms/{room.Id}"))?.CurrentUserRole;
+            if (deleteRoom?.Id != room.Id) return;   // the answer is for a dialog since closed or replaced
             deleteRoomCanPurge = role is "owner" or "admin";
         }
         StateHasChanged();
@@ -714,14 +598,14 @@ public partial class Chat
         }
     }
 
-    private async Task StartCallWith(string? nik)
+    private async Task StartCallWith(Guid? userId)
     {
-        if (string.IsNullOrWhiteSpace(nik))
+        if (userId is not { } id || id == Guid.Empty)
         {
-            Toasts.Show("Could not start call: Contact NIK is missing.", ToastKind.Error);
+            Toasts.Show("Could not start call: the contact is missing.", ToastKind.Error);
             return;
         }
-        var room = await CallStateSvc.CreateAsync(nik);
+        var room = await CallStateSvc.CreateAsync(id.ToString("D"));
         if (room is null)
         {
             var msg = !string.IsNullOrWhiteSpace(CallStateSvc.LastError)

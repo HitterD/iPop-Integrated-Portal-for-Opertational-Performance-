@@ -1,0 +1,85 @@
+@* The New / Edit event dialog body (mockup ipop-calendar-109 s1–s3): a labelled Title field that is hard to miss, the form
+   body from the page (kind tiles, when, who, details) and the footer. Save stays enabled; with no title it shows a quiet
+   "Add a title to save" hint and, when pressed, a red underline + "Add a title" under the field, focus on it and the
+   dialog scrolled to it (focus scrolls). The title takes focus on open on desktop only: on a phone the keyboard would cover
+   the bottom sheet. A server error is focused too, so a long dialog never hides it. *@
+@inject IJSRuntime JS
+
+<div class="cal-drawer-body cal-form">
+    @Header
+    <div class="cal-title-field @(showError ? "invalid" : "")">
+        <label class="mkp-kh" for="cal-event-title">Title</label>
+        <input id="cal-event-title" @ref="titleInput" class="cal-title-input" placeholder="Event title" value="@Title" @oninput="TitleInput"
+               maxlength="200" aria-required="true" aria-invalid="@(showError ? "true" : null)" aria-describedby="@(showError ? "cal-event-title-err" : null)" />
+        @if (showError)
+        {
+            <div id="cal-event-title-err" class="cal-title-err" role="alert"><i data-lucide="circle-alert" aria-hidden="true"></i>Add a title</div>
+        }
+    </div>
+    @ChildContent
+    @if (FormError is not null) { <div class="cal-form-error" role="alert" tabindex="-1" @ref="errorBox">@FormError</div> }
+</div>
+<footer class="cal-drawer-foot">
+    @if (TitleEmpty && !Saving) { <span class="cal-save-hint">Add a title to save</span> }
+    <button type="button" class="cal-btn" @onclick="OnCancel">Cancel</button>
+    <button type="button" class="cal-btn primary" disabled="@Saving" @onclick="SaveAsync">@(Saving ? "Saving…" : "Save")</button>
+</footer>
+
+@code {
+    [Parameter] public string Title { get; set; } = "";
+    [Parameter] public EventCallback<string> TitleChanged { get; set; }
+    /// Focus the title when the dialog opens (desktop only, new events).
+    [Parameter] public bool Autofocus { get; set; }
+    [Parameter] public bool Saving { get; set; }
+    [Parameter] public string? FormError { get; set; }
+    [Parameter] public EventCallback OnSave { get; set; }
+    [Parameter] public EventCallback OnCancel { get; set; }
+    /// Above the title (the "filled in from…" banner).
+    [Parameter] public RenderFragment? Header { get; set; }
+    /// Everything between the title and the footer.
+    [Parameter] public RenderFragment? ChildContent { get; set; }
+
+    private ElementReference titleInput, errorBox;
+    private bool showError, focusError;
+    private string? lastError;
+
+    private bool TitleEmpty => string.IsNullOrWhiteSpace(Title);
+
+    private async Task TitleInput(ChangeEventArgs e)
+    {
+        var v = e.Value?.ToString() ?? "";
+        if (showError && !string.IsNullOrWhiteSpace(v)) showError = false;
+        await TitleChanged.InvokeAsync(v);
+    }
+
+    private async Task SaveAsync()
+    {
+        if (TitleEmpty)
+        {
+            showError = true;
+            await FocusAsync(titleInput);
+            return;
+        }
+        await OnSave.InvokeAsync();
+    }
+
+    protected override void OnParametersSet()
+    {
+        // A new server error asks for focus after the next render; the same message again does not.
+        if (FormError != lastError) { focusError = FormError is not null; lastError = FormError; }
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (firstRender && Autofocus) await FocusAsync(titleInput);
+        if (focusError) { focusError = false; await FocusAsync(errorBox); }
+        try { await JS.InvokeVoidAsync("ipop.icons"); }
+        catch (Exception e) when (e is JSException or InvalidOperationException or TaskCanceledException or JSDisconnectedException) { }
+    }
+
+    private static async Task FocusAsync(ElementReference el)
+    {
+        try { await el.FocusAsync(); }
+        catch (Exception e) when (e is JSException or InvalidOperationException or TaskCanceledException or JSDisconnectedException) { }
+    }
+}

@@ -154,12 +154,14 @@ public static class RoomAccess
     /// allowed in this one are moved out at that moment.
     public static DateTime WindowStart(Booking b) => b.StartAt - Early;
 
-    /// "organizer" | "invited" | "guest" | "outsider" for <paramref name="userId"/> in booking <paramref name="b"/>.
+    /// "organizer" | "invited" | "removed" (taken off the meeting: not even with the passcode) | "guest" | "outsider" for <paramref name="userId"/> in booking <paramref name="b"/>.
     public static async Task<string> RoleAsync(IPopDbContext db, Booking b, Guid userId, CancellationToken ct)
     {
         if (b.OrganizerId == userId) return "organizer";
         if (await db.MeetingAttendees.AsNoTracking().AnyAsync(a => a.MeetingId == b.MeetingId && a.UserId == userId && a.RsvpStatus != "decline", ct))
             return "invited";
+        // Before the guest pass: a join at the same moment may still have written one.
+        if (await MeetingRooms.MeetingRemovals.IsRemovedAsync(db, b.MeetingId, userId, ct)) return "removed";
         if (await db.MeetingRoomGuests.AsNoTracking().AnyAsync(g => g.MeetingId == b.MeetingId && g.UserId == userId, ct))
             return "guest";
         return "outsider";

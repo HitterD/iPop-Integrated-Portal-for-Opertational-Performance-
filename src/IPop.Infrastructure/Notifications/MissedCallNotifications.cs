@@ -31,7 +31,7 @@ public static class MissedCallNotifications
         {
             client = new NotificationGatewayClient
             {
-                Id = Guid.NewGuid(), ClientId = ClientSlug, SecretHash = "internal-no-secret", AllowedEventTypes = EventType,
+                Id = Guid.NewGuid(), ClientId = ClientSlug, SecretHash = IPop.Application.Notifications.GatewayModules.InternalSecret, AllowedEventTypes = EventType,
                 RateLimitPerSecond = 0, MaxRecipients = 10000, IsActive = true, CreatedAt = DateTime.UtcNow,
             };
             db.NotificationGatewayClients.Add(client);
@@ -53,19 +53,24 @@ public static class MissedCallNotifications
             var req = new NotificationRequest
             {
                 Id = Guid.NewGuid(), ClientId = client.Id, IdempotencyKey = key, Priority = "normal", EventType = EventType,
-                Title = group ? $"Missed group call · {room.Title}" : $"Missed call from {caller}",
+                Title = IPop.Application.Notifications.NotificationText.Title(group ? $"Missed group call · {room.Title}" : $"Missed call from {caller}"),
                 Body = group ? $"{caller} called the group." : "Voice call",
                 TargetUrl = "/calls?tab=recents", ActorUserId = room.CreatorId,
                 Status = NotificationStatus.Delivered, AcceptedAt = now, DeliveredAt = now, CreatedAt = now, UpdatedAt = now,
             };
             db.NotificationRequests.Add(req);
-            db.NotificationDeliveries.Add(new NotificationDelivery
+            var delivery = new NotificationDelivery
             {
                 Id = Guid.NewGuid(), RequestId = req.Id, UserId = uid, Status = NotificationStatus.Delivered, Channel = "signalr",
                 AttemptCount = 1, DeliveredAt = room.EndedAt ?? now, CreatedAt = now, UpdatedAt = now,
-            });
+            };
+            // The link is the Recents tab, so the call names itself.
+            NotificationFocus.Stamp(req, delivery, room.EndedAt ?? now, new NotificationMeta(TargetKey: NotificationTargetKey.For("call", room.Id)));
+            if (await Calls.CallBackNeeds.CalledSinceAsync(db, room, uid, ct)) delivery.NeedsResolvedAt = now;
+            db.NotificationDeliveries.Add(delivery);
             try { await db.SaveChangesAsync(ct); added.Add(uid); }
-            catch (DbUpdateException) { ChatHistoryNotifications.DetachRows(db); }
+            catch (DbUpdateException) { ChatHistoryNotifications.DetachRows(db); continue; }
+            await NotificationGroupActions.BringBackAsync(db, [uid], delivery.TargetKey, req.Id, null, ct);
         }
         return added;
     }

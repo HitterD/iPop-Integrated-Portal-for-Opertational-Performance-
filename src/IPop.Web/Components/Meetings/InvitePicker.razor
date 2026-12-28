@@ -20,7 +20,7 @@
             var person = p;
             var st = StateOf(person.Key);
             <span class="ip-chip @(st?.State == "busy" ? "busy" : null)">
-                <PersonAvatar Nik="@person.Key" Name="@person.Name" Size="22" Decorative="true" />@person.Name
+                <PersonAvatar UserId="@person.UserId" Name="@person.Name" Size="22" Decorative="true" />@person.Name
                 @if (st?.State == "busy") { <i class="bz" title="@BusyText(st)"></i> }
                 <button type="button" class="xx" title="Remove" aria-label="@($"Remove {person.Name}")" @onclick="() => RemoveAsync(person)" @onclick:stopPropagation="true"><i data-lucide="x"></i></button>
             </span>
@@ -86,7 +86,7 @@
                         var st = StateOf(p.Key);
                         <div class="ip-row @(idx == active ? "on" : null)" id="@OptionId(idx)" role="option" aria-selected="@(idx == active ? "true" : "false")"
                              @onmousedown:preventDefault="true" @onclick="() => ToggleAsync(p)" @onmouseenter="() => active = idx">
-                            <PersonAvatar Nik="@p.Key" Name="@p.Name" Size="34" Decorative="true" />
+                            <PersonAvatar UserId="@p.UserId" Name="@p.Name" Size="34" Decorative="true" />
                             <span class="n"><b>@Mark(p.Name)</b><span>@Mark(p.Department ?? "")</span></span>
                             @if (HasRange)
                             {

@@ -18,6 +18,9 @@ public class AuthState(HttpClient http, IJSRuntime js)
     private DateTime _accessExpiresAt = DateTime.MinValue;
     private bool _keepSignedIn = true;
     private HubConnection? _presence;
+    private bool _presenceStarting;
+    /// Presence:ClientIdOnly from the server, read once per hub start (item 261).
+    private bool _idOnly = PresenceClient.DefaultIdOnly;
     private Timer? _heartbeat;
 
     /// Serializes token refresh; _refreshGeneration lets a caller that queued behind a successful
@@ -52,7 +55,8 @@ public class AuthState(HttpClient http, IJSRuntime js)
     /// Presence-hub link state, for the Directory page's status pill.
     public DirectoryConnectionState ConnectionState { get; private set; } = DirectoryConnectionState.Connecting;
     public event Action? ConnectionStateChanged;
-    public event Action<string, string>? PresenceChanged;
+    /// (userId, status) from presenceChangedById: no NIK on the wire.
+    public event Action<Guid, string>? PresenceChangedById;
     public event Action? DirectoryChanged;
     public event Action? AuditChanged;
 
@@ -88,8 +92,10 @@ public class AuthState(HttpClient http, IJSRuntime js)
     public async Task<DirectoryEmployeeDto?> LoadMeAsync()
     {
         if (Me is not null) return Me;
+        // Side by side: nothing in the permissions call needs the profile, and the first page waits for both.
+        var permissions = LoadPermissionsAsync();
         Me = await GetAsync<DirectoryEmployeeDto>("/api/directory/me");
-        await LoadPermissionsAsync();
+        await permissions;
         await ShareUserAsync();
         return Me;
     }
@@ -136,9 +142,20 @@ public class AuthState(HttpClient http, IJSRuntime js)
         MeChanged?.Invoke();
     }
 
-    /// Reloads the NIK → photo map every avatar renders from.
+    /// Reloads the user id → photo map every avatar renders from (item 230 step B: ?by=id, no NIK). The old
+    /// NIK-keyed map is fetched only while some call-site still looks a photo up by NIK (AvatarPhotos.LegacyLoader).
     public async Task LoadPhotosAsync()
-        => IPop.Web.Models.AvatarPhotos.Set(http.BaseAddress!, await GetAsync<Dictionary<string, string>>("/api/photos"));
+    {
+        IPop.Web.Models.AvatarPhotos.LegacyLoader = LoadLegacyPhotosAsync;
+        var ids = await GetAsync<Dictionary<string, string>>("/api/photos?by=id");
+        // Read before Set: Set re-renders, and a NIK lookup during that render already starts the first legacy read.
+        var legacyWanted = IPop.Web.Models.AvatarPhotos.LegacyWanted;
+        IPop.Web.Models.AvatarPhotos.Set(http.BaseAddress!, ids);
+        if (legacyWanted) await LoadLegacyPhotosAsync();
+    }
+
+    private async Task LoadLegacyPhotosAsync()
+        => IPop.Web.Models.AvatarPhotos.SetLegacy(http.BaseAddress!, await GetAsync<Dictionary<string, string>>("/api/photos"));
 
     /// Bearer + one silent-refresh retry on 401 — the public form of PostWithAuth for pages
     /// that PATCH/PUT/POST, so Admin never has to reach past Send itself.
@@ -179,16 +196,23 @@ public class AuthState(HttpClient http, IJSRuntime js)
     /// Starts the real-time presence connection, idle detection, and a 30-second heartbeat.
     public async Task StartPresenceAsync()
     {
+        if (!IsAuthenticated || IsSuspended || _presence is not null || _presenceStarting) return;
+        _presenceStarting = true;
+        try { _idOnly = await PresenceClient.LoadIdOnlyAsync(this); }
+        finally { _presenceStarting = false; }
         if (!IsAuthenticated || IsSuspended || _presence is not null) return;
-        var hubUrl = new Uri(new Uri(http.BaseAddress!, "/"), "hubs/app");
+        var hubUrl = PresenceClient.HubUrl(new Uri(new Uri(http.BaseAddress!, "/"), "hubs/app"), _idOnly);
         _presence = new HubConnectionBuilder()
             .WithUrl(hubUrl, o => o.AccessTokenProvider = HubAccessTokenAsync)
-            .WithAutomaticReconnect()
+            .WithAutomaticReconnect(HubRetry.Policy())
             .Build();
-        _presence.On<string, string>(RealtimeEvents.PresenceChanged, (nik, status) =>
+        // Admins (and, with Presence:LegacyForUnmarkedClients, unmarked tabs) still get presenceChanged(nik, ..);
+        // every consumer reads the id event, so the legacy one is only acknowledged here (no missing-handler warning).
+        _presence.On<string, string>(RealtimeEvents.PresenceChanged, (_, _) => { });
+        _presence.On<Guid, string>(RealtimeEvents.PresenceChangedById, (userId, status) =>
         {
-            if (Me?.Nik == nik) { MyStatus = status; if (status != "busy") BusyUntil = null; }
-            PresenceChanged?.Invoke(nik, status);
+            if (Me?.UserId == userId) { MyStatus = status; if (status != "busy") BusyUntil = null; }
+            PresenceChangedById?.Invoke(userId, status);
         });
         _presence.On(RealtimeEvents.DirectoryChanged, () => DirectoryChanged?.Invoke());
         _presence.On(RealtimeEvents.AuditChanged, () => AuditChanged?.Invoke());
@@ -206,6 +230,7 @@ public class AuthState(HttpClient http, IJSRuntime js)
         {
             await _presence.StartAsync();
             SetConnectionState(DirectoryConnectionState.Live);
+            _ = PresenceClient.OptOutAsync(_presence, _idOnly);
         }
         catch
         {
@@ -229,6 +254,7 @@ public class AuthState(HttpClient http, IJSRuntime js)
     private void OnHubBack()
     {
         SetConnectionState(DirectoryConnectionState.Live);
+        if (_presence is { } hub) _ = PresenceClient.OptOutAsync(hub, _idOnly);
         _ = SafeBeatAsync();
         DirectoryChanged?.Invoke();
         HubReconnected?.Invoke();
@@ -258,8 +284,16 @@ public class AuthState(HttpClient http, IJSRuntime js)
             new { status = busy ? "busy" : (string?)null, duration = busy ? duration : null });
         if (!res.IsSuccessStatusCode) return;
         var body = await res.Content.ReadFromJsonAsync<PresenceDto>();
-        if (body is not null) { MyStatus = body.Status; BusyUntil = body.BusyUntil; PresenceChanged?.Invoke(Me?.Nik ?? "", MyStatus); }
+        if (body is not null)
+        {
+            MyStatus = body.Status; BusyUntil = body.BusyUntil;
+            if (Me?.UserId is { } myId) PresenceChangedById?.Invoke(myId, MyStatus);
+        }
     }
+
+    /// First page load: "I am online" goes out next to the profile, so the first page already counts this person
+    /// (Dashboard "Team online", own status dot). The hub and the 30 s timer follow in StartPresenceAsync.
+    public Task BeatOnceAsync() => SafeBeatAsync();
 
     private async Task SafeBeatAsync()
     {
@@ -278,7 +312,7 @@ public class AuthState(HttpClient http, IJSRuntime js)
 
     public async Task<(bool Ok, string? Error, bool Locked)> LoginAsync(string nik, string password, string? fingerprint, bool keepSignedIn = true)
     {
-        var res = await http.PostAsJsonAsync("/api/auth/login", new { nik, password, deviceFingerprint = fingerprint });
+        var res = await http.PostAsJsonAsync("/api/auth/login", new { nik, password, deviceFingerprint = fingerprint, keepSignedIn });
         if (!res.IsSuccessStatusCode)
         {
             var err = await ReadError(res);
@@ -339,7 +373,8 @@ public class AuthState(HttpClient http, IJSRuntime js)
     /// and without this gate each one refreshed in parallel: one won, the rest presented the token
     /// it had just revoked, and every one of those failures deleted the good refresh token the
     /// winner had only just stored. The session destroyed itself every quarter of an hour.
-    public async Task<bool> TryRestoreAsync()
+    /// startPresence: false = the caller starts presence itself (first page load: it must not wait for the hub).
+    public async Task<bool> TryRestoreAsync(bool startPresence = true)
     {
         // Sampled BEFORE queueing: if it moves while we wait, another caller's refresh already
         // covered us, and re-sending our now-stale copy is precisely the replay to avoid.
@@ -359,7 +394,7 @@ public class AuthState(HttpClient http, IJSRuntime js)
         // Deliberately outside the gate: StartPresenceAsync sends the first heartbeat, and a
         // heartbeat that 401s re-enters TryRestoreAsync. On WASM's single thread, doing that while
         // still holding the semaphore is a deadlock the app never wakes up from.
-        if (ok && !MustChangePassword) await StartPresenceAsync();
+        if (ok && startPresence && !MustChangePassword) await StartPresenceAsync();
         return ok;
     }
 
@@ -386,7 +421,7 @@ public class AuthState(HttpClient http, IJSRuntime js)
         {
             try
             {
-                res = await http.PostAsJsonAsync("/api/auth/refresh", new { refreshToken = refresh });
+                res = await http.PostAsJsonAsync("/api/auth/refresh", new { refreshToken = refresh, keepSignedIn = _keepSignedIn });
                 if (res.IsSuccessStatusCode || !IsTransientRefreshFailure(res.StatusCode)) break;
             }
             catch (Exception e) when (e is HttpRequestException or TaskCanceledException) { res = null; }
@@ -409,7 +444,7 @@ public class AuthState(HttpClient http, IJSRuntime js)
             }
             if (!string.IsNullOrEmpty(current) && current != refresh)
             {
-                try { res = await http.PostAsJsonAsync("/api/auth/refresh", new { refreshToken = current }); }
+                try { res = await http.PostAsJsonAsync("/api/auth/refresh", new { refreshToken = current, keepSignedIn = _keepSignedIn }); }
                 catch (Exception e) when (e is HttpRequestException or TaskCanceledException) { return false; }
             }
         }
@@ -419,7 +454,10 @@ public class AuthState(HttpClient http, IJSRuntime js)
             // retrying brings it back. Tear down the timer and the hub, then tell the shell — the
             // heartbeat used to keep firing against a corpse, which is what put the red error bar
             // on screen and left "Reconnecting…" up forever.
-            await ClearAsync();
+            // A session that was live ends (forced sign-out): its meeting passcodes go too. Not on the boot restore of a
+            // signed-out tab, which is exactly when a meeting link waits for the sign-in.
+            if (IsAuthenticated) try { await js.InvokeVoidAsync("ipopMeetingLink.clearAll"); } catch { }
+            await ClearAsync(spent: refresh);
             SessionEnded?.Invoke();
             return false;
         }
@@ -578,6 +616,9 @@ public class AuthState(HttpClient http, IJSRuntime js)
             ?? await js.InvokeAsync<string?>("sessionStorage.getItem", RefreshKey);
         if (!string.IsNullOrEmpty(refresh))
             try { await http.PostAsJsonAsync("/api/auth/logout", new { refreshToken = refresh }); } catch { /* best-effort */ }
+        // Meeting link passcodes (js/meeting-link.js) go with a sign-out. Not in ClearAsync: the forced password change
+        // ends the session too, and the meeting link must survive that sign-in again.
+        try { await js.InvokeVoidAsync("ipopMeetingLink.clearAll"); } catch { }
         await ClearAsync();
     }
 
@@ -589,7 +630,9 @@ public class AuthState(HttpClient http, IJSRuntime js)
         catch { /* old cached script or prerender: the native app retries on its next start */ }
     }
 
-    private async Task ClearAsync()
+    /// <paramref name="spent"/>: the refresh token the server refused. Tabs share localStorage, so it is only
+    /// removed while it is still that token; one another tab stored meanwhile stays (AuthStaleTabClearTests).
+    private async Task ClearAsync(string? spent = null)
     {
         try { await js.InvokeVoidAsync("ipopNative.signedOut"); } catch { }
         // Everything synchronous first: an in-flight request on the old session can end it
@@ -615,8 +658,12 @@ public class AuthState(HttpClient http, IJSRuntime js)
         if (js is IJSInProcessRuntime sync)
         {
             try { sync.InvokeVoid("ipop.cacheClear", PageCache.StoragePrefix); } catch { }
-            // Mail inline images fetched with this account's token (blob: URLs) go with it.
+            // Mail inline images and lazy video posters fetched/extracted for this account go with it.
             try { sync.InvokeVoid("ipop.mailImages.clear"); } catch { }
+            try { sync.InvokeVoid("ipopVideoGallery.clearLazyCache"); } catch { }
+            // Files keeps its last folder listings in IndexedDB (js/files-fast.js). The database is deleted by name, so this
+            // works even in a tab that never opened Files (the module may not be loaded, so FileState cannot do it).
+            try { sync.InvokeVoid("indexedDB.deleteDatabase", IPop.Web.Services.FileState.ListingDatabase); } catch { }
         }
         // One by one: a subscriber that throws must not stop the others from dropping this
         // account's data (an exception used to skip every handler after it).
@@ -631,8 +678,9 @@ public class AuthState(HttpClient http, IJSRuntime js)
         var presence = _presence;
         _presence = null;
         if (presence is not null) await presence.DisposeAsync();
-        await js.InvokeVoidAsync("localStorage.removeItem", RefreshKey);
-        await js.InvokeVoidAsync("sessionStorage.removeItem", RefreshKey);
+        foreach (var store in new[] { "localStorage", "sessionStorage" })
+            if (spent is null || await js.InvokeAsync<string?>(store + ".getItem", RefreshKey) == spent)
+                await js.InvokeVoidAsync(store + ".removeItem", RefreshKey);
         await ShareUserAsync();
         SetConnectionState(DirectoryConnectionState.Connecting);
     }

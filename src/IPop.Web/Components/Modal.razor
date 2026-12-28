@@ -4,7 +4,7 @@
 @if (IsOpen || closing)
 {
     <div class="modal-backdrop @(closing ? "mi-closing" : "")" @onclick="OnBackdrop">
-        <div class="modal-card @(Wide ? "wide" : "")" role="dialog" aria-modal="true" @onclick:stopPropagation>
+        <div class="modal-card @(Wide ? "wide" : "") @Class" role="dialog" aria-modal="true" @onclick:stopPropagation>
             <div class="modal-head">
                 <div>
                     <div class="modal-title">@Title</div>
@@ -27,6 +27,8 @@
     [Parameter] public string Title { get; set; } = "";
     [Parameter] public string? Subtitle { get; set; }
     [Parameter] public bool Wide { get; set; }
+    /// <summary>Extra class on the card, for one dialog that needs its own width or layout.</summary>
+    [Parameter] public string? Class { get; set; }
     [Parameter] public bool CloseOnBackdrop { get; set; } = true;
     [Parameter] public bool CloseOnEscape { get; set; } = true;
     [Parameter] public RenderFragment? ChildContent { get; set; }

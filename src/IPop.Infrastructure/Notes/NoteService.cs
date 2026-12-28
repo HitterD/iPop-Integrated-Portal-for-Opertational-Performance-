@@ -1,7 +1,10 @@
 using IPop.Application.Notes;
+using IPop.Application.Notifications;
 using IPop.Core.Entities;
+using IPop.Infrastructure.Notifications;
 using IPop.Infrastructure.Persistence;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Logging;
 
 namespace IPop.Infrastructure.Notes;
 
@@ -9,7 +12,7 @@ namespace IPop.Infrastructure.Notes;
 /// Access to a page is the highest grant on the page or any ancestor: owning any page in the chain
 /// makes you owner, and a share (to you, or to a chat room you are currently in) grants its level.
 /// A sub-page therefore inherits every grant of its parents and can only add more.
-public sealed partial class NoteService(IPopDbContext db) : INoteService
+public sealed partial class NoteService(IPopDbContext db, ILogger<NoteService>? log = null, INotificationNeeds? needs = null) : INoteService
 {
     private const int MaxDepth = 32;
     private const int MaxUpdateBytes = 512 * 1024;
@@ -187,7 +190,7 @@ public sealed partial class NoteService(IPopDbContext db) : INoteService
         var visible = await VisibleAsync(userId, ct);
         var ids = visible.Keys.ToList();
         var rows = await db.NotePages.AsNoTracking().Where(p => ids.Contains(p.Id))
-            .Select(p => new { p.Id, p.ParentId, p.Title, p.Emoji, p.IsGuide, p.TodoDone, p.TodoTotal, p.UpdatedAt, p.CreatedAt, p.SortOrder, p.Kind, p.LockedAt, OwnerName = p.Owner.Name, OwnerNik = p.Owner.Nik, p.Excerpt, p.Cover, p.CoverImageId, p.ThumbnailId, p.ThumbnailAt })
+            .Select(p => new { p.Id, p.ParentId, p.Title, p.Emoji, p.IsGuide, p.TodoDone, p.TodoTotal, p.UpdatedAt, p.CreatedAt, p.SortOrder, p.Kind, p.LockedAt, OwnerName = p.Owner.Name, p.OwnerId, p.Excerpt, p.Cover, p.CoverImageId, p.ThumbnailId, p.ThumbnailAt })
             .ToListAsync(ct);
         var favs = (await db.NoteFavorites.AsNoTracking().Where(f => f.UserId == userId).Select(f => f.PageId).ToListAsync(ct)).ToHashSet();
         var sharedIds = (await db.NoteShares.AsNoTracking().Where(s => ids.Contains(s.PageId)).Select(s => s.PageId).Distinct().ToListAsync(ct)).ToHashSet();
@@ -207,7 +210,7 @@ public sealed partial class NoteService(IPopDbContext db) : INoteService
             return new NoteListItemDto(r.Id, v.ParentId, r.Title, r.Emoji, NoteLevels.Name(v.Access),
                 v.OwnerId == userId, IsShared(r.Id, r.ParentId, v.ParentId), favs.Contains(r.Id), r.IsGuide && v.OwnerId == userId,
                 r.TodoDone, r.TodoTotal, r.UpdatedAt, r.OwnerName, r.SortOrder, r.Kind,
-                r.Kind == "board" ? null : r.Excerpt, r.Cover, r.CoverImageId, r.ThumbnailId, r.ThumbnailAt, r.OwnerNik, r.CreatedAt, r.LockedAt != null);
+                r.Kind == "board" ? null : r.Excerpt, r.Cover, r.CoverImageId, r.ThumbnailId, r.ThumbnailAt, null, r.CreatedAt, r.LockedAt != null, r.OwnerId);
         }).OrderBy(p => p.Title, StringComparer.CurrentCultureIgnoreCase).ToList();
 
         var recent = await db.NoteVisits.AsNoTracking().Where(v => v.UserId == userId && ids.Contains(v.PageId))
@@ -346,7 +349,9 @@ public sealed partial class NoteService(IPopDbContext db) : INoteService
         }
 
         await RecordViewAsync(userId, pageId, ct);
-        return Ok(await BuildPageAsync(userId, pageId, chain, access, ct));
+        var page = await BuildPageAsync(userId, pageId, chain, access, ct);
+        await ResolveMentionsAsync(userId, pageId);
+        return Ok(page);
     }
 
     private async Task<NotePageDto> BuildPageAsync(Guid userId, Guid pageId, List<Node> chain, NoteAccess access, CancellationToken ct)
@@ -355,7 +360,7 @@ public sealed partial class NoteService(IPopDbContext db) : INoteService
         {
             x.Id, x.ParentId, x.Title, x.Emoji, x.Cover, x.Accent, x.Font, x.FullWidth, x.SmallText, x.IsGuide,
             x.CreatedAt, x.UpdatedAt, x.UpdatedById, x.TodoDone, x.TodoTotal, x.ImportSource, x.CoverImageId, x.CoverPosY, x.Kind, x.LockedAt, x.LockedById,
-            OwnerName = x.Owner.Name, OwnerNik = x.Owner.Nik,
+            OwnerName = x.Owner.Name, x.OwnerId,
         }).FirstAsync(ct);
 
         // Breadcrumb: ancestors the user can open (all of them unless access came from a sub-page share).
@@ -390,8 +395,8 @@ public sealed partial class NoteService(IPopDbContext db) : INoteService
         var open = await db.NoteThreads.CountAsync(t => t.PageId == pageId && t.ResolvedAt == null, ct);
 
         return new NotePageDto(p.Id, p.ParentId, p.Title, p.Emoji, p.Cover, p.Accent, p.Font, p.FullWidth, p.SmallText,
-            p.IsGuide, NoteLevels.Name(access), fav, isShared, p.OwnerName, p.OwnerNik, p.CreatedAt, p.UpdatedAt, updatedBy,
-            p.TodoDone, p.TodoTotal, open, crumbs, children, rooms, p.ImportSource, p.CoverImageId, p.CoverPosY, p.Kind, p.LockedAt, lockedBy);
+            p.IsGuide, NoteLevels.Name(access), fav, isShared, p.OwnerName, string.Empty, p.CreatedAt, p.UpdatedAt, updatedBy,
+            p.TodoDone, p.TodoTotal, open, crumbs, children, rooms, p.ImportSource, p.CoverImageId, p.CoverPosY, p.Kind, p.LockedAt, lockedBy, p.OwnerId);
     }
 
     /// Group name, or for a DM the other person's name as seen by <paramref name="viewerId"/>; generic if viewer is not a room member.
@@ -586,6 +591,7 @@ public sealed partial class NoteService(IPopDbContext db) : INoteService
         var now = DateTime.UtcNow;
         await db.NotePages.Where(p => ids.Contains(p.Id))
             .ExecuteUpdateAsync(s => s.SetProperty(p => p.DeletedAt, now).SetProperty(p => p.DeletedById, userId), ct);
+        await ResolveClosedAsync(pageId, ids);
         return Ok(true);
     }
 
@@ -616,10 +622,14 @@ public sealed partial class NoteService(IPopDbContext db) : INoteService
         var pChain = page.ParentId is { } pid ? await ChainAsync(pid, ct) : [];
         var parentGone = page.ParentId is not null && (pChain.Count == 0 || pChain.Any(n => n.DeletedAt != null) || pChain[^1].ParentId != null);
         if (parentGone && page.OwnerId != userId) return Fail<bool>("forbidden");
+        // Both steps or neither: a page out of Trash but still under a trashed parent can be neither opened nor restored.
+        await using var tx = db.Database.CurrentTransaction is null ? await db.Database.BeginTransactionAsync(ct) : null;
         await db.NotePages.Where(p => ids.Contains(p.Id))
             .ExecuteUpdateAsync(s => s.SetProperty(p => p.DeletedAt, (DateTime?)null).SetProperty(p => p.DeletedById, (Guid?)null), ct);
         if (parentGone)
-            await db.NotePages.Where(p => p.Id == pageId).ExecuteUpdateAsync(s => s.SetProperty(p => p.ParentId, (Guid?)null), ct);
+            await ClearingLostAccessAsync([pageId], () => db.NotePages.Where(p => p.Id == pageId)
+                .ExecuteUpdateAsync(s => s.SetProperty(p => p.ParentId, (Guid?)null), ct), ct);
+        if (tx is not null) await tx.CommitAsync(ct);
         return Ok(true);
     }
 
@@ -663,6 +673,7 @@ public sealed partial class NoteService(IPopDbContext db) : INoteService
     private async Task<List<Guid>> PurgeTreeAsync(Guid pageId, Guid ownerId, bool softDeleteOrphans, CancellationToken ct)
     {
         var page = new { OwnerId = ownerId };
+        await using var tx = db.Database.CurrentTransaction is null ? await db.Database.BeginTransactionAsync(ct) : null;
         var subtree = await SubtreeAsync(pageId, q => q, ct);
         var foreignRoots = await db.NotePages.AsNoTracking()
             .Where(p => subtree.Contains(p.Id) && p.Id != pageId && p.OwnerId != page.OwnerId
@@ -671,15 +682,18 @@ public sealed partial class NoteService(IPopDbContext db) : INoteService
         if (foreignRoots.Count > 0)
         {
             var liftedAt = DateTime.UtcNow;
-            await db.NotePages.Where(p => foreignRoots.Contains(p.Id))
-                .ExecuteUpdateAsync(s => s.SetProperty(p => p.ParentId, (Guid?)null).SetProperty(p => p.DeletedAt, liftedAt), ct);
+            await ClearingLostAccessAsync(foreignRoots, () => db.NotePages.Where(p => foreignRoots.Contains(p.Id))
+                .ExecuteUpdateAsync(s => s.SetProperty(p => p.ParentId, (Guid?)null).SetProperty(p => p.DeletedAt, liftedAt), ct), ct);
         }
         var ids = await SubtreeAsync(pageId, q => q, ct);
         var attIds = await db.NoteAttachments.AsNoTracking()
             .Where(a => ids.Contains(a.PageId)).Select(a => a.AttachmentId).Distinct().ToListAsync(ct);
+        if (await StageCommentsPurgedAsync(ids, ct) > 0) await TargetNotifications.SaveSkippingDeletedAsync(db, ct);
         ids.Reverse();   // children first, so the self-referencing FK never blocks
         foreach (var id in ids)
             await db.NotePages.Where(p => p.Id == id).ExecuteDeleteAsync(ct);
+        if (tx is not null) await tx.CommitAsync(ct);
+        await ResolveClosedAsync(pageId, ids);
         if (attIds.Count == 0) return [];
         var stillLinked = (await db.NoteAttachments.AsNoTracking()
             .Where(a => attIds.Contains(a.AttachmentId))

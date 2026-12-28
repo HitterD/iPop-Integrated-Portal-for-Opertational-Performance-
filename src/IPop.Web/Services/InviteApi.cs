@@ -2,9 +2,12 @@ using System.Net.Http.Json;
 
 namespace IPop.Web.Services;
 
-/// Client mirrors of the /api/invite DTOs (meeting scheduling v3 §4). Key = NIK as an opaque key: photos and
-/// AttendeeNiks only, never printed. PhotoUrl is always null; PersonAvatar resolves the photo by Key.
-public record InvitePersonDto(string Key, string Name, string? Department, string? PhotoUrl = null);
+/// Client mirrors of the /api/invite DTOs (meeting scheduling v3 §4). Key = the user id as an opaque key (a NIK only from an
+/// old handoff): photos and the meeting APIs only, never printed. PhotoUrl is always null; PersonAvatar resolves the photo by UserId.
+public record InvitePersonDto(string Key, string Name, string? Department, string? PhotoUrl = null)
+{
+    public Guid? UserId => Guid.TryParse(Key, out var id) ? id : null;
+}
 /// Kind: "chat" | "department". Color: the chat room's avatar colour (chat only).
 public record InviteGroupDto(string Kind, Guid Id, string Name, int Members, string? Color);
 public record InviteSuggestionsDto(IReadOnlyList<InvitePersonDto> Frequent, IReadOnlyList<InvitePersonDto> Department,

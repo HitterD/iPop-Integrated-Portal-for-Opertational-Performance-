@@ -27,6 +27,9 @@ public partial class Files
     private IDisposable? _opFinishedSub;
     private CancellationTokenSource? _liveCts;
     private bool _liveAncestorChanged;
+    private bool _liveAfterPaging;
+    /// The next re-list skips the API's short cache (it follows a folder that changed while it was being read).
+    private bool _liveFresh;
     private bool _disposed;
 
     private sealed record TransferStarted(Guid OperationId);
@@ -108,33 +111,49 @@ public partial class Files
         try { await Task.Delay(400, ct); }
         catch (OperationCanceledException) { return; }
         if (_disposed || ct.IsCancellationRequested || isStarredView || needsCredential || loading) return;
+        // Pages of this folder are still arriving: re-list once they are in, so the change is not lost between two pages.
+        if (_paging) { _liveAfterPaging = true; return; }
         var pathAtStart = currentPath;
         var serverAtStart = server;
         var recycleAtStart = isRecycleBin;
         var ancestorChanged = _liveAncestorChanged;
+        var liveFresh = _liveFresh;
+        _liveFresh = false;
         _liveAncestorChanged = false;
         if (!recycleAtStart && currentPath == "/") return;
         try
         {
-            var url = recycleAtStart
-                ? $"/api/files/recycle?server={server}&path={Uri.EscapeDataString(currentPath)}"
-                : $"/api/files?server={server}&path={Uri.EscapeDataString(currentPath)}";
-            var res = await Auth.SendAsync(HttpMethod.Get, url);
-            if (_disposed || pathAtStart != currentPath || serverAtStart != server || recycleAtStart != isRecycleBin) return; // superseded by navigation
-            if (!res.IsSuccessStatusCode)
+            List<SynoItemDto>? list;
+            if (recycleAtStart)
             {
-                // The folder we are in went away (renamed, moved or deleted by someone else).
-                if (ancestorChanged && !recycleAtStart && (int)res.StatusCode is 404 or 502)
-                {
-                    Toasts.Show("This folder was moved or deleted.", ToastKind.Info);
-                    GoUp();
-                }
-                return;
+                var res = await Auth.SendAsync(HttpMethod.Get, $"/api/files/recycle?server={server}&path={Uri.EscapeDataString(currentPath)}");
+                if (_disposed || pathAtStart != currentPath || serverAtStart != server || recycleAtStart != isRecycleBin) return; // superseded by navigation
+                if (!res.IsSuccessStatusCode) return;
+                list = await res.Content.ReadFromJsonAsync<List<SynoItemDto>>();
             }
-            var list = await res.Content.ReadFromJsonAsync<List<SynoItemDto>>();
+            else
+            {
+                var (all, status) = await FetchAllPagesAsync(serverAtStart, pathAtStart, fresh: liveFresh,
+                    () => _disposed || pathAtStart != currentPath || serverAtStart != server || recycleAtStart != isRecycleBin);
+                if (_disposed || pathAtStart != currentPath || serverAtStart != server || recycleAtStart != isRecycleBin) return; // superseded by navigation
+                if (all is null)
+                {
+                    // The folder we are in went away (renamed, moved or deleted by someone else).
+                    if (ancestorChanged && status is 404 or 502)
+                    {
+                        Toasts.Show("This folder was moved or deleted.", ToastKind.Info);
+                        GoUp();
+                    }
+                    return;
+                }
+                list = all;
+            }
             if (list is null || pathAtStart != currentPath || serverAtStart != server) return;
+            // Nothing changed on the NAS (an event for a sibling, a reconnect): no redraw, scroll and selection stay.
+            if (FileState.Etag(list) == FileState.Etag(_filling && _fillTarget is not null ? _fillTarget : items)) return;
+            _fillGen++; _filling = false;
             items = list;
-            if (!recycleAtStart) FileStateService.SetCachedItems(server, currentPath, list);
+            if (!recycleAtStart) { FileStateService.SetCachedItems(server, currentPath, list); _ = FileStateService.SavePersistedAsync(JS, server, currentPath, list); }
             var alive = list.Select(i => i.Path).ToHashSet();
             selectedPaths.RemoveWhere(p => !alive.Contains(p));
             if (infoItem is not null) infoItem = list.FirstOrDefault(i => i.Path == infoItem.Path);

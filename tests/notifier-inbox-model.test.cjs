@@ -133,7 +133,7 @@ assert.equal(m.ticketStatus({ eventType: "ticket.reopened" }), "new");
 assert.equal(m.ticketStatus({ eventType: "ticket.status_changed", body: "x\nReopened by Budi." }), "new");
 assert.equal(m.ticketStatus({ eventType: "ticket.status_changed", body: "x\nStatus: In progress → Resolved." }), "res");
 assert.equal(m.ticketStatus({ eventType: "ticket.status_changed", body: "x\nStatus: Open → In progress." }), null);
-assert.equal(m.ticketStatus({ eventType: "ticket.visit_changed", body: "x\nVisit moved to Mon." }), null);
+assert.equal(m.ticketStatus({ eventType: "ticket.visit_changed", body: "x\nRequested time changed to Mon." }), null);
 assert.equal(m.ticketStatus({ type: "system", targetUrl: `/idesk/tickets/${T1}#update`, body: "x\nAssigned to you." }), "new", "old server: read the sentence");
 assert.equal(m.assignedToMe({ eventType: "ticket.assigned", targetUrl: `/tickets/${T3}` }), false, "requester's 'picked up your ticket' is not mine");
 

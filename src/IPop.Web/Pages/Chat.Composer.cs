@@ -19,6 +19,8 @@ public partial class Chat
 
     private async Task OnComposerInput()
     {
+        // An edit is not a message being written: no link card, draft or typing signal.
+        if (edit is not null) { await CheckMentionAsync(); await GrowComposer(); return; }
         ScheduleComposerLink();
         StageComposerDraft();
         await ChatSvc.SendTypingAsync();
@@ -46,7 +48,7 @@ public partial class Chat
     /// The card is shown only while the debounced link is still the composer's first link, so
     /// clearing or editing the text hides a stale card immediately.
     private string? ComposerPreviewUrl =>
-        composerLinkUrl is { } u && u != composerLinkOff && ComposerFirstLink() == u ? u : null;
+        edit is null && composerLinkUrl is { } u && u != composerLinkOff && ComposerFirstLink() == u ? u : null;
 
     private void ScheduleComposerLink()
     {
@@ -167,7 +169,7 @@ public partial class Chat
     /// every keystroke and surface Blazor's unhandled-error bar.
     private async Task GrowComposer()
     {
-        try { await JS.InvokeVoidAsync("ipop.autoGrow", composerRef); } catch { }
+        try { await JS.InvokeVoidAsync("ipop.autoGrow", EffectiveComposerRef); } catch { }
     }
 
     /// Leaving the composer should clear the remote typing indicator right away instead of
@@ -209,6 +211,7 @@ public partial class Chat
 
     private async Task SendMessage()
     {
+        if (edit is not null) { await SaveEdit(); return; }   // Enter in the composer saves
         var hasText = !string.IsNullOrWhiteSpace(messageText);
         var hasAttachments = pendingAttachments.Count > 0;
         if (!hasText && !hasAttachments) return;
@@ -235,7 +238,12 @@ public partial class Chat
         var ids = hasAttachments ? sentAttachments.Select(a => a.Id).ToList() : null;
         // The optimistic bubble needs real attachment metadata to draw its tiles.
         var previews = hasAttachments ? sentAttachments.Select(a => a.AsDto()).ToList() : null;
-        var blobUrls = sentAttachments.Where(p => !string.IsNullOrEmpty(p.PreviewUrl)).Select(p => p.PreviewUrl!).ToList();
+        var blobUrls = sentAttachments
+            .SelectMany(p => new[] { p.PreviewUrl, p.LocalVideoUrl })
+            .Where(u => !string.IsNullOrEmpty(u))
+            .Select(u => u!)
+            .Distinct()
+            .ToList();
         OnComposerSendStarted(new ComposerSendSnapshot(sendRoomId.Value, key, text, composerText, replyId, sentAttachments));
         NoteMentionAllSend(text);
         var linkOff = composerLinkOff is { } off && MentionRenderer.FirstWebLink(text) == off;
@@ -248,6 +256,8 @@ public partial class Chat
         messageText = "";
         uploadError = null;
         pendingAttachments = [];
+        composerOverlayOpen = false;
+        overlaySelectedIndex = 0;
         replyToMsg = null;
         scrollToBottom = true;
         // Clicking Send moves focus to the button; hand it back so typing can continue.
@@ -315,6 +325,8 @@ public partial class Chat
 
     private Task CloseEmojiPicker()
     {
+        // The same Escape also reaches the page's handler: it must not go on and cancel an edit.
+        TryBeginChatEscape();
         pickerOpen = false;
         focusComposerPending = true;
         return Task.CompletedTask;
@@ -344,15 +356,19 @@ public partial class Chat
     {
         stickerOpen = false;
         pickerOpen = false;
+        var roomId = ChatSvc.ActiveRoomId;
         await ChatSvc.SendMessageAsync(key, null, "sticker");
         ChatSvc.NoteStickerUsed(key);
-        scrollToBottom = true;
-        focusComposerPending = true;
+        if (ChatSvc.ActiveRoomId == roomId) scrollToBottom = focusComposerPending = true;
     }
 
     /// "+ Create" tile: the picker closes and the editor opens empty (file or paste).
+    /// The chat the sticker editor was opened in: "Save and send" goes there, however long the save takes.
+    private Guid? stickerRoomId;
+
     private void OpenStickerEditor()
     {
+        stickerRoomId = ChatSvc.ActiveRoomId;
         stickerOpen = false;
         stickerEditor?.Open();
     }
@@ -360,8 +376,11 @@ public partial class Chat
     private async Task OnStickerEditorSaved((Guid Id, bool Send) saved)
     {
         ChatSvc.StickerTab = "mine";
-        if (saved.Send) await SendStickerKey(IPop.Application.Chat.StickerLimits.Content(saved.Id));
-        else Toasts.Show("Added to My stickers.", ToastKind.Success);
+        if (!saved.Send) { Toasts.Show("Added to My stickers.", ToastKind.Success); return; }
+        var key = IPop.Application.Chat.StickerLimits.Content(saved.Id);
+        await ChatSvc.SendMessageAsync(key, null, "sticker", toRoom: stickerRoomId);
+        ChatSvc.NoteStickerUsed(key);
+        if (ChatSvc.ActiveRoomId == stickerRoomId) scrollToBottom = focusComposerPending = true;
     }
 
     private async Task RemoveSticker(Guid id)
@@ -392,6 +411,7 @@ public partial class Chat
     private void MakeStickerFromAttachment(IPop.Application.Chat.AttachmentDto a)
     {
         ctxMsgId = null;
+        stickerRoomId = ChatSvc.ActiveRoomId;
         stickerEditor?.OpenAttachment(a.Id);
     }
 
@@ -445,7 +465,7 @@ public partial class Chat
     {
         try
         {
-            var c = await JS.InvokeAsync<ComposerCaret>("ipop.caretOf", composerRef);
+            var c = await JS.InvokeAsync<ComposerCaret>("ipop.caretOf", EffectiveComposerRef);
             if (c is not null && c.Start >= 0 && c.Start <= messageText.Length) return c.Start;
         }
         catch { /* fall back to end of text */ }
@@ -490,8 +510,8 @@ public partial class Chat
         if (!useTaskTrigger)
         {
             // Group rooms: the members; DMs: the other person. Never yourself.
-            var me = GetCurrentUserNik();
-            var members = (ChatSvc.ActiveRoom?.Members ?? []).Where(m => m.Nik != me).ToList();
+            var me = GetCurrentUserId();
+            var members = (ChatSvc.ActiveRoom?.Members ?? []).Where(m => m.UserId != me).ToList();
             mentionSuggestions = ComposerMentionModel.Filter(members, query, 10).ToList();
             // Members see @all greyed when an admin switched it off, so the rule is visible.
             mentionShowAll = MayMentionAll || MentionAllOff;
@@ -581,7 +601,7 @@ public partial class Chat
         CloseMentionPopup(true);
         StateHasChanged();
         await Task.Yield(); // let the textarea receive the new value before placing the caret
-        try { await JS.InvokeVoidAsync("ipop.setCaret", composerRef, caret, caret); } catch { }
+        try { await JS.InvokeVoidAsync("ipop.setCaret", EffectiveComposerRef, caret, caret); } catch { }
         await GrowComposer();
     }
 
@@ -616,7 +636,7 @@ public partial class Chat
         EvaluateMention(caret);
         StateHasChanged();
         await Task.Yield();
-        try { await JS.InvokeVoidAsync("ipop.setCaret", composerRef, caret, caret); } catch { }
+        try { await JS.InvokeVoidAsync("ipop.setCaret", EffectiveComposerRef, caret, caret); } catch { }
     }
 
     // ipop-30: insert a bounded p:GUID project mention token so it renders as a clickable chip
@@ -647,26 +667,29 @@ public partial class Chat
         CloseMentionPopup(true);
         StateHasChanged();
         await Task.Yield();
-        try { await JS.InvokeVoidAsync("ipop.setCaret", composerRef, caret, caret); } catch { }
+        try { await JS.InvokeVoidAsync("ipop.setCaret", EffectiveComposerRef, caret, caret); } catch { }
     }
 
     // ---- File Upload (Fix 3) ----
 
     // ---- Profile Drawer (avatar click) ----
 
-    private async Task OpenUserProfile(string? nik)
+    private int profileTicket;
+
+    private async Task OpenUserProfile(Guid? userId)
     {
-        if (string.IsNullOrWhiteSpace(nik)) return;
+        if (userId is not { } id || id == Guid.Empty) return;
         // The DM partner's card IS the DM's info page — show that instead of a second copy.
         var dmOther = ChatSvc.ActiveRoom?.Type == "dm"
-            ? ChatSvc.ActiveRoom.Members.FirstOrDefault(m => m.Nik != GetCurrentUserNik())
+            ? ChatSvc.ActiveRoom.Members.FirstOrDefault(m => m.UserId != GetCurrentUserId())
             : null;
-        if (dmOther is not null && string.Equals(dmOther.Nik, nik, StringComparison.OrdinalIgnoreCase))
+        if (dmOther is not null && dmOther.UserId == id)
         {
             if (drawerOpen) NavigateDetail(DetailPanelView.Main);
             else OpenDetailView(DetailPanelView.Main);
             return;
         }
+        var ticket = ++profileTicket;   // answers can come back in any order: only the person picked last is shown
         // From inside the drawer (member rows) push so Back returns there; otherwise fresh.
         if (drawerOpen) NavigateDetail(DetailPanelView.Person);
         else OpenDetailView(DetailPanelView.Person);
@@ -675,11 +698,11 @@ public partial class Chat
         StateHasChanged();
         try
         {
-            var d = await Auth.GetAsync<IPop.Web.Services.DirectoryEmployeeDto>($"/api/chat/users/{Uri.EscapeDataString(nik)}");
+            var d = await Auth.GetAsync<IPop.Web.Services.DirectoryEmployeeDto>($"/api/chat/users/{id:D}");
             // Ignore a late answer if the user already moved on.
-            if (d is not null && panelView == DetailPanelView.Person) profilePerson = MapEmployee(d);
+            if (d is not null && ticket == profileTicket && panelView == DetailPanelView.Person) profilePerson = MapEmployee(d, id);
         }
-        catch { profilePerson = null; }
+        catch { if (ticket == profileTicket) profilePerson = null; }
         StateHasChanged();
     }
 
@@ -689,167 +712,10 @@ public partial class Chat
         return Task.CompletedTask;
     }
 
-    private static IPop.Web.Models.Employee MapEmployee(IPop.Web.Services.DirectoryEmployeeDto d)
-        => new(d.Name, d.Position ?? "—", d.Nik, d.Extension ?? "—", d.Location ?? "—",
+    /// The contact card's person. The id is the key (the NIK is admin-only data and may be empty here).
+    private static IPop.Web.Models.Employee MapEmployee(IPop.Web.Services.DirectoryEmployeeDto d, Guid id)
+        => new(d.Name, d.Position ?? "—", d.Nik ?? "", d.Extension ?? "—", d.Location ?? "—",
                d.Department ?? "—", d.DepartmentCode, d.Site ?? "—", d.SiteCode,
-               d.Manager ?? "—", d.Email, d.Status, IPop.Web.Models.AvatarPalette.For(d.Nik), d.PhotoPath, d.ManagerNik);
-
-    private const long MaxUploadBytes = ChatUploadPolicy.MaxBytes;
-    private int uploadingFiles;
-    private CancellationTokenSource? composerUploadCts;
-
-    private void CancelComposerUpload()
-    {
-        composerUploadCts?.Cancel();
-        composerUploadCts = null;
-        uploading = false;
-        uploadingFiles = 0;
-    }
-
-    private async Task TriggerFileUpload()
-    {
-        if (uploading) { uploadError = "Wait for the current upload to finish."; return; }
-        if (pendingAttachments.Count >= ChatUploadPolicy.MaxFiles)
-        {
-            uploadError = "You can attach up to 5 files per message.";
-            return;
-        }
-        if (fileInput?.Element is { } input)
-            await JS.InvokeVoidAsync("ipop.clickFileInput", input);
-    }
-
-    private async Task OnFileSelected(InputFileChangeEventArgs e)
-    {
-        if (ChatSvc.ActiveRoomId is null) return;
-        if (uploading) { uploadError = "Wait for the current upload to finish."; return; }
-        failedUpload = null;
-        await UploadFilesAsync(e.GetMultipleFiles(e.FileCount));
-    }
-
-    // Micro #13: a failed upload keeps its files so the error banner can offer Retry
-    // (the input still holds them until the next pick, paste or drop).
-    private IReadOnlyList<IBrowserFile>? failedUpload;
-
-    private async Task RetryFailedUpload()
-    {
-        if (failedUpload is not { } files || uploading) return;
-        failedUpload = null;
-        uploadError = null;
-        await UploadFilesAsync(files);
-    }
-
-    private async Task UploadFilesAsync(IReadOnlyList<IBrowserFile> selected)
-    {
-        if (ChatSvc.ActiveRoomId is not { } roomId) return;
-        var composerId = composerWrapRef.Id;
-        var plan = ChatUploadPolicy.Plan(selected.Select(f => new ChatUploadPolicy.File(f.Name, f.Size)).ToList(), pendingAttachments.Count);
-        uploadError = plan.Notice;
-        if (plan.Accepted.Count == 0) return;
-        var failed = false;
-        var cts = composerUploadCts = new CancellationTokenSource();
-        uploading = true;
-        uploadingFiles = plan.Accepted.Count;
-        StateHasChanged();
-        try
-        {
-            using var content = new MultipartFormDataContent();
-            content.Add(new StringContent(roomId.ToString()), "roomId");
-            foreach (var i in plan.Accepted)
-            {
-                var file = selected[i];
-                var part = new StreamContent(file.OpenReadStream(MaxUploadBytes, cts.Token));
-                part.Headers.ContentType = new System.Net.Http.Headers.MediaTypeHeaderValue(ChatAttachments.Mime(file.ContentType, file.Name));
-                content.Add(part, "file", file.Name);
-            }
-            using var resp = await Auth.SendMultipartAsync($"/api/chat/attachments/upload?roomId={roomId}", content, cts.Token);
-            if (ChatSvc.ActiveRoomId != roomId || composerWrapRef.Id != composerId || _disposed) return;
-            if (resp.IsSuccessStatusCode)
-            {
-                var uploaded = await resp.Content.ReadFromJsonAsync<List<IPop.Application.Chat.AttachmentDto>>();
-                if (uploaded is { Count: > 0 }) await AddPendingWithThumbs(uploaded, roomId, composerId);
-                else uploadError = "No files were uploaded. Select the files and try again.";
-            }
-            else { uploadError = await ReadUploadError(resp); failed = (int)resp.StatusCode >= 500 || resp.StatusCode is System.Net.HttpStatusCode.RequestTimeout or System.Net.HttpStatusCode.BadGateway; }
-        }
-        catch (OperationCanceledException) when (cts.IsCancellationRequested) { }
-        catch (Exception) { if (ChatSvc.ActiveRoomId == roomId && composerWrapRef.Id == composerId && !_disposed) { uploadError = "Couldn't upload. Check your connection, then try again."; failed = true; } }
-        finally
-        {
-            if (failed && ChatSvc.ActiveRoomId == roomId && !_disposed) failedUpload = plan.Accepted.Select(i => selected[i]).ToList();
-            if (composerUploadCts == cts)
-            {
-                composerUploadCts = null;
-                uploading = false;
-                uploadingFiles = 0;
-            }
-            cts.Dispose();
-            if (!_disposed) StateHasChanged();
-        }
-    }
-
-    private async Task AddPendingWithThumbs(IEnumerable<IPop.Application.Chat.AttachmentDto> uploaded, Guid roomId, string? composerId)
-    {
-        foreach (var a in uploaded)
-        {
-            if (ChatSvc.ActiveRoomId != roomId || composerWrapRef.Id != composerId || _disposed) return;
-            string? preview = null;
-            if (ChatAttachments.IsImage(a))
-            {
-                try
-                {
-                    var url = new Uri(Http.BaseAddress!, $"/api/chat/attachments/{a.Id}/thumbnail").ToString();
-                    preview = await JS.InvokeAsync<string?>("ipop.authBlob", url, Auth.AccessToken);
-                }
-                catch { /* keep the typed-card fallback */ }
-            }
-            if (ChatSvc.ActiveRoomId != roomId || composerWrapRef.Id != composerId || _disposed)
-            {
-                if (preview is not null) await JS.InvokeVoidAsync("ipop.revokeBlob", preview);
-                return;
-            }
-            pendingAttachments.Add(new PendingAttachmentItem(a.Id, a.FileName, a.FileSize, a.MimeType, preview));
-        }
-        focusComposerPending = true;
-    }
-
-    private void RemovePending(Guid id)
-    {
-        var idx = pendingAttachments.FindIndex(x => x.Id == id);
-        if (idx < 0) return;
-        var url = pendingAttachments[idx].PreviewUrl;
-        if (!string.IsNullOrEmpty(url))
-            _ = JS.InvokeVoidAsync("ipop.revokeBlob", url);
-        pendingAttachments.RemoveAt(idx);
-    }
-
-    [JSInvokable]
-    public Task OnPasteUploadNotice(string message) => InvokeAsync(() =>
-    {
-        uploadError = message;
-        StateHasChanged();
-    });
-
-    private static async Task<string> ReadUploadError(HttpResponseMessage resp)
-    {
-        try
-        {
-            var body = await resp.Content.ReadFromJsonAsync<Dictionary<string, string>>();
-            if (body is not null && body.TryGetValue("code", out var code))
-                return code switch
-                {
-                    "file_too_large" => "Files can be up to 50 MB each.",
-                    "too_many_attachments" => "You can attach up to 5 files per message.",
-                    "room_not_found" => "This conversation is no longer available.",
-                    "file_required" => "No files were uploaded. Select the files and try again.",
-                    "image_too_large" => body.TryGetValue("message", out var m) ? m : "That picture is too large. Send a smaller one.",
-                    "storage_unavailable" => "The file server is not reachable right now. Try again in a moment.",
-                    _ => "Couldn't upload. Select the files and try again."
-                };
-        }
-        catch { /* non-JSON proxy response */ }
-        if (resp.StatusCode is System.Net.HttpStatusCode.TooManyRequests) return "Too many uploads at once. Wait a minute, then try again.";
-        return resp.StatusCode is System.Net.HttpStatusCode.Forbidden or System.Net.HttpStatusCode.Unauthorized
-            ? "You don't have permission to upload to this conversation."
-            : "Couldn't upload. Check your connection, then select the files and try again.";
-    }
+               d.Manager ?? "—", d.Email, d.Status, IPop.Web.Models.AvatarPalette.For(id.ToString("D")), d.PhotoPath, d.ManagerNik,
+               UserId: d.UserId ?? id);
 }

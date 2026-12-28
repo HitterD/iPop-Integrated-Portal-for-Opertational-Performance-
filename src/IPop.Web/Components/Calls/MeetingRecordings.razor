@@ -1,0 +1,404 @@
+@* Calls & Meetings → Recordings: the server recordings the viewer was in, the player with the meeting's chat, download and
+   delete for everyone. Its own tab since Meeting rooms 10 (it used to sit under "Rooms today"). *@
+@implements IDisposable
+@using System.Globalization
+@using IPop.Application.MeetingRooms
+@using IPop.Web.Components.Meetings
+@inject AuthState Auth
+@inject ToastService Toasts
+@inject IJSRuntime JS
+@inject HttpClient Http
+
+<div class="mrt">
+    <div class="mrt-page">
+        <div class="mrt-section-h"><h2>Recordings</h2><p>Only people who were in the meeting can see these.</p></div>
+        @if (recordingsError)
+        {
+            <div class="mrt-group mrt-error mrt-recs-error" role="status">
+                <i data-lucide="cloud-off"></i><span>Recordings can't be loaded right now.</span>
+                <button type="button" class="mrt-retry" disabled="@retrying" @onclick="RetryAsync">Retry</button>
+            </div>
+        }
+        else if (recordings is null)
+        {
+            <div class="mrt-group mrt-rec-empty" aria-busy="true"><span class="mrt-spinner"></span><span>Loading recordings…</span></div>
+        }
+        else if (recordings.Count > 0)
+        {
+            <div class="mrt-group">
+                @foreach (var rec in recordings)
+                {
+                    var x = rec;
+                    var ready = x.Status == "ready";
+                    <div class="mrt-rec @(x.Id == RecordingId ? "mrt-target" : "")" id="mrt-rec-@x.Id">
+                        <div class="mrt-thumb mrt-r-@x.RoomKey">
+                            <RoomArt Key="@x.RoomKey" Bare="true" />
+                            @if (ready)
+                            {
+                                <button type="button" class="mrt-thumb-play" aria-label="Play @x.Title" @onclick="() => Play(x)"><i><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5v14l11-7z" /></svg></i></button>
+                                @if (x.DurationSeconds is { } secs) { <span class="mrt-dur">@Duration(secs)</span> }
+                            }
+                            else if (x.Status == "processing")
+                            {
+                                <div class="mrt-thumb-play"><span class="mrt-spinner mrt-spinner-light"></span></div>
+                            }
+                            else
+                            {
+                                <div class="mrt-thumb-play"><i data-lucide="triangle-alert"></i></div>
+                            }
+                        </div>
+                        <div class="mrt-rec-t">
+                            <b>@x.Title</b>
+                            <span>@WhenLabel(x.StartedAt), recorded by @x.StartedByName@(ready ? " · Full HD" : "")</span>
+                            <span class="mrt-room-chip"><i class="mrt-r-@x.RoomKey"></i>@x.RoomName, @x.PeopleCount @(x.PeopleCount == 1 ? "person" : "people")@ChatLabel(x.ChatCount)</span>
+                        </div>
+                        <div class="mrt-rec-a">
+                            @if (ready)
+                            {
+                                @if (x.SizeBytes is { } size) { <span class="mrt-size">@Size(size)</span> }
+                                <button type="button" class="mrt-round mrt-download" title="Download" aria-label="Download @x.Title" @onclick="() => DownloadAsync(x)"><i data-lucide="arrow-down-to-line"></i></button>
+                                <button type="button" class="mrt-round mrt-play" title="Play" aria-label="Play @x.Title" @onclick="() => Play(x)"><i data-lucide="play"></i></button>
+                            }
+                            else if (x.Status == "processing")
+                            {
+                                <span class="mrt-processing"><span class="mrt-spinner"></span>Preparing video</span>
+                            }
+                            else
+                            {
+                                <span class="mrt-processing mrt-failed">Recording failed</span>
+                            }
+                            @if (x.CanDelete)
+                            {
+                                <button type="button" class="mrt-round mrt-del" title="Delete" aria-label="Delete @x.Title" @onclick="() => AskDelete(x)"><i data-lucide="trash-2"></i></button>
+                            }
+                        </div>
+                    </div>
+                }
+            </div>
+        }
+        else
+        {
+            <div class="mrt-group mrt-rec-empty"><i data-lucide="film"></i><span>No recordings yet. Server recordings you attend appear here.</span></div>
+        }
+        <p class="mrt-foot">@(recordings?.Any(r => r.CanDelete) == true ? "Delete shows for whoever started the recording and the meeting organizer. " : "")Recordings are deleted automatically after @RetentionDays days.</p>
+    </div>
+</div>
+
+@if (playing is { } pl && playingSrc is not null)
+{
+    <div class="mrt-scrim mrt-scrim-dark" @onclick="ClosePlayer">
+        <div class="mrt-player @(playerChat is { Count: > 0 } ? "mrt-with-chat" : "")" role="dialog" aria-modal="true" aria-label="@pl.Title" @onclick:stopPropagation="true">
+            <div class="mrt-vid"><video id="mrt-player-video" controls autoplay playsinline preload="metadata" src="@playingSrc"></video></div>
+            <div class="mrt-player-bar">
+                <div class="mrt-player-t"><b>@pl.Title</b><small>@pl.RoomName · @WhenLabel(pl.StartedAt)@(pl.DurationSeconds is { } d ? " · " + Duration(d) : "") · Full HD 1080p</small></div>
+                <a class="mrt-pill mrt-download" href="@(playingSrc + "&download=1")" download title="Download" aria-label="Download @pl.Title"><i data-lucide="arrow-down-to-line"></i><span>Download</span></a>
+                @if (pl.CanDelete)
+                {
+                    <button type="button" class="mrt-pill mrt-pill-red mrt-del" title="Delete" aria-label="Delete @pl.Title" @onclick="() => AskDelete(pl)"><i data-lucide="trash-2"></i><span>Delete</span></button>
+                }
+                <button type="button" class="mrt-pill mrt-close" title="Close" aria-label="Close" @onclick="ClosePlayer"><i data-lucide="x"></i><span>Close</span></button>
+            </div>
+            @if (playerChat is { Count: > 0 } lines)
+            {
+                <aside class="mrt-side-chat" aria-label="Chat during the meeting">
+                    <h4>Chat during the meeting</h4>
+                    <div class="mrt-msgs">
+                        @foreach (var line in lines)
+                        {
+                            var l = line;
+                            if (l.Kind == "system")
+                            {
+                                <div class="mrt-sysm" @key="l.Id">@l.Text</div>
+                                continue;
+                            }
+                            <div class="mrt-m" @key="l.Id">
+                                <span class="mrt-mono" style="background:@FaceColor(l.Name)" aria-hidden="true">@IPop.Web.Models.AvatarPhotos.Initials(l.Name)</span>
+                                <div class="mrt-bub">
+                                    <span class="mrt-nm">@if (l.Offset is { } off) { <button type="button" class="mrt-ts" title="Play from here" aria-label="Play from @Offset(off)" @onclick="() => SeekAsync(off)">@Offset(off)</button> }@l.Name</span>
+                                    <p>@foreach (var seg in l.Segments)
+                                       {
+                                           if (seg.Href is { } href) { <a href="@href" target="_blank" rel="noopener noreferrer">@seg.Text</a> }
+                                           else { @seg.Text }
+                                       }</p>
+                                </div>
+                            </div>
+                        }
+                    </div>
+                </aside>
+            }
+        </div>
+    </div>
+}
+
+@if (deleting is { } del)
+{
+    <div class="mrt-scrim mrt-scrim-top" @onclick="CancelDelete">
+        <div class="mrt-alert" role="alertdialog" aria-modal="true" aria-labelledby="mrt-del-t" @onclick:stopPropagation="true">
+            <div class="mrt-alert-body">
+                <div class="mrt-sym mrt-sym-red"><i data-lucide="trash-2"></i></div>
+                <h3 id="mrt-del-t">Delete this recording?</h3>
+                <p>“@del.Title” and its chat will be removed for @(del.PeopleCount > 1 ? $"all {del.PeopleCount} people who were" : "everyone who was") in the meeting. This can’t be undone.</p>
+            </div>
+            <div class="mrt-alert-actions">
+                <button type="button" @onclick="CancelDelete">Cancel</button>
+                <button type="button" class="mrt-strong mrt-danger" disabled="@deleteBusy" @onclick="DeleteAsync">Delete for everyone</button>
+            </div>
+        </div>
+    </div>
+}
+
+@code {
+    /// /calls?tab=recordings&recording={id} (older links say tab=rooms): scroll to that recording and open the player when it is ready.
+    [Parameter] public Guid? RecordingId { get; set; }
+    /// The number on the tab, after every load.
+    [Parameter] public EventCallback<int> OnCount { get; set; }
+    /// How often the list refreshes while something on it is unfinished. Tests shorten it.
+    [Parameter] public TimeSpan PollInterval { get; set; } = TimeSpan.FromSeconds(10);
+
+    private static readonly CultureInfo En = CultureInfo.InvariantCulture;
+    private const int DefaultRetentionDays = 90;
+
+    private List<MeetingRecordingDto>? recordings;
+    private Guid? scrolledRecording;   // the deep-linked row was scrolled into view
+    private Guid? openedRecording;     // the player was opened for it (only once it is ready)
+    private Guid? pendingReveal;
+    private bool recordingsError, retrying, disposed;
+    private System.Threading.Timer? poll;
+    private MeetingRecordingDto? playing;
+    /// The open player's ticket URL: fetched once when the player opens, never rebuilt on re-render or poll.
+    private string? playingSrc;
+
+    // Recordings: delete (v2 §2.8) and the player's chat (v2 §2.10)
+    private MeetingRecordingDto? deleting;
+    private bool deleteBusy;
+    private List<PlayerLine>? playerChat;
+    /// One saved chat line with its link runs split once (never on re-render).
+    private sealed record PlayerLine(Guid Id, string Name, string Kind, string Text, int? Offset, IReadOnlyList<MeetingRoomOverlay.Segment> Segments);
+    private sealed record RecordingChatLine(Guid Id, Guid UserId, string Name, string Text, DateTime SentAt, string Kind, int? OffsetSeconds);
+
+    protected override async Task OnInitializedAsync()
+    {
+        await LoadRecordingsAsync();
+        // Left the tab while the first load was still running: Dispose already ran, so start nothing.
+        if (disposed) return;
+        poll = new System.Threading.Timer(_ => _ = InvokeAsync(PollAsync), null, PollInterval, PollInterval);
+    }
+
+    protected override void OnParametersSet() => ApplyRecordingLink();
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        try
+        {
+            if (pendingReveal is { } reveal)
+            {
+                pendingReveal = null;
+                await JS.InvokeVoidAsync("ipopRooms.reveal", $"mrt-rec-{reveal}");
+            }
+            await JS.InvokeVoidAsync("ipop.icons");
+        }
+        catch (Exception e) when (e is JSException or InvalidOperationException or TaskCanceledException or JSDisconnectedException) { }
+    }
+
+    private async Task PollAsync()
+    {
+        if (disposed || !(recordingsError || WaitingForLinkedRecording || recordings?.Any(r => r.Status == "processing") == true)) return;
+        try
+        {
+            // Only while someone is looking: a background tab stops polling until it is visible again.
+            if (await JS.InvokeAsync<string>("ipop.visibility") is "hidden") return;
+        }
+        catch (Exception e) when (e is JSException or InvalidOperationException or TaskCanceledException) { }
+        await LoadRecordingsAsync();
+        if (!disposed) StateHasChanged();
+    }
+
+    private async Task RetryAsync()
+    {
+        retrying = true;
+        try { await LoadRecordingsAsync(); }
+        finally { retrying = false; }
+    }
+
+    /// Re-run after every recordings load: the row is scrolled to once it exists, and the player opens once
+    /// the recording is ready, so a link to a recording still being prepared opens it when it finishes.
+    private bool ApplyRecordingLink()
+    {
+        if (RecordingId is not { } id || recordings?.FirstOrDefault(r => r.Id == id) is not { } rec) return false;
+        var changed = false;
+        if (scrolledRecording != id) { scrolledRecording = id; pendingReveal = id; changed = true; }
+        if (openedRecording != id && rec.Status == "ready") { openedRecording = id; _ = InvokeAsync(() => Play(rec)); }
+        return changed;
+    }
+
+    /// The deep-linked recording is not playable yet (not listed yet, or still processing).
+    private bool WaitingForLinkedRecording =>
+        RecordingId is { } id && openedRecording != id
+        && recordings?.FirstOrDefault(r => r.Id == id) is not { Status: "failed" };
+
+    private async Task LoadRecordingsAsync()
+    {
+        try
+        {
+            var r = await Auth.GetResultAsync<List<MeetingRecordingDto>>("/api/meeting-rooms/recordings");
+            if (r.Status is GetStatus.Ok or GetStatus.Empty)
+            {
+                recordings = (r.Value ?? []).OrderByDescending(x => x.StartedAt).ToList();
+                recordingsError = false;
+                ApplyRecordingLink();
+                await OnCount.InvokeAsync(recordings.Count);
+            }
+            else recordingsError = true;
+        }
+        catch (Exception e) when (e is HttpRequestException or TaskCanceledException or System.Text.Json.JsonException) { recordingsError = true; }
+    }
+
+    /// The player/download address: &lt;video src&gt; and &lt;a download&gt; cannot send the Authorization header, so the
+    /// API hands out a URL with a ticket scoped to this recording and user (POST …/ticket). Null = not allowed/offline.
+    private async Task<string?> TicketUrlAsync(Guid id)
+    {
+        try
+        {
+            using var res = await Auth.SendAsync(HttpMethod.Post, $"/api/meeting-rooms/recordings/{id}/ticket");
+            if (!res.IsSuccessStatusCode) return null;
+            var body = await System.Net.Http.Json.HttpContentJsonExtensions.ReadFromJsonAsync<TicketDto>(res.Content);
+            if (string.IsNullOrEmpty(body?.Url)) return null;
+            return Http.BaseAddress is null ? body.Url : new Uri(Http.BaseAddress, body.Url).ToString();
+        }
+        catch (Exception e) when (e is HttpRequestException or TaskCanceledException or System.Text.Json.JsonException or NotSupportedException) { return null; }
+    }
+
+    private sealed record TicketDto(string? Url);
+
+    private async Task Play(MeetingRecordingDto rec)
+    {
+        if (playing?.Id == rec.Id && playingSrc is not null) return;
+        var url = await TicketUrlAsync(rec.Id);
+        if (disposed) return;
+        if (url is null) { Toasts.Show("This recording can't be opened right now.", ToastKind.Error); return; }
+        playing = rec; playingSrc = url; playerChat = null;
+        StateHasChanged();
+        await LoadPlayerChatAsync(rec.Id);
+    }
+
+    /// The chat saved with the recording, by offset. Lines are split into text/link runs once here.
+    private async Task LoadPlayerChatAsync(Guid id)
+    {
+        try
+        {
+            var r = await Auth.GetResultAsync<List<RecordingChatLine>>($"/api/meeting-rooms/recordings/{id}/chat");
+            if (disposed || playing?.Id != id || r.Value is null) return;
+            playerChat = r.Value
+                .Where(l => l.Text is { Length: > 0 } && l.Kind is "text" or "system")
+                .Select(l => new PlayerLine(l.Id, l.Name ?? "", l.Kind, l.Text, l.OffsetSeconds is { } o ? Math.Max(0, o) : null,
+                    l.Kind == "text" ? MeetingRoomOverlay.Segments(l.Text) : []))
+                .ToList();
+            StateHasChanged();
+        }
+        catch (Exception e) when (e is HttpRequestException or TaskCanceledException or System.Text.Json.JsonException) { }
+    }
+
+    private async Task SeekAsync(int seconds)
+    {
+        try { await JS.InvokeVoidAsync("ipopRooms.seek", "mrt-player-video", seconds); }
+        catch (Exception e) when (e is JSException or InvalidOperationException or TaskCanceledException) { }
+    }
+
+    private void ClosePlayer() { playing = null; playingSrc = null; playerChat = null; }
+
+    // ---------------------------------------------------------------- delete a recording
+
+    private void AskDelete(MeetingRecordingDto rec) { if (rec.CanDelete) deleting = rec; }
+    private void CancelDelete() { if (!deleteBusy) deleting = null; }
+
+    private async Task DeleteAsync()
+    {
+        if (deleting is not { } rec || deleteBusy) return;
+        deleteBusy = true;
+        try
+        {
+            using var res = await Auth.SendAsync(HttpMethod.Delete, $"/api/meeting-rooms/recordings/{rec.Id}");
+            if (disposed) return;
+            if (res.IsSuccessStatusCode || res.StatusCode == System.Net.HttpStatusCode.NotFound)
+            {
+                // 404 = already gone (someone else deleted it): the outcome is the same.
+                recordings?.RemoveAll(r => r.Id == rec.Id);
+                if (playing?.Id == rec.Id) { ClosePlayer(); Toasts.Show("This recording was deleted.", ToastKind.Info); }
+            }
+            else if (res.StatusCode == System.Net.HttpStatusCode.Conflict) Toasts.Show("Stop the recording first.", ToastKind.Warning);
+            else if (res.StatusCode == System.Net.HttpStatusCode.Forbidden) Toasts.Show("Only the person who recorded it or the organizer can delete it.", ToastKind.Error);
+            else Toasts.Show("The recording couldn't be deleted. Try again.", ToastKind.Error);
+        }
+        catch (Exception e) when (e is HttpRequestException or TaskCanceledException)
+        {
+            Toasts.Show("The recording couldn't be deleted. Try again.", ToastKind.Error);
+        }
+        finally
+        {
+            deleteBusy = false;
+            deleting = null;
+            if (!disposed) StateHasChanged();
+        }
+    }
+
+    private async Task DownloadAsync(MeetingRecordingDto rec)
+    {
+        var url = await TicketUrlAsync(rec.Id);
+        if (url is null) { Toasts.Show("This recording can't be downloaded right now.", ToastKind.Error); return; }
+        try { await JS.InvokeVoidAsync("ipopRooms.download", url + "&download=1"); }
+        catch (Exception e) when (e is JSException or InvalidOperationException or TaskCanceledException) { }
+    }
+
+    // ---------------------------------------------------------------- presentation
+
+    private static string ChatLabel(int n) => n <= 0 ? "" : n == 1 ? " · 1 chat message" : $" · {n} chat messages";
+
+    /// "00:12", "12:40", "1:02:15": the second of the video a chat line was sent at.
+    internal static string Offset(int seconds)
+    {
+        var t = TimeSpan.FromSeconds(Math.Max(0, seconds));
+        return t.TotalHours >= 1 ? $"{(int)t.TotalHours}:{t.Minutes:00}:{t.Seconds:00}" : $"{t.Minutes:00}:{t.Seconds:00}";
+    }
+
+    private int RetentionDays =>
+        recordings?.Select(r => (int)Math.Round((ToUtc(r.DeleteAfter) - ToUtc(r.StartedAt)).TotalDays)).FirstOrDefault(d => d > 0) is { } d and > 0
+            ? d : DefaultRetentionDays;
+
+    private static string WhenLabel(DateTime utc)
+    {
+        var t = Local(utc);
+        var today = DateTime.Now.Date;
+        if (t.Date == today) return $"Today at {t:HH:mm}";
+        if (t.Date == today.AddDays(-1)) return $"Yesterday at {t:HH:mm}";
+        return t.Year == today.Year ? $"{t.ToString("dddd d MMMM", En)} at {t:HH:mm}" : $"{t.ToString("d MMMM yyyy", En)} at {t:HH:mm}";
+    }
+
+    private static string Duration(int seconds)
+    {
+        var t = TimeSpan.FromSeconds(Math.Max(0, seconds));
+        return t.TotalHours >= 1 ? $"{(int)t.TotalHours}:{t.Minutes:00}:{t.Seconds:00}" : $"{t.Minutes}:{t.Seconds:00}";
+    }
+
+    private static string Size(long bytes)
+    {
+        var mb = bytes / 1024d / 1024d;
+        return mb >= 1024 ? (mb / 1024).ToString("0.0", En) + " GB" : Math.Max(1, Math.Round(mb)).ToString("0", En) + " MB";
+    }
+
+    private static readonly string[] Faces = ["#c47b45", "#3f7d5a", "#5562b8", "#8a5a3c", "#b0412d", "#2f7f8a"];
+    private static string FaceColor(string name)
+    {
+        var h = 0;
+        foreach (var c in name) h = unchecked(h * 31 + c);
+        return Faces[(h & int.MaxValue) % Faces.Length];
+    }
+
+    private static DateTime ToUtc(DateTime d) => d.Kind == DateTimeKind.Unspecified ? DateTime.SpecifyKind(d, DateTimeKind.Utc) : d.ToUniversalTime();
+    private static DateTime Local(DateTime d) => ToUtc(d).ToLocalTime();
+
+    public void Dispose()
+    {
+        disposed = true;
+        poll?.Dispose();
+    }
+}

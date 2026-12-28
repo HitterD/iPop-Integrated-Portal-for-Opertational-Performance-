@@ -9,6 +9,8 @@ import android.app.NotificationManager
 import android.content.Intent
 import android.graphics.Color
 import android.graphics.drawable.GradientDrawable
+import android.media.AudioManager
+import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -48,9 +50,18 @@ class IncomingCallActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        setShowWhenLocked(true)
-        setTurnScreenOn(true)
+        // Activity.setShowWhenLocked/setTurnScreenOn are API 27 (NoSuchMethodError on Android 8.0); the manifest
+        // attributes are 27+ too, so 26 needs the old window flags.
+        if (Build.VERSION.SDK_INT >= 27) {
+            setShowWhenLocked(true)
+            setTurnScreenOn(true)
+        } else {
+            @Suppress("DEPRECATION")
+            window.addFlags(WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED or WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON)
+        }
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        // Volume keys on the call screen change the ring volume (the ringtone plays on the ring stream).
+        volumeControlStream = AudioManager.STREAM_RING
         window.setBackgroundDrawable(GradientDrawable().apply {
             gradientType = GradientDrawable.RADIAL_GRADIENT
             colors = intArrayOf(0xFF1F5A43.toInt(), 0xFF123528.toInt(), 0xFF0B2219.toInt())
@@ -83,7 +94,7 @@ class IncomingCallActivity : Activity() {
         }
         done = false
         setContentView(build())
-        Ringer.start(this, data["tag"] ?: "call:", TIMEOUT_MS)
+        // No Ringer.start here: the call notification (still posted) is the ringtone since 2.1.1.
         main.removeCallbacks(timeout)
         main.postDelayed(timeout, TIMEOUT_MS)
     }
@@ -243,7 +254,8 @@ class IncomingCallActivity : Activity() {
         animators.clear()
         main.removeCallbacks(timeout)
         if (current?.get() === this) current = null
-        // Leaving the screen any way other than answer stops the ring (the notification stays for the timeout).
+        // Stops the fallback app ringer, if it plays. The channel ringtone stops with the notification:
+        // answer / decline / close push / timeout cancel it; leaving the screen otherwise keeps it ringing.
         Ringer.stop(data["tag"])
         super.onDestroy()
     }

@@ -1,6 +1,7 @@
 using IPop.Application.Calls;
 using IPop.Core.Entities;
 using IPop.Infrastructure.Persistence;
+using IPop.Infrastructure.Search;
 using Microsoft.EntityFrameworkCore;
 
 namespace IPop.Infrastructure.Calls;
@@ -17,10 +18,13 @@ public sealed partial class CallService(IPopDbContext db) : ICallService
 
     public async Task<CallResultDto> CreateCallAsync(Guid callerId, CreateCallRequest req, CancellationToken ct)
     {
-        // Peer addressed by NIK (directory identity) — resolved server-side.
+        // Peer addressed by NIK (directory identity) or, for callers who never get a NIK (office rule: NIK is admin-only),
+        // by user id — resolved server-side.
         if (string.IsNullOrWhiteSpace(req.PeerNik))
             return Fail(CallErrors.PeerNotFound, "Peer NIK is required.");
-        var peer = await db.Users.AsNoTracking().FirstOrDefaultAsync(u => u.Nik == req.PeerNik && u.IsActive, ct);
+        var peer = Guid.TryParse(req.PeerNik, out var peerId)
+            ? await db.Users.AsNoTracking().FirstOrDefaultAsync(u => u.Id == peerId && u.IsActive, ct)
+            : await db.Users.AsNoTracking().FirstOrDefaultAsync(u => u.Nik == req.PeerNik && u.IsActive, ct);
         if (peer is null)
             return Fail(CallErrors.PeerNotFound, "Peer user not found or inactive.");
         if (peer.Id == callerId)
@@ -281,7 +285,7 @@ public sealed partial class CallService(IPopDbContext db) : ICallService
         var total = await q.CountAsync(ct);
 
         // Raw per-page rows first (no nav projection in SQL), then resolve peer names
-        // + NIKs from the calls in one follow-up query (NIKs needed for Chat jump).
+        // + user ids from the calls in one follow-up query (call back, Chat jump, profile).
         var raw = await q
             .OrderByDescending(h => h.StartedAt)
             .Skip((p - 1) * size).Take(size)
@@ -295,16 +299,18 @@ public sealed partial class CallService(IPopDbContext db) : ICallService
         var others = await db.CallRooms.AsNoTracking()
             .Where(r => callIds.Contains(r.Id))
             .SelectMany(r => r.Participants.Where(pt => pt.UserId != userId),
-                (r, pt) => new { r.Id, r.Kind, IsCreator = pt.UserId == r.CreatorId, pt.JoinedAt, pt.User.Name, pt.User.Nik })
+                (r, pt) => new { r.Id, r.Kind, IsCreator = pt.UserId == r.CreatorId, pt.JoinedAt, pt.UserId, pt.User.Name, pt.User.Nik, pt.User.PhotoPath })
             .ToListAsync(ct);
         var peerMap = others.GroupBy(x => x.Id).ToDictionary(g => g.Key, g =>
         {
             var ordered = g.OrderByDescending(x => x.IsCreator).ThenBy(x => x.JoinedAt).ToList();
             // Ad-hoc calls (a person was added): "Call with A, B, +N", no single peer to call back.
             return g.First().Kind == CallKind.AdHoc
-                ? (Name: AdHocLabel(ordered.Select(x => x.Name).ToList()), Nik: (string?)null)
-                : (Name: ordered[0].Name, Nik: (string?)ordered[0].Nik);
+                ? (Name: AdHocLabel(ordered.Select(x => x.Name).ToList()), Nik: (string?)null, Id: (Guid?)null, Photo: (string?)null)
+                : (Name: ordered[0].Name, Nik: (string?)ordered[0].Nik, Id: (Guid?)ordered[0].UserId, Photo: ordered[0].PhotoPath);
         });
+        // NIK is admin-only (office rule): everyone else gets the peer's user id to call back / open chat or profile.
+        var admin = await PeopleViewer.CanSeeNikAsync(db, userId, ct);
 
         // Group calls are labelled with the chat group, not with one of the participants.
         var groups = await db.CallRooms.AsNoTracking()
@@ -317,7 +323,7 @@ public sealed partial class CallService(IPopDbContext db) : ICallService
             .Select(i => groupMap.TryGetValue(i.CallId, out var grp)
                 ? i with { PeerName = string.IsNullOrWhiteSpace(grp.Name) ? "Group call" : grp.Name, ChatRoomId = grp.ChatRoomId }
                 : peerMap.TryGetValue(i.CallId, out var peer)
-                ? i with { PeerName = peer.Name, PeerNik = peer.Nik }
+                ? i with { PeerName = peer.Name, PeerNik = admin ? peer.Nik : null, PeerUserId = peer.Id, PeerPhotoId = peer.Photo }
                 : i with { PeerName = "Unknown" })
             .ToList();
 
@@ -480,7 +486,7 @@ public sealed partial class CallService(IPopDbContext db) : ICallService
         r.Participants
             .OrderBy(p => p.JoinedAt)
             .Select(p => new CallParticipantDto(p.UserId, p.User?.Nik ?? "", p.User?.Name ?? "", p.Status,
-                p.IsMuted, p.IsScreenSharing, p.LeftAt, p.JoinedAt, p.InvitedById))
+                p.IsMuted, p.IsScreenSharing, p.LeftAt, p.JoinedAt, p.InvitedById, p.User?.PhotoPath))
             .ToList(),
         ChatRoomId: r.ChatRoomId,
         Title: r.ChatRoom?.Name,
@@ -491,9 +497,8 @@ public sealed partial class CallService(IPopDbContext db) : ICallService
     /// "Call with Jason, Beny, +2" — first names of the other participants, two at most.
     internal static string AdHocLabel(IReadOnlyList<string> names)
     {
-        static string First(string n) => n.Split(' ', StringSplitOptions.RemoveEmptyEntries).FirstOrDefault() ?? n;
         if (names.Count == 0) return "Call";
-        var shown = string.Join(", ", names.Take(2).Select(First));
+        var shown = string.Join(", ", names.Take(2).Select(IPop.Application.PersonName.First));
         return names.Count > 2 ? $"Call with {shown}, +{names.Count - 2}" : $"Call with {shown}";
     }
 

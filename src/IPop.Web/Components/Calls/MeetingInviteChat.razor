@@ -1,0 +1,130 @@
+@* Invite panel → iPop Chat (mockup 3d): pick chats or people, send the invitation as an ordinary message from me. It goes
+   through the normal chat API without a link-preview card, so the link is never looked up. People by user id, never a NIK. *@
+@implements IDisposable
+@using IPop.Application.Chat
+@using IPop.Application.Search
+@inject AuthState Auth
+@inject HubApi Chats
+@inject PhoneState Phone
+@inject IJSRuntime JS
+
+<div class="minv-chat">
+    <div class="minv-chat-h">
+        <button type="button" class="minv-back" aria-label="Back to the invitation" disabled="@sending" @onclick="() => OnClose.InvokeAsync(null)"><i data-lucide="chevron-left"></i></button>
+        <b>Send in iPop Chat</b>
+    </div>
+    <label class="minv-search"><i data-lucide="search"></i><input type="text" placeholder="Search people or groups" aria-label="Search people or groups" autocomplete="off" value="@q" @ref="searchRef" @oninput="SearchAsync" /></label>
+    <div class="minv-list" role="group" aria-label="People and groups">
+        @if (rows is null)
+        {
+            <p class="minv-note" role="status">Loading your chats…</p>
+        }
+        else if (rows.Count == 0)
+        {
+            <p class="minv-note" role="status">@(q.Trim().Length < 2 ? "No recent chats. Search for a person or a group." : "No people or groups found.")</p>
+        }
+        @foreach (var r in rows ?? [])
+        {
+            var on = picked.ContainsKey(r.Id);
+            <button type="button" class="minv-pick @(on ? "on" : "")" role="checkbox" aria-checked="@(on ? "true" : "false")" @key="r.Id" @onclick="() => Flip(r)">
+                @if (r.Group) { <span class="minv-gav" style="@(r.Color is null ? null : $"background:{r.Color}")" aria-hidden="true"><i data-lucide="users"></i></span> }
+                else { <PersonAvatar UserId="@r.UserId" Name="@r.Name" Size="32" Decorative="true" /> }
+                <span class="minv-pt"><b>@r.Name</b>@if (r.Note is { Length: > 0 }) { <small>@r.Note</small> }</span>
+                <span class="minv-ck" aria-hidden="true"><i data-lucide="check"></i></span>
+            </button>
+        }
+    </div>
+    @if (error is not null) { <p class="minv-note bad" role="alert">@error</p> }
+    <button type="button" class="minv-primary minv-send" disabled="@(sending || picked.Count == 0)" @onclick="SendAsync"><i data-lucide="send"></i>@(sending ? "Sending…" : picked.Count > 0 ? $"Send to {picked.Count}" : "Send")</button>
+</div>
+
+@code {
+    [Parameter, EditorRequired] public string Text { get; set; } = "";
+    /// Back (null) or sent ("Invitation sent to 2 chats.").
+    [Parameter] public EventCallback<string?> OnClose { get; set; }
+
+    /// Id = the chat, or the person when there is no direct chat yet (it is made when sending).
+    private sealed record Row(Guid Id, string Name, bool Group, bool IsRoom, Guid? UserId, string? Note, string? Color);
+
+    private List<Row>? rows;
+    private readonly Dictionary<Guid, Row> picked = [];
+    private string q = "";
+    private string? error;
+    private bool sending, disposed;
+    private CancellationTokenSource? cts;
+    private ElementReference searchRef;
+
+    protected override async Task OnInitializedAsync() => rows = await FindAsync("", default);
+
+    private async Task SearchAsync(ChangeEventArgs e)
+    {
+        q = e.Value?.ToString() ?? "";
+        cts?.Cancel(); cts?.Dispose();
+        cts = new CancellationTokenSource();
+        var ct = cts.Token;
+        try { await Task.Delay(200, ct); } catch (TaskCanceledException) { return; }
+        var found = await FindAsync(q.Trim(), ct);
+        if (!ct.IsCancellationRequested && !disposed) rows = found;
+    }
+
+    private async Task<List<Row>> FindAsync(string text, CancellationToken ct)
+    {
+        try
+        {
+            var chats = await Chats.ChatRoomsAsync(text, ct);
+            var list = chats.Select(r => r.Type == "dm"
+                ? new Row(r.Id, r.RecipientName ?? r.Name ?? "", false, true, r.RecipientUserId, null, null)
+                : new Row(r.Id, r.Name ?? "Group", true, true, null, "Group", r.AvatarColor)).ToList();
+            if (text.Length >= 2)
+            {
+                var people = (await Auth.GetResultAsync<PeoplePageDto>($"/api/chat/people?q={Uri.EscapeDataString(text)}&page=1&pageSize=8", ct)).Value?.Items ?? [];
+                list.AddRange(people.Where(p => list.All(r => r.UserId != p.Id))
+                    .Select(p => new Row(p.Id, p.Name, false, false, p.Id, p.Mark ?? p.Department, null)));
+            }
+            // What is picked stays in sight whatever is searched next.
+            return picked.Values.Concat(list.Where(r => !picked.ContainsKey(r.Id))).ToList();
+        }
+        catch (Exception e) when (e is HttpRequestException or TaskCanceledException or System.Text.Json.JsonException) { return picked.Values.ToList(); }
+    }
+
+    private void Flip(Row r)
+    {
+        if (sending) return;
+        error = null;
+        if (!picked.Remove(r.Id)) picked[r.Id] = r;
+    }
+
+    private async Task SendAsync()
+    {
+        if (sending || picked.Count == 0) return;
+        sending = true; error = null;
+        var sent = 0;
+        try
+        {
+            foreach (var r in picked.Values.ToList())
+            {
+                var room = r.IsRoom ? r.Id : await Chats.DirectRoomAsync(r.Id);
+                if (room is not { } id || !await Chats.ShareToChatAsync(id, Text)) continue;
+                sent++;
+                picked.Remove(r.Id);        // Try again sends only to the ones that failed.
+            }
+        }
+        finally { sending = false; }
+        if (disposed) return;
+        if (picked.Count == 0) await OnClose.InvokeAsync(sent == 1 ? "Invitation sent to 1 chat." : $"Invitation sent to {sent} chats.");
+        else error = (sent > 0 ? $"Sent to {sent}. " : "") + $"Couldn't send to {string.Join(", ", picked.Values.Select(r => r.Name))}. Try again.";
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        try
+        {
+            // The button that opened this list is gone: keep the keyboard inside the dialog (a phone would open its keyboard).
+            if (firstRender && !Phone.IsPhone) await searchRef.FocusAsync();
+            await JS.InvokeVoidAsync("ipop.icons");
+        }
+        catch (Exception e) when (e is JSException or InvalidOperationException or TaskCanceledException or JSDisconnectedException) { }
+    }
+
+    public void Dispose() { disposed = true; cts?.Cancel(); cts?.Dispose(); }
+}

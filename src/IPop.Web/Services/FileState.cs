@@ -8,7 +8,7 @@ namespace IPop.Web.Services;
 /// Persists across Blazor navigation so returning to /files is instant (0ms).
 /// Retains last seen server, folder path, history stacks, and cached listings.
 /// </summary>
-public class FileState
+public partial class FileState
 {
     private const string StorageKey = "ipop_files_last_seen";
     private readonly AuthState auth;
@@ -23,6 +23,7 @@ public class FileState
     private void Reset()
     {
         ClearAllCache();
+        ClearPersistedAll();
         CurrentServer = "spj";
         CurrentPath = "/";
         BackStack = [];

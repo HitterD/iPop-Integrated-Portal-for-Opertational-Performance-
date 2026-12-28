@@ -16,7 +16,7 @@ public sealed class SmtpEmailSender(SmtpSettingsStore store, ILogger<SmtpEmailSe
         if (!opt.IsConfigured)
         {
             // Never report success without a server: the outbox keeps the mail until an admin configures SMTP.
-            log.LogWarning("Email not sent: SMTP is not configured");
+            log.LogInformation("Email not sent, SMTP not configured ({Count} recipient(s))", msg.To.Count);
             throw new NotConfiguredException();
         }
         await SendWithAsync(opt, msg, ct);

@@ -78,7 +78,7 @@ public static partial class TicketNotificationText
                 if (IsReopen(f.PreviousStatus, it.Status)) return by is null ? "Reopened." : $"Reopened by {by}.";
                 return StatusSentence(f.PreviousStatus, it.Status);
             case "visit_changed":
-                return visitLabel is null ? null : $"ICT visit moved to {visitLabel}.";
+                return visitLabel is null ? null : $"Requested time changed to {visitLabel}.";
             default:
                 return null;
         }
@@ -106,7 +106,7 @@ public static partial class TicketNotificationText
                                || (f.ClosedReason is null && f.Actor is not null && f.Actor.Nik == it.RequesterNik):
                 return $"Confirmed as fixed by {requester}. The ticket is closed.";
             case "visit_changed" when visitLabel is not null:
-                return $"Visit moved to {visitLabel}.";
+                return $"Requested time changed to {visitLabel}.";
             default:
                 return null;
         }
@@ -152,7 +152,7 @@ public static partial class TicketNotificationText
     }
 
     public static string? FirstName(string? name) =>
-        Clean(name) is { } n ? Nice(n).Split(' ', StringSplitOptions.RemoveEmptyEntries)[0] : null;
+        Clean(name) is { } n ? IPop.Application.PersonName.First(n) : null;
 
     private static readonly TimeSpan Wib = TimeSpan.FromHours(7);
     private static string Day(DateTime utc) => (utc + Wib).ToString("d MMM", CultureInfo.InvariantCulture);

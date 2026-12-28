@@ -1,0 +1,44 @@
+@inject CallState CallSvc
+
+@* The button row of a 1:1 call (moved out of GlobalCallOverlay so the small card and the full video screen share it):
+   Mute, Camera + Share (1:1 video on), Add person, Audio, End / Cancel, with the Add person panel above it and the Audio
+   menu inside it. data-tip names each button in the icon-only bar (css/v6/call-screen.css). *@
+@{
+    var muted = CallSvc.ActiveMe?.IsMuted == true;
+}
+@if (ShowAddPerson && CanAddPerson)
+{
+    <CallAddPerson OnClose="OnCloseAddPerson" />
+}
+<div class="callx-controls">
+    @if (CallSvc.IsActiveCall)
+    {
+        <button type="button" class="callx-ctrl @(muted ? "on" : "")" @onclick="CallSvc.ToggleMuteAudioAsync" aria-pressed="@(muted ? "true" : "false")" data-tip="@(muted ? "Unmute" : "Mute")">
+            <span><i data-lucide="@(muted ? "mic-off" : "mic")"></i></span>@(muted ? "Unmute" : "Mute")
+        </button>
+        @if (CallSvc.ShowVideoUi) { <CallCameraButton /><CallShareButton /> }
+    }
+    @if (CanAddPerson)
+    {
+        <button type="button" class="callx-ctrl callx-add-person @(ShowAddPerson ? "on" : "")" @onclick="OnToggleAddPerson"
+                aria-expanded="@(ShowAddPerson ? "true" : "false")" title="Add person to the call" data-tip="Add person">
+            <span><i data-lucide="user-plus"></i></span>Add person
+        </button>
+    }
+    <CallAudioButton Open="ShowAudio" OnClick="OnToggleAudio" />
+    <button type="button" class="callx-ctrl hangup" @onclick="OnEnd" data-tip="@(CallSvc.IsOutgoingRing ? "Cancel" : "End call")">
+        <span><i data-lucide="phone-off"></i></span>@(CallSvc.IsOutgoingRing ? "Cancel" : "End")
+    </button>
+    <CallAudioPanel Open="ShowAudio" OpenChanged="OnAudioOpenChanged" />
+</div>
+
+@code {
+    [Parameter] public bool ShowAudio { get; set; }
+    [Parameter] public bool ShowAddPerson { get; set; }
+    [Parameter] public bool CanAddPerson { get; set; }
+    [Parameter] public EventCallback OnToggleAudio { get; set; }
+    [Parameter] public EventCallback<bool> OnAudioOpenChanged { get; set; }
+    [Parameter] public EventCallback OnToggleAddPerson { get; set; }
+    [Parameter] public EventCallback OnCloseAddPerson { get; set; }
+    [Parameter] public EventCallback OnEnd { get; set; }
+}

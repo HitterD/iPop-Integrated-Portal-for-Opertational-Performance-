@@ -1,0 +1,5 @@
+{
+  "inside": ["/", "/chat/abc?m=1#x", "/news", "/calls?tab=scheduled&meeting=1", "/idesk/tickets/12#update", "/calendar?back=https://ipop.test//x"],
+  "outside": ["https://evil.test/x", "//evil.test/x", "/\\evil.test", "/\t/evil.test", "/\n/evil.test", "/..//evil.test", "/.//evil.test", "/a/../..//evil.test",
+    "/%2e%2e//evil.test", "javascript:alert(1)", " javascript:alert(1)", "data:text/html,x", "evil.test", "", "/open", "/open.html?to=/x"]
+}

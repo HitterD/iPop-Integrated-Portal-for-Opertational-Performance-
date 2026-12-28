@@ -30,10 +30,10 @@ public partial class CallState : IAsyncDisposable
     private Guid? _elsewhereCallId;
     private readonly SemaphoreSlim _createGate = new(1, 1);
     private JsonElement? _iceServers;
-    // TURN credentials expire (12 h, CallEndpoints.TurnCredentialLifetime): re-fetch before a call
-    // when the last fetch is older than this, so a tab left open overnight still connects via TURN.
+    // Re-fetched before a call when older than this: TURN credentials expire (12 h, CallEndpoints.TurnCredentialLifetime)
+    // and the video kill switch (Calls:Video:Enabled) must reach open tabs by their next call.
     private DateTime _configLoadedAt = DateTime.MinValue;
-    private static readonly TimeSpan ConfigMaxAge = TimeSpan.FromHours(6);
+    private static readonly TimeSpan ConfigMaxAge = TimeSpan.FromMinutes(2);
 
     public CallState(AuthState auth, HttpClient http, IJSRuntime js)
     {
@@ -68,6 +68,7 @@ public partial class CallState : IAsyncDisposable
         _groupCalls.Clear();
         _meetingId = null;
         _groupMediaCallId = null;
+        _nativeCallId = null;
         await DisconnectAsync();
     }
 
@@ -90,12 +91,6 @@ public partial class CallState : IAsyncDisposable
     public bool IsConnected => _hub?.State == HubConnectionState.Connected;
     public string? WebRtcState { get; private set; }
     public string? LastError { get; private set; }
-
-    public CallParticipantDto? ActiveMe =>
-        Current?.Participants.FirstOrDefault(p => p.Nik == _auth.Me?.Nik);
-
-    public CallParticipantDto? RemotePeer =>
-        Current?.Participants.FirstOrDefault(p => p.Nik != _auth.Me?.Nik);
 
     public bool IsIncomingRing =>
         (Current?.Status == CallStatus.Ringing || (IsGroup && Current?.Status == CallStatus.Active))
@@ -151,7 +146,7 @@ public partial class CallState : IAsyncDisposable
         var hubUrl = new Uri(new Uri(_http.BaseAddress!, "/"), "hubs/calls");
         _hub = new HubConnectionBuilder()
             .WithUrl(hubUrl, o => o.AccessTokenProvider = _auth.HubAccessTokenAsync)
-            .WithAutomaticReconnect()
+            .WithAutomaticReconnect(HubRetry.Policy(urgent: true))   // a ring must not wait
             .Build();
 
         _selfRef ??= DotNetObjectReference.Create(this);
@@ -170,44 +165,7 @@ public partial class CallState : IAsyncDisposable
             await HandleCallEndedAsync();
         });
 
-        _hub.On<WebRtcSignalDto>("webrtcSignalReceived", async signal =>
-        {
-            // Only the device that owns the call negotiates media; the account's other
-            // tabs would otherwise answer the same offer and break the caller's session.
-            if (Current is not null && Current.Id == signal.CallId && _ownedCallId == signal.CallId)
-            {
-                if (_peerCallId != signal.CallId) { _peerCallId = signal.CallId; _peerConnection = null; }
-                _selfRef ??= DotNetObjectReference.Create(this);
-                if (signal.Type == "rejoin")
-                {
-                    // The peer reloaded or reconnected: whatever tab it is now is the peer, and
-                    // our old peer connection is dead. Rebuild ours and answer its next offer.
-                    // Both sides came back at once (an API restart): both sent "rejoin" and both
-                    // would wait for an offer. The tab with the lower id offers, the other answers.
-                    _peerConnection = signal.From;
-                    WebRtcState = "reconnecting";
-                    StateChanged?.Invoke();
-                    if (_rejoinSentFor == signal.CallId && string.CompareOrdinal(_tabId, StripTab(signal.From)) < 0)
-                    {
-                        _rejoinSentFor = null;
-                        await _js.InvokeVoidAsync("ipopAudio.endCall");
-                        await _js.InvokeVoidAsync("ipopAudio.initCall", signal.CallId, true, _selfRef, _iceServers);
-                        if (ActiveMe?.IsMuted == true) await _js.InvokeVoidAsync("ipopAudio.setMute", true);
-                        return;
-                    }
-                    _rejoinSentFor = null;
-                    await _js.InvokeVoidAsync("ipopAudio.resetPeer", signal.CallId);
-                    if (ActiveMe?.IsMuted == true) await _js.InvokeVoidAsync("ipopAudio.setMute", true);
-                    return;
-                }
-                if (signal.From is not null)
-                {
-                    if (_peerConnection is null && signal.Type is "offer" or "answer") _peerConnection = signal.From;
-                    else if (_peerConnection is not null && _peerConnection != signal.From) return;
-                }
-                await _js.InvokeVoidAsync("ipopAudio.handleSignal", signal.CallId, signal.Type, signal.Payload);
-            }
-        });
+        _hub.On<WebRtcSignalDto>("webrtcSignalReceived", OnWebRtcSignalAsync);
 
         _hub.Reconnecting += ex =>
         {
@@ -304,8 +262,8 @@ public partial class CallState : IAsyncDisposable
     {
         try
         {
+            var cfg = await FetchCallConfigAsync();   // its video switch reaches webrtc-video.js before checkSupport reads it
             Support = await _js.InvokeAsync<CallSupport>("ipopAudio.checkSupport");
-            var cfg = await _auth.GetAsync<CallConfigDto>("/api/calls/config");
             if (cfg is not null)
             {
                 _iceServers = cfg.IceServers;
@@ -327,14 +285,12 @@ public partial class CallState : IAsyncDisposable
         await LoadConfigAsync();
     }
 
-    private static string? StripTab(string? from) => from is { } f && f.StartsWith("tab:", StringComparison.Ordinal) ? f[4..] : from;
-
     /// The call I'm in and the ringing one are different: the new one waits (banner), never replaces.
     private bool IsWaitingCandidate(CallRoomDto room)
     {
         if (Current is null || Current.Id == room.Id) return false;
         if (!(HasLiveCall && (IsActiveCall || IsOutgoingRing || IsInGroupCall || IsMeeting))) return false;
-        var mine = room.Participants.FirstOrDefault(p => p.Nik == _auth.Me?.Nik);
+        var mine = room.Participants.FirstOrDefault(IsMe);
         return mine?.Status == CallParticipantStatus.Invited;
     }
 
@@ -370,7 +326,7 @@ public partial class CallState : IAsyncDisposable
         {
             // Another device of mine owns this call; only a fresh ring for me is news here.
             if (_elsewhereCallId == room.Id
-                && room.Participants.FirstOrDefault(p => p.Nik == _auth.Me?.Nik)?.Status != CallParticipantStatus.Invited)
+                && room.Participants.FirstOrDefault(IsMe)?.Status != CallParticipantStatus.Invited)
                 return;
             await HandleGroupRoomAsync(room);
             return;
@@ -383,8 +339,8 @@ public partial class CallState : IAsyncDisposable
         if (room.Status is CallStatus.Ended or CallStatus.Declined or CallStatus.Missed && Current?.Id != room.Id)
             return;
 
-        if (_elsewhereCallId == room.Id) return;
-        var mine = room.Participants.FirstOrDefault(p => p.Nik == _auth.Me?.Nik);
+        if (_elsewhereCallId == room.Id || IsStaleRinging(room)) return;
+        var mine = room.Participants.FirstOrDefault(IsMe);
         bool mineIsCaller = mine is not null && room.CreatorId == mine.UserId;
         if (_ownedCallId != room.Id)
         {
@@ -425,7 +381,7 @@ public partial class CallState : IAsyncDisposable
             {
                 _webRtcActiveCallId = room.Id;
                 // Native Android app: "Sedang menelepon" notification with hang up / mute (no-op in browsers).
-                try { await _js.InvokeVoidAsync("ipopNative.callStarted", RemotePeer?.Name ?? room.Title ?? "iPop"); } catch (JSException) { }
+                await NativeCallStartedAsync(room, RemotePeer?.Name ?? room.Title ?? "iPop");
                 _selfRef ??= DotNetObjectReference.Create(this);
                 WebRtcState = "connecting";
                 Quality = null;
@@ -489,9 +445,9 @@ public partial class CallState : IAsyncDisposable
             {
                 await _js.InvokeVoidAsync("ipopAudio.stopAudioTones");
                 await _js.InvokeVoidAsync("ipopAudio.endCall");
-                await _js.InvokeVoidAsync("ipopNative.callEnded");
             }
             catch (JSException) { }
+            await NativeCallEndedAsync();
             LastEndReason = isCaller ? "Call continued on another device" : "Call answered on another device";
             StateChanged?.Invoke();
         }
@@ -542,7 +498,7 @@ public partial class CallState : IAsyncDisposable
         }
         _ownedCallId = room.Id;
         _elsewhereCallId = null;
-        var wasMuted = room.Participants.FirstOrDefault(p => p.Nik == _auth.Me?.Nik)?.IsMuted == true;
+        var wasMuted = room.Participants.FirstOrDefault(IsMe)?.IsMuted == true;
         // Only the hub blipped (same tab, audio still flowing peer to peer): keep the media as it is.
         try
         {
@@ -561,10 +517,11 @@ public partial class CallState : IAsyncDisposable
         LastEndReason = null;
         WebRtcState = "reconnecting";
         StateChanged?.Invoke();
+        BeginHold(room.Id);   // the peer's signals wait until my connection and offer exist (CallState.Glare.cs)
         try
         {
             await _js.InvokeVoidAsync("ipopAudio.stopAudioTones");
-            await _js.InvokeVoidAsync("ipopAudio.endCall");   // a dead peer connection from before the drop
+            await _js.InvokeVoidAsync("ipopAudio.endCall", true);   // a dead peer connection from before the drop; same call, keep the devices
             await EnsureFreshConfigAsync();
             // Tell the peer first, so it drops its dead connection and waits for our offer.
             _rejoinSentFor = room.Id;
@@ -584,6 +541,7 @@ public partial class CallState : IAsyncDisposable
             WebRtcState = "failed";
             LastError = "Couldn't reconnect the call: " + ex.Message;
         }
+        finally { await ReleaseHeldSignalsAsync(); }
         StateChanged?.Invoke();
     }
 
@@ -619,9 +577,9 @@ public partial class CallState : IAsyncDisposable
         {
             await _js.InvokeVoidAsync("ipopAudio.endCall");
             if (hadCall) await _js.InvokeVoidAsync("ipopAudio.playEndTone");
-            await _js.InvokeVoidAsync("ipopNative.callEnded");
         }
         catch (JSException) { }
+        await NativeCallEndedAsync();
         StateChanged?.Invoke();
         if (hadCall) CallEnded?.Invoke();
         await PromoteWaitingAsync();
@@ -651,9 +609,11 @@ public partial class CallState : IAsyncDisposable
     /// Set while practising: returns true when the call was simulated instead of placed.
     public Func<string, bool>? PracticeCall { get; set; }
 
-    public async Task<CallRoomDto?> CreateAsync(string peerNik)
+    /// peerKey: the person's user id (current callers) or a NIK (older links, practice mode); the server takes either.
+    /// It still travels as "peerNik" so the request contract stays the same for older servers.
+    public async Task<CallRoomDto?> CreateAsync(string peerKey)
     {
-        if (PracticeCall?.Invoke(peerNik) == true) return null;
+        if (PracticeCall?.Invoke(peerKey) == true) return null;
         if (HasLiveCall)
         {
             LastError = "Another call is still in progress.";
@@ -677,7 +637,7 @@ public partial class CallState : IAsyncDisposable
             }
             LastError = mic.Ok ? null : mic.Message;
 
-            using var res = await _auth.SendAsync(HttpMethod.Post, "/api/calls", new { peerNik });
+            using var res = await _auth.SendAsync(HttpMethod.Post, "/api/calls", new { peerNik = peerKey });
             if (!res.IsSuccessStatusCode)
             {
                 // Nobody is being rung: the microphone opened by the pre-call check goes off again.
@@ -807,9 +767,9 @@ public partial class CallState : IAsyncDisposable
         try
         {
             await _js.InvokeVoidAsync("ipopAudio.stopAudioTones");
-            await _js.InvokeVoidAsync("ipopNative.callEnded");
         }
         catch (JSException) { }
+        await NativeCallEndedAsync();
         StateChanged?.Invoke();
         CallEnded?.Invoke();
         await PromoteWaitingAsync();
@@ -905,25 +865,6 @@ public partial class CallState : IAsyncDisposable
         return await SignalAsync(Current.Id, "end");
     }
 
-    // ── Devices (overlay picker + "Tes perangkat" dialog) ──
-
-    public Task<AudioDevices> ListDevicesAsync() => _js.InvokeAsync<AudioDevices>("ipopAudio.listDevices").AsTask();
-
-    public async Task<bool> SetInputDeviceAsync(string? deviceId)
-    {
-        _groupInputDeviceId = string.IsNullOrEmpty(deviceId) ? null : deviceId;
-        if (IsGroup) return await _js.InvokeAsync<bool>("ipopGroupCall.setInputDevice", deviceId ?? "");
-        var r = await _js.InvokeAsync<MicCheck>("ipopAudio.setInputDevice", deviceId ?? "");
-        return r.Ok;
-    }
-
-    public async Task<bool> SetOutputDeviceAsync(string? deviceId)
-    {
-        // Both paths learn the choice, so a later group/1:1 call uses the same speaker.
-        await _js.InvokeAsync<bool>("ipopGroupCall.setOutputDevice", deviceId ?? "");
-        return await _js.InvokeAsync<bool>("ipopAudio.setOutputDevice", deviceId ?? "");
-    }
-
     public async Task ToggleMuteAudioAsync()
     {
         if (Current is null) return;
@@ -985,7 +926,7 @@ public partial class CallState : IAsyncDisposable
     {
         if (Current is null) return;
         WebRtcState = state;
-        if (state == "connected") LastError = null;
+        if (state == "connected") { LastError = null; _ = StartPendingCameraAsync(); }   // a "Video call" waiting for this
         StateChanged?.Invoke();
     }
 
@@ -1005,17 +946,6 @@ public partial class CallState : IAsyncDisposable
         _pendingQuality = quality is "fair" or "poor" ? quality : _pendingQuality;
         StateChanged?.Invoke();
     }
-
-    /// The headset in use was unplugged: the call moved to the default microphone.
-    [JSInvokable]
-    public void OnDeviceFallback(string why)
-    {
-        DeviceNotice = why == "unplugged" ? "Headset unplugged. Using the default microphone." : null;
-        StateChanged?.Invoke();
-    }
-
-    /// One-line notice under the call (device fell back), cleared on the next call.
-    public string? DeviceNotice { get; private set; }
 
     /// "Reconnect audio" on a failed 1:1 call: a fresh ICE round, or a full rejoin if that can't run.
     public async Task ReconnectAudioAsync()
@@ -1055,7 +985,6 @@ public partial class CallState : IAsyncDisposable
         _beatCts = null;
         _beatCallId = null;
         _pendingQuality = null;
-        DeviceNotice = null;
     }
 
     private async Task BeatLoopAsync(Guid callId, CancellationToken ct)
@@ -1119,9 +1048,9 @@ public partial class CallState : IAsyncDisposable
 }
 
 public record CallApiError(string? Code, string? Message);
-public record CallConfigDto(JsonElement IceServers, int RingTimeoutSeconds);
-public record CallSupport(bool Secure, bool MediaDevices, bool WebRtc, bool OutputSelect);
+public record CallConfigDto(JsonElement IceServers, int RingTimeoutSeconds, bool? VideoEnabled = null);
+public record CallSupport(bool Secure, bool MediaDevices, bool WebRtc, bool OutputSelect, bool Video = false, string? Share = null);
 public record MicCheck(bool Ok, string? Code, string? Message, string? Label = null);
 public record AudioDevice(string Id, string Label);
-public record AudioDevices(List<AudioDevice> Inputs, List<AudioDevice> Outputs);
+public record AudioDevices(List<AudioDevice> Inputs, List<AudioDevice> Outputs, string? InputId = null, string? OutputId = null);
 internal record IdOnly(Guid Id);

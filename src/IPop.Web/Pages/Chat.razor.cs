@@ -22,7 +22,6 @@ public partial class Chat
     private IPop.Web.Components.Chat.ChatMessageList? msgList;
     private ElementReference composerRef;
     private ElementReference composerWrapRef;
-    private ElementReference qsInputRef;
     private ElementReference ctxMenuRef;
     private bool ctxNeedsPlacement;
     // Id of the textarea the JS Enter/Escape handlers are bound to. The textarea is a new
@@ -60,9 +59,9 @@ public partial class Chat
             .FirstOrDefault(r => r.Id == roomId)?.UnreadCount ?? 0;
         if (unread <= 0) return;
 
-        var me = GetCurrentUserNik();
+        var me = GetCurrentUserId();
         var candidates = ChatSvc.ActiveMessages
-            .Where(m => m.SenderNik != me && m.Type != "system")
+            .Where(m => !ChatIdentity.IsOwn(m, me) && m.Type != "system")
             .ToList();
         if (candidates.Count == 0) return;
 
@@ -81,8 +80,6 @@ public partial class Chat
     private IPop.Application.Chat.MessageDto? replyToMsg;
 
     // ---- Edit State (Task 13.3) ----
-    private Guid? editingMsgId;
-    private string editText = "";
 
     // ---- Forward State (Task 13.4) ----
     private bool forwardOpen;
@@ -122,12 +119,6 @@ public partial class Chat
     private bool groupInfoOpen;
     private bool pinnedPanelOpen;
     private List<IPop.Application.Chat.PinnedMessageDto> pinnedMessages = [];
-    private List<IPop.Application.Chat.AttachmentDto> roomAttachments = [];
-    private IReadOnlyList<IPop.Application.Chat.AttachmentDto> AllRoomAttachments =>
-        ChatSvc.ActiveMessages.AsEnumerable().Reverse().SelectMany(m => m.Attachments)
-            .Concat(roomAttachments)
-            .DistinctBy(a => a.Id)
-            .ToList();
     private string mediaSubTab = "all";
     private string memberFilter = "";
 
@@ -144,15 +135,17 @@ public partial class Chat
     private async Task EnsureDmPersonLoadedAsync()
     {
         if (ChatSvc.ActiveRoom?.Type != "dm") { dmPerson = null; return; }
-        var dmMember = ChatSvc.ActiveRoom.Members.FirstOrDefault(m => m.Nik != GetCurrentUserNik());
-        if (dmMember is null || string.IsNullOrWhiteSpace(dmMember.Nik)) { dmPerson = null; return; }
-        if (dmPerson?.Nik == dmMember.Nik) return;
+        var dmMember = ChatSvc.ActiveRoom.Members.FirstOrDefault(m => m.UserId != GetCurrentUserId());
+        if (dmMember is null || dmMember.UserId == Guid.Empty) { dmPerson = null; return; }
+        if (dmPerson?.UserId == dmMember.UserId) return;
+        var roomId = ChatSvc.ActiveRoomId;
         try
         {
-            var d = await Auth.GetAsync<IPop.Web.Services.DirectoryEmployeeDto>($"/api/chat/users/{Uri.EscapeDataString(dmMember.Nik)}");
-            if (d is not null) dmPerson = MapEmployee(d);
+            var d = await Auth.GetAsync<IPop.Web.Services.DirectoryEmployeeDto>($"/api/chat/users/{dmMember.UserId:D}");
+            if (ChatSvc.ActiveRoomId != roomId) return;   // another chat by now: not its person
+            if (d is not null) dmPerson = MapEmployee(d, dmMember.UserId);
         }
-        catch { dmPerson = null; }
+        catch { if (ChatSvc.ActiveRoomId == roomId) dmPerson = null; }
         StateHasChanged();
     }
 
@@ -187,7 +180,11 @@ public partial class Chat
         pinnedPanelOpen = (view == DetailPanelView.Pinned);
         if (view == DetailPanelView.Pinned) _ = LoadPinnedMessagesAsync();
         if (view == DetailPanelView.Events) _ = LoadRoomEventsAsync();
-        if (view is DetailPanelView.Main or DetailPanelView.Media) _ = LoadRoomAttachmentsAsync();
+        if (view is DetailPanelView.Main or DetailPanelView.Media)
+        {
+            _ = LoadRoomAttachmentsAsync();
+            _ = LoadRoomMediaAsync();
+        }
         if (view == DetailPanelView.Main && ChatSvc.ActiveRoom?.Type == "dm") _ = EnsureDmPersonLoadedAsync();
         StateHasChanged();
     }
@@ -231,19 +228,19 @@ public partial class Chat
 
     /// "Message" on a contact card: already in that DM → just get back to typing;
     /// anyone else → open (or create) the DM with them.
-    private async Task MessagePerson(string? nik)
+    private async Task MessagePerson(Guid? userId)
     {
         var inThatDm = ChatSvc.ActiveRoom?.Type == "dm"
-            && (string.IsNullOrWhiteSpace(nik)
-                || ChatSvc.ActiveRoom.Members.Any(m => m.Nik != GetCurrentUserNik() && string.Equals(m.Nik, nik, StringComparison.OrdinalIgnoreCase)));
+            && (userId is null
+                || ChatSvc.ActiveRoom.Members.Any(m => m.UserId != GetCurrentUserId() && m.UserId == userId));
         CloseDetail();
-        if (inThatDm || string.IsNullOrWhiteSpace(nik))
+        if (inThatDm || userId is not { } id)
         {
             try { await composerRef.FocusAsync(); } catch { }
             return;
         }
-        if (string.Equals(nik, GetCurrentUserNik(), StringComparison.OrdinalIgnoreCase)) return;
-        await OpenDmByNik(nik);
+        if (id == GetCurrentUserId()) return;
+        await OpenDmWith(id.ToString("D"));
     }
 
     /// The DM partner as a contact card: the directory record once loaded (live presence
@@ -252,10 +249,10 @@ public partial class Chat
     {
         if (other is null) return dmPerson;
         var status = string.IsNullOrWhiteSpace(other.PresenceStatus) ? "off" : other.PresenceStatus;
-        if (dmPerson is not null && string.Equals(dmPerson.Nik, other.Nik, StringComparison.OrdinalIgnoreCase))
+        if (dmPerson is not null && dmPerson.UserId == other.UserId)
             return dmPerson.Status == status ? dmPerson : dmPerson with { Status = status };
-        return new IPop.Web.Models.Employee(other.Name, "—", other.Nik, "—", "—", "—", null, "—", null, "—", "",
-            status, IPop.Web.Models.AvatarPalette.For(other.Nik));
+        return new IPop.Web.Models.Employee(other.Name, "—", other.Nik ?? "", "—", "—", "—", null, "—", null, "—", "",
+            status, IPop.Web.Models.AvatarPalette.For(other.UserId.ToString("D")), UserId: other.UserId);
     }
 
     /// A pin from another conversation in the unified Pinned panel: switch room, then jump.
@@ -279,10 +276,10 @@ public partial class Chat
     }
 
     /// Same compose URL everywhere a contact's Mail button appears.
-    private void MailPerson(string? nik)
+    private void MailPerson(Guid? userId)
     {
-        if (string.IsNullOrWhiteSpace(nik)) return;
-        Nav.NavigateTo(PLinks.Mail(nik));
+        if (userId is not { } id || id == Guid.Empty) return;
+        Nav.NavigateTo(PLinks.Mail(id));
     }
 
     private void OpenPinnedSection()
@@ -321,8 +318,10 @@ public partial class Chat
     }
 
     /// Archived or left from the settings view: the room is gone from the list.
-    private Task OnGroupSettingsRoomRemoved()
+    private Task OnGroupSettingsRoomRemoved(Guid roomId)
     {
+        // Another chat may have been picked while the server was archiving or leaving this one.
+        if (roomId != ChatSvc.ActiveRoomId) return Task.CompletedTask;
         CloseDetail();
         CloseActiveConversation();
         StateHasChanged();
@@ -352,14 +351,14 @@ public partial class Chat
 
     private async Task LoadRoomEventsAsync()
     {
-        if (ChatSvc.ActiveRoomId is null) return;
+        if (ChatSvc.ActiveRoomId is not { } roomId) return;
         roomEventsLoading = true;
         StateHasChanged();
-        try
-        {
-            roomEvents = await Auth.GetAsync<List<RoomEventRow>>($"/api/meetings/room/{ChatSvc.ActiveRoomId}") ?? [];
-        }
-        catch { roomEvents = []; }
+        List<RoomEventRow> events;
+        try { events = await Auth.GetAsync<List<RoomEventRow>>($"/api/meetings/room/{roomId}") ?? []; }
+        catch { events = []; }
+        if (ChatSvc.ActiveRoomId != roomId) return;
+        roomEvents = events;
         roomEventsLoading = false;
         StateHasChanged();
     }
@@ -377,6 +376,7 @@ public partial class Chat
 
     private async Task OpenRoomEventDetailAsync(RoomEventRow ev)
     {
+        var roomId = ChatSvc.ActiveRoomId;
         string? location = null;
         string? link = null;
         IReadOnlyList<string> attendees = ChatSvc.ActiveRoom?.Members.Select(m => m.Name).ToList() ?? [];
@@ -394,6 +394,7 @@ public partial class Chat
             }
             catch { }
         }
+        if (ChatSvc.ActiveRoomId != roomId) return;   // not the chat it was opened from any more
         roomEventDetail = new IPop.Web.Components.Chat.EventDetailModal.EventModel(
             ev.Id, ev.Title, ev.StartAt, ev.EndAt, location, link, attendees);
         roomEventModalOpen = true;
@@ -421,23 +422,12 @@ public partial class Chat
 
     private async Task LoadPinnedMessagesAsync()
     {
-        if (ChatSvc.ActiveRoomId is null) return;
-        pinnedMessages = (await Auth.GetAsync<List<IPop.Application.Chat.PinnedMessageDto>>($"/api/chat/rooms/{ChatSvc.ActiveRoomId}/pins")) ?? [];
+        if (ChatSvc.ActiveRoomId is not { } roomId) return;
+        var pins = await Auth.GetAsync<List<IPop.Application.Chat.PinnedMessageDto>>($"/api/chat/rooms/{roomId}/pins");
+        if (ChatSvc.ActiveRoomId != roomId) return;   // left meanwhile: not the next room's pins
+        pinnedMessages = pins ?? [];
         pinCursor = 0;
         StateHasChanged();
-    }
-
-    private async Task LoadRoomAttachmentsAsync()
-    {
-        if (ChatSvc.ActiveRoomId is not { } roomId) return;
-        try
-        {
-            var items = await Auth.GetAsync<List<IPop.Application.Chat.AttachmentDto>>($"/api/chat/rooms/{roomId}/attachments");
-            if (ChatSvc.ActiveRoomId != roomId) return;
-            roomAttachments = items ?? [];
-            StateHasChanged();
-        }
-        catch { }
     }
 
     private bool IsActiveRoomMuted =>
@@ -459,10 +449,6 @@ public partial class Chat
     private string searchQuery = "";
     private List<IPop.Application.Chat.MessageDto> searchResults = [];
 
-    // ---- Attachment viewer state ----
-    private IPop.Application.Chat.AttachmentDto? viewerAttachment;
-    private IReadOnlyList<IPop.Application.Chat.AttachmentDto>? viewerSiblings;
-
     // ---- Emoji/Sticker Picker State (Task 16.1) ----
     private bool pickerOpen;
     // v6 composer: "+" menu, sticker sheet, and the mockup's 24-emoji popover / 6-emoji react row.
@@ -481,7 +467,7 @@ public partial class Chat
     // ---- Emergency Broadcast State (Task 18.1) ----
     private bool emergencyConfirmOpen;
     private string emergencyContent = "";
-    private bool IsGroupAdmin => ChatSvc.ActiveRoom?.Type == "group" && ChatSvc.ActiveRoom.Members.Any(m => m.Nik == GetCurrentUserNik() && m.Role is "owner" or "admin");
+    private bool IsGroupAdmin => ChatSvc.ActiveRoom?.Type == "group" && ChatSvc.ActiveRoom.Members.Any(m => m.UserId == GetCurrentUserId() && m.Role is "owner" or "admin");
 
     /// Backend pin rule: any member may pin, in DMs and groups.
     private bool CanPinInActiveRoom => ChatSvc.ActiveRoom is not null;
@@ -492,7 +478,7 @@ public partial class Chat
         var room = ChatSvc.ActiveRoom;
         if (room is null) return false;
         if (room.Type != "group" || IsGroupAdmin) return true;
-        var me = room.Members.FirstOrDefault(m => m.Nik == GetCurrentUserNik());
+        var me = room.Members.FirstOrDefault(m => m.UserId == GetCurrentUserId());
         return me is not null && pin.PinnedByUserId == me.UserId;
     }
 
@@ -521,10 +507,6 @@ public partial class Chat
     private bool archivedOpen;
     private bool HasGroupMention => ChatSvc.GroupRooms.Any(r => r.HasUnreadMention);
 
-    // ---- Quick Switcher (Ctrl+K) ----
-    private bool qsOpen;
-    private string qsQuery = "";
-    private int qsSel; // index into the filtered list below
     private List<IPop.Web.Models.PendingAttachmentItem> pendingAttachments = [];
 
     // ---- Add Member State (Group Info) ----
@@ -535,7 +517,7 @@ public partial class Chat
     // ---- Profile Drawer (click avatar) ----
     private IPop.Web.Models.Employee? profilePerson;
 
-    private record UserSearchResult(Guid Id, string Nik, string Name, string? Email);
+    private record UserSearchResult(Guid Id, string? Nik, string Name, string? Email, string? PhotoId = null, string? AvatarColor = null);
 
     private enum RoomFilter { All, Unread, Groups }
 
@@ -588,6 +570,8 @@ public partial class Chat
         // 1. Full-screen attachment viewer (its own overlay also listens, but the page may
         //    run first; clearing here keeps the two in sync).
         if (viewerAttachment is not null) { CloseAttachment(); return true; }
+        if (afterDiscard is not null) { KeepEditing(); return true; }
+        if (composerOverlayOpen) { CloseComposerOverlay(); return true; }
 
         // 2. Modal dialogs and popovers layered over the page.
         if (emergencyConfirmOpen) { emergencyConfirmOpen = false; return true; }
@@ -607,12 +591,14 @@ public partial class Chat
         // 3. Composer-adjacent state: menus, mention autocomplete, reply quote, inline edit.
         if (ctxMsgId is not null || plusMenuOpen || pickerOpen || stickerOpen || reactPickerMsgId is not null)
         {
+            if (pickerOpen) focusComposerPending = true;
             CloseCtx();
             return true;
         }
+        if (threadMenu is not null) { threadMenu = null; return true; }
         if (mentionPopupOpen) { mentionPopupOpen = false; return true; }
+        if (edit is not null) { CancelEdit(); return true; }
         if (replyToMsg is not null) { CancelReply(); return true; }
-        if (editingMsgId is not null) { CancelEdit(); return true; }
 
         // 4. Thread panel, in-conversation search, then the open side panel.
         if (expandedThreadId is not null)
@@ -642,7 +628,12 @@ public partial class Chat
     /// exit does. Mobile already collapses the list, so it re-opens to show the picker.
     private bool CloseActiveConversation()
     {
-        if (ChatSvc.ActiveRoomId is null && ChatSvc.ActiveRoom is null) return false;
+        if (ChatSvc.ActiveRoomId is null && ChatSvc.ActiveRoom is null && !openingRoom) return false;
+
+        // Callers that can lose typed changes ask first (NavigationLock, MobileBackToList).
+        EndEdit();
+        afterDiscard = null;
+        threadMenu = null;
 
         var roomId = ChatSvc.ActiveRoomId;
         if (roomId is not null)
@@ -651,9 +642,9 @@ public partial class Chat
             // survive Escape and come back when the conversation is reopened.
             FlushComposerDraft(roomId.Value);
         }
+        AbandonOpen();
         messageText = "";
         replyToMsg = null;
-        editingMsgId = null;
         expandedThreadId = null;
         threadReplies = [];
         threadReplySeenKeys.Clear();
@@ -664,8 +655,9 @@ public partial class Chat
         uploadError = null;
         openedRoomId = null;
         // Keep RoomId out of the reopen path until the URL actually reaches /chat.
-        closedRoomId = roomId;
+        closedRoomId = RoomId;
         ChatSvc.CloseActiveRoom();
+        ResetPerChatState();
         if (RoomId is not null) Nav.NavigateTo("/chat", replace: true);
         mobileRoomsOpen = true;
         return true;
@@ -674,6 +666,9 @@ public partial class Chat
     protected override async Task OnInitializedAsync()
     {
         InitializeDraftLifecycle();
+        WatchForRecording();
+        InitializeMediaGallery();
+        SubscribePhotos(); _ = KeepLastSeenFreshAsync();
         Layout.SetHeader("Messages");
         UpdateSubtitle();
         Layout.EscapePressed += OnEscapePressed;
@@ -715,9 +710,10 @@ public partial class Chat
             StartNewDm();
         else
         {
-            var nik = PLinks.Nik(QueryValue("p") ?? QueryValue("nik"));
-            if (!string.IsNullOrWhiteSpace(nik))
-                await OpenDmByNik(nik);
+            // A token or id first; a NIK in an old link or bookmark still resolves (the server decides who may look one up).
+            var key = PLinks.Nik(QueryValue("p") ?? QueryValue("nik"));
+            if (!string.IsNullOrWhiteSpace(key))
+                await OpenDmWith(key);
         }
     }
 
@@ -727,9 +723,9 @@ public partial class Chat
     {
         var targetRoom = RoomId; // route param value already updated by Blazor before this fires
         if (targetRoom is not null) return;
-        var nik = PLinks.Nik(QueryValue("p") ?? QueryValue("nik"));
-        if (!string.IsNullOrWhiteSpace(nik))
-            _ = OpenDmByNik(nik);
+        var key = PLinks.Nik(QueryValue("p") ?? QueryValue("nik"));
+        if (!string.IsNullOrWhiteSpace(key))
+            _ = OpenDmWith(key);
     }
 
     /// The room this page has already requested. Compared against instead of
@@ -740,12 +736,13 @@ public partial class Chat
     private bool openingRoom;
     private bool _navSubscribed;
 
-    /// Room Escape dismissed. Cleared as soon as the URL reaches /chat, and used to stop the
-    /// still-stale RoomId parameter from reopening the room during that same transition.
+    /// Room closed while the URL still names it: keeps the stale RoomId from reopening it until the URL reaches /chat.
+    /// Set from RoomId only: closed with the URL already on /chat (phone Back), a kept id blocked the next tap on that chat.
     private Guid? closedRoomId;
 
     protected override async Task OnParametersSetAsync()
     {
+        if (HoldForUnsavedEdit()) return;
         // Navigation to /chat has not landed yet, so RoomId still points at the room we just
         // dismissed. Without this the guard below would see a "new" room and reopen it.
         if (RoomId is null)
@@ -753,7 +750,7 @@ public partial class Chat
             closedRoomId = null;
             // Phone: /chat/{id} -> /chat (phone Back or the in-app "‹") means "back to the list".
             // Desktop keeps the room open exactly as before.
-            if (openedRoomId is not null && !openingRoom && await IsMobileAsync())
+            if (openedRoomId is not null && await IsMobileAsync())   // also while the room is still loading
                 CloseActiveConversation();
             return;
         }
@@ -772,8 +769,6 @@ public partial class Chat
         if (firstRender)
         {
             selfRef ??= DotNetObjectReference.Create(this);
-            // C4: global Ctrl+K / Cmd+K quick switcher (document-level, bound once)
-            try { await JS.InvokeVoidAsync("ipop.chatBindQuickSwitcher", selfRef); } catch { }
             // Read receipts only while this page is up and its tab is attended (see ChatState.CanMarkRead).
             try { await ChatSvc.SetAttentiveAsync(await JS.InvokeAsync<bool>("ipop.watchAttention", selfRef)); } catch { }
             if (!_disposed) await ChatSvc.SetChatPageMountedAsync(true);
@@ -805,9 +800,12 @@ public partial class Chat
                 selfRef ??= DotNetObjectReference.Create(this);
                 await JS.InvokeVoidAsync("ipop.chatBindComposer", composerRef, selfRef);
                 composerKeyBoundId = keyId;
+                // ArrowUp in the empty composer edits the last message (chat-owned module).
+                if (await A11yModuleAsync() is { } keys) await keys.InvokeVoidAsync("bindEditKey", composerRef, selfRef);
             }
             catch { }
         }
+        await BindOverlayCaptionAsync(paneReady);
         if (ctxNeedsPlacement && ctxMsgId is not null)
         {
             ctxNeedsPlacement = false;
@@ -828,6 +826,7 @@ public partial class Chat
             try
             {
                 await JS.InvokeVoidAsync("ipop.bindScrollWatch", messagesRef, selfRef, 400);
+                await JS.InvokeVoidAsync("ipopSeasonal.refresh");
                 scrollWatchBoundId = listId;
             }
             catch { /* older cached ipop.js — the jump button just stays hidden */ }
@@ -856,13 +855,7 @@ public partial class Chat
         }
         else if (pendingIncoming > 0)
             await FollowNewMessages();
-        if (focusEditPending && editingMsgId is not null)
-        {
-            // Caret at the end so a long message can be amended without hunting for it.
-            focusEditPending = false;
-            try { await JS.InvokeVoidAsync("ipop.setCaret", editRef, editText.Length, editText.Length); } catch { }
-        }
-        else if (focusComposerPending && ChatSvc.ActiveRoomId is not null && !openingRoom && editingMsgId is null)
+        if (focusComposerPending && ChatSvc.ActiveRoomId is not null && !openingRoom)
         {
             focusComposerPending = false;
             var force = focusComposerOnTouch;
@@ -870,6 +863,7 @@ public partial class Chat
             if (force || !await IsTouchLayoutAsync())
                 try { await composerRef.FocusAsync(); } catch { }
         }
+        await EditAfterRenderAsync();
         await SyncMobileChromeAsync();
         await A11yAfterRenderAsync(paneReady);
     }
@@ -881,8 +875,6 @@ public partial class Chat
     private bool focusComposerPending;
     /// Reply/edit focus even on touch layouts, where the keyboard is exactly what's wanted.
     private bool focusComposerOnTouch;
-    private bool focusEditPending;
-    private ElementReference editRef;
 
     private async Task<bool> IsTouchLayoutAsync()
     {
@@ -959,6 +951,12 @@ public partial class Chat
     {
         mHeaderMenuOpen = false;
         mToolsMsgId = null;
+        // Asked here too: a deep link closes in place, with no navigation for the guard to see.
+        await GuardDiscard(async () => { EndEdit(); await LeaveRoomOnPhone(); StateHasChanged(); });
+    }
+
+    private async Task LeaveRoomOnPhone()
+    {
         if (mRoomPushed)
         {
             mRoomPushed = false;
@@ -976,10 +974,14 @@ public partial class Chat
     public void Dispose()
     {
         DisposeDraftLifecycle();
+        AbandonOpen();   // a room still loading stops here: not marked read, no draft put into a gone page
+        DisposeMediaGallery();
+        UnsubscribePhotos(); lastSeenTimer.Dispose();
         CancelComposerUpload();
         // ChatState outlives the page: a search left in the box must not stay applied.
         LeaveRoomSearch();
-        if (isRecordingVoice) MicroVoiceStopped();
+        DropRecording();   // leaving the page turns the microphone off
+        UnwatchForRecording();
         _disposed = true;
         DisposePhone();
         A11yDispose();
@@ -988,15 +990,14 @@ public partial class Chat
         Layout.EscapePressed -= OnEscapePressed;
         try { _ = JS.InvokeVoidAsync("ipop.chatUnbindPaste", composerWrapRef); } catch { }
         try { _ = JS.InvokeVoidAsync("ipop.chatUnbindComposer", composerRef); } catch { }
+        UnbindOverlayCaption();
         try { _ = JS.InvokeVoidAsync("ipop.unbindScrollWatch", messagesRef); } catch { }
         // ipop-22: unbind chip delegation
         try { _ = JS.InvokeVoidAsync("ipop.unbindMentionChips", messagesRef); } catch { }
-        try { _ = JS.InvokeVoidAsync("ipop.chatUnbindQuickSwitcher"); } catch { }
         try { _ = JS.InvokeVoidAsync("ipop.mobile.hideTabbar", false); } catch { }
         if (mPanelPushed) try { _ = JS.InvokeVoidAsync("ipop.mobile.clearDetail"); } catch { }
-        foreach (var p in pendingAttachments)
-            if (!string.IsNullOrEmpty(p.PreviewUrl)) _ = JS.InvokeVoidAsync("ipop.revokeBlob", p.PreviewUrl);
-        selfRef?.Dispose();
+        ClearPendingPreviews();
+        if (!voiceStopping) selfRef?.Dispose();   // a recording just sent still has to reach OnVoiceRecorded
         if (_navSubscribed) Nav.LocationChanged -= OnLocationChanged;
         ChatSvc.PinnedChanged -= OnPinnedChanged;
         ChatSvc.ThreadReplyReceived -= OnThreadReplyReceived;
@@ -1019,8 +1020,11 @@ public partial class Chat
         {
             // Removed from (or left) the open room. Same transition as Escape-dismiss: keep
             // RoomId out of the reopen path until the URL lands on /chat.
-            closedRoomId = openedRoomId;
+            closedRoomId = RoomId;
             openedRoomId = null;
+            EndEdit();   // the edit goes with the room
+            ResetPerChatState();
+            afterDiscard = null;
             if (RoomId is not null) Nav.NavigateTo("/chat", replace: true);
         }
         A11yOnStateChanged();
@@ -1045,81 +1049,15 @@ public partial class Chat
         AnnounceIncoming(msg);
         pendingIncoming++;
         if (msg.Attachments.Count > 0 && msg.RoomId == ChatSvc.ActiveRoomId)
+        {
             _ = LoadRoomAttachmentsAsync();
+            _ = LoadRoomMediaAsync();
+        }
         _ = InvokeAsync(StateHasChanged);
     }
 
     /// Incoming messages since the last render, followed softly after it.
     private int pendingIncoming;
-
-    // ---- Quick Switcher (Ctrl+K) ----
-
-    private record QsMatch(IPop.Application.Chat.RoomListDto Room, bool IsDirect);
-
-    private List<QsMatch> QsMatches
-    {
-        get
-        {
-            var q = (qsQuery ?? "").Trim();
-            var all = ChatSvc.DirectRooms.Concat(ChatSvc.GroupRooms).ToList();
-            if (string.IsNullOrWhiteSpace(q)) return all.Select(r => new QsMatch(r, r.Type == "dm")).ToList();
-            var lower = q.ToLowerInvariant();
-            return all
-                .Where(r => (r.Name ?? "").ToLowerInvariant().Contains(lower))
-                .Select(r => new QsMatch(r, r.Type == "dm"))
-                .ToList();
-        }
-    }
-
-    private async Task OnQuickSwitcher()
-    {
-        qsOpen = !qsOpen;
-        qsQuery = "";
-        qsSel = 0;
-        if (qsOpen)
-        {
-            await InvokeAsync(StateHasChanged);
-            try { await JS.InvokeVoidAsync("ipop.icons"); } catch { }
-            try { await JS.InvokeVoidAsync("setTimeout", "document.querySelector('.qs-input-row input')?.focus()", 0); } catch { }
-        }
-    }
-
-    private async Task OnQsInput(ChangeEventArgs e)
-    {
-        qsQuery = e.Value?.ToString() ?? "";
-        qsSel = 0;
-        await InvokeAsync(StateHasChanged);
-    }
-
-    private async Task OnQsKey(KeyboardEventArgs e)
-    {
-        var matches = QsMatches;
-        if (e.Key == "Escape") { CloseQuickSwitcher(); return; }
-        if (e.Key == "ArrowDown") { qsSel = Math.Min(qsSel + 1, Math.Max(0, matches.Count - 1)); await InvokeAsync(StateHasChanged); return; }
-        if (e.Key == "ArrowUp") { qsSel = Math.Max(qsSel - 1, 0); await InvokeAsync(StateHasChanged); return; }
-        if (e.Key == "Enter" && matches.Count > 0)
-        {
-            var m = matches[Math.Clamp(qsSel, 0, matches.Count - 1)];
-            await OpenFromQs(m.Room);
-        }
-    }
-
-    private async Task OpenFromQs(IPop.Application.Chat.RoomListDto room)
-    {
-        qsOpen = false;
-        qsQuery = "";
-        qsSel = 0;
-        await InvokeAsync(StateHasChanged);
-        OpenRoom(room.Id);
-    }
-
-    private void CloseQuickSwitcher()
-    {
-        qsOpen = false;
-        qsQuery = "";
-        qsSel = 0;
-        StateHasChanged();
-    }
 
     /// Calendar everywhere: the one meeting form with this group (or the other person in a DM). Created from a
     /// message, its first line becomes the title and a long message goes into the notes.
@@ -1136,8 +1074,8 @@ public partial class Chat
         var notes = fromMessage is { Length: > 120 } ? fromMessage : null;
         if (room.Type == "dm")
         {
-            var other = room.Members.FirstOrDefault(m => m.Nik != GetCurrentUserNik());
-            return CalLinks.NewMeeting(title, other is null ? null : [other.Nik], notes: notes, from: $"From chat with {other?.Name ?? "this person"}");
+            var other = room.Members.FirstOrDefault(m => m.UserId != GetCurrentUserId());
+            return CalLinks.NewMeeting(title, other is null ? null : [other.UserId.ToString("D")], notes: notes, from: $"From chat with {other?.Name ?? "this person"}");
         }
         return CalLinks.NewMeeting(title, roomId: room.Id, notes: notes, from: $"From chat {room.Name ?? "group"}");
     }

@@ -22,6 +22,9 @@ public sealed partial class ChatService
             return new MessageResultDto(false, null, "content_too_long");
         if (!ChatLimits.SenderTypes.Contains(req.Type ?? "text"))
             return new MessageResultDto(false, null, "invalid_type");
+        // A poll is JSON that every member's client and the server read back: only a well-formed NEW poll (no votes yet) may be posted.
+        if (!PollVotes.IsValidNew(req.Content))
+            return new MessageResultDto(false, null, "invalid_poll");
 
         // Validate sender is active member of room
         var isMember = await db.ChatRoomMembers
@@ -281,7 +284,10 @@ public sealed partial class ChatService
                 a.FileName,
                 a.FileSize,
                 a.MimeType,
-                a.ThumbnailPath != null ? $"/api/chat/attachments/{a.Id}/thumbnail" : null
+                a.ThumbnailPath != null ? $"/api/chat/attachments/{a.Id}/thumbnail" : null,
+                a.Width,
+                a.Height,
+                a.DurationSeconds
             )
         ).Take(limit).ToListAsync(ct);
     }
@@ -376,15 +382,20 @@ public sealed partial class ChatService
             var requestedOrigin = original.ForwardedFromMessageId ?? original.Id;
             if (replay.ForwardedFromMessageId != requestedOrigin)
                 return new MessageResultDto(false, null, "idempotency_conflict");
-            return new MessageResultDto(true, MapToMessageDto(replay, userId), null, Replayed: true);
+            return new MessageResultDto(true, await MapOneAsync(replay, userId, ct), null, Replayed: true);
         }
 
         var now = DateTime.UtcNow;
         // Konten bersih: lepas prefix legacy "[forwarded]" — metadata terusan kini
         // hidup di kolom ForwardedFrom*, tidak lagi di dalam teks pesan.
-        var cleanContent = original.Content?.StartsWith("[forwarded]") == true
+        var cleanContent = original.Content?.StartsWith("[forwarded]", StringComparison.Ordinal) == true
             ? original.Content["[forwarded]".Length..].TrimStart()
             : original.Content;
+        // A poll is forwarded only as an exact copy of a real, well-formed poll. A message that merely LOOKS like one after the legacy
+        // "[forwarded]" prefix is stripped (typed text) would otherwise arrive as a poll with a voter list of the sender's choosing.
+        if (PollVotes.IsPoll(cleanContent)
+            && !(PollVotes.IsPoll(original.Content) && PollVotes.IsValidNew(original.Content, allowVotes: true)))
+            return new MessageResultDto(false, null, "invalid_poll");
         // Asal-usul terusan: bila pesan asal sendiri hasil terusan, pertahankan
         // pengirim ASLI pertama (rantai terusan tidak menimpa asal).
         var originSender = original.ForwardedFromSenderName ?? original.Sender?.Name ?? "Unknown";
@@ -421,6 +432,9 @@ public sealed partial class ChatService
                     SynologyServer = att.SynologyServer,
                     SynologyPath = att.SynologyPath,
                     ThumbnailPath = att.ThumbnailPath,
+                    Width = att.Width,
+                    Height = att.Height,
+                    DurationSeconds = att.DurationSeconds,
                     CreatedAt = now
                 });
             }
@@ -447,7 +461,7 @@ public sealed partial class ChatService
             if (winner is null) throw;
             if (winner.ForwardedFromMessageId != originMessageId)
                 return new MessageResultDto(false, null, "idempotency_conflict");
-            return new MessageResultDto(true, MapToMessageDto(winner, userId), null, Replayed: true);
+            return new MessageResultDto(true, await MapOneAsync(winner, userId, ct), null, Replayed: true);
         }
 
         var saved = await db.ChatMessages
@@ -458,7 +472,7 @@ public sealed partial class ChatService
             .Include(m => m.ReadReceipts)
             .FirstAsync(m => m.Id == newMessage.Id, ct);
 
-        return new MessageResultDto(true, MapToMessageDto(saved, userId), null);
+        return new MessageResultDto(true, await MapOneAsync(saved, userId, ct), null);
     }
 
     public async Task<PagedResult<RoomListDto>> SearchRoomsAsync(Guid userId, string query, CancellationToken ct)
@@ -521,27 +535,32 @@ public sealed partial class ChatService
             foreach (var rid in mc) searchMentionIds.Add(rid);
         }
 
+        var onLeave = dmOthers.Count > 0 ? await ChatLeave.EveryoneAsync(leave, ct) : null;
         var roomDtos = new List<RoomListDto>();
         foreach (var r in rooms)
         {
             string? recipientNik = null;
+            Guid? recipientUserId = null;
             string? recipientName = null;
             string? presenceStatus = null;
+            string? backOn = null;
 
             if (r.Type == "dm" && dmOthers.TryGetValue(r.Id, out var otherMember))
             {
                 recipientNik = otherMember.User.Nik;
+                recipientUserId = otherMember.UserId;
                 recipientName = otherMember.User.Name;
                 presenceStatus = PresenceStatus.ComputeStatus(
                     otherMember.User.PresenceLastSeenAt,
                     otherMember.User.PresenceManualStatus, now, otherMember.User.PresenceIsIdle);
+                (presenceStatus, backOn) = ChatLeave.Overlay(presenceStatus, otherMember.UserId, onLeave!);
             }
 
             roomDtos.Add(new RoomListDto(
                 r.Id, r.Type, r.Name, recipientNik, recipientName,
                 null, r.LastMessageAt == default ? null : r.LastMessageAt,
                 0, false, false, false, presenceStatus, false, searchMentionIds.Contains(r.Id), null,
-                true, r.AvatarColor, r.AvatarUrl
+                true, r.AvatarColor, r.AvatarUrl, backOn, recipientUserId
             ));
         }
 
@@ -569,7 +588,8 @@ public sealed partial class ChatService
         var messagesQuery = db.ChatMessages
             .AsNoTracking()
             .Where(m => m.RoomId == roomId && m.ThreadParentId == null && !m.IsDeleted
-                && EF.Functions.ILike(m.Content, pattern));
+                && EF.Functions.ILike(m.Content, pattern)
+                && !m.Content.Contains(ChatSearchPrivacy.VoteListMarker));   // a poll's voter list (old rows hold NIKs) is never searchable
         messagesQuery = ExcludeCleared(messagesQuery, userId);
 
         var totalCount = await messagesQuery.CountAsync(ct);
@@ -605,6 +625,7 @@ public sealed partial class ChatService
             .AsNoTracking()
             .Where(m => m.ThreadParentId == null && !m.IsDeleted
                 && EF.Functions.ILike(m.Content, pattern)
+                && !m.Content.Contains(ChatSearchPrivacy.VoteListMarker)   // a poll's voter list (old rows hold NIKs) is never searchable
                 && db.ChatRoomMembers.Any(mm => mm.RoomId == m.RoomId && mm.UserId == userId && mm.LeftAt == null));
 
         messagesQuery = ExcludeCleared(messagesQuery, userId);
@@ -671,6 +692,9 @@ public sealed partial class ChatService
     {
         if (string.IsNullOrWhiteSpace(content) || content.Length > 4000)
             return new MessageResultDto(false, null, content.Length > 4000 ? "content_too_long" : "content_required");
+        // An emergency banner is plain text: it is never a poll.
+        if (PollVotes.IsPoll(content))
+            return new MessageResultDto(false, null, "invalid_poll");
 
         var role = await GetMemberRoleAsync(senderId, roomId, ct);
         if (role is not ("owner" or "admin"))
@@ -718,6 +742,6 @@ public sealed partial class ChatService
             .Include(m => m.ReadReceipts)
             .FirstAsync(m => m.Id == message.Id, ct);
 
-        return new MessageResultDto(true, MapToMessageDto(saved, senderId), null);
+        return new MessageResultDto(true, await MapOneAsync(saved, senderId, ct), null);
     }
 }

@@ -191,7 +191,7 @@ public sealed class EmailOutboxProcessor(IPopDbContext db, IEmailSender sender, 
                         handled = 0;
                         break;
                     }
-                    log.LogWarning("Email {Id} attempt {Attempt} {Outcome} ({Reason})", m.Id, attempts, outcome, reason);
+                    log.LogWarning("Email {Id} attempt {Attempt} {Outcome} ({Reason}): {Error}", m.Id, attempts, outcome, reason, SmtpFailure.LogText(ex));
                     if (outcome == SmtpOutcome.Temporary) failure ??= ex;
                     if (SmtpFailure.IsServerWide(ex))
                     {

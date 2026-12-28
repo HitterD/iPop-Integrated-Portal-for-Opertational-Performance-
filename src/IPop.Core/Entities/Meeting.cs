@@ -28,6 +28,15 @@ public class Meeting
     /// 6-digit password for people who are not invited to a hall-room booking (Location "SJA Hall · …"); null for
     /// other meetings. Shown only to the organizer and non-declined attendees, never logged.
     public string? RoomPassword { get; set; }
+    /// The passcode before the organizer last changed it: only to tell an old link apart ("This link no longer works").
+    /// Never admits anyone.
+    public string? RoomPasswordPrevious { get; set; }
+    /// The 9-digit Meeting ID of a hall-room booking (Meeting rooms 10): new for every booking, unique, kept when the
+    /// booking is moved in time or to another room, dropped when it leaves the hall rooms. Link: /calls/j/{MeetingCode}.
+    public string? MeetingCode { get; set; }
+    /// Lock room (organizer, only while the booking holds the room): nobody new may join, people inside stay.
+    public DateTime? RoomLockedAt { get; set; }
+    public Guid? RoomLockedById { get; set; }
     /// <see cref="MeetingKind"/>: voice | room | inperson; null = a plain event with no meeting semantics (v3 §1).
     /// For room meetings the room itself still comes from Location ("SJA Hall · {Name}").
     public string? Kind { get; set; }
@@ -46,10 +55,13 @@ public static class MeetingKind
     public const string Room = "room";
     /// A free-text place; no Join.
     public const string InPerson = "inperson";
+    /// A plain event that has people (RSVP) but no call: the organizer picked the Event tile and invited people or a
+    /// chat group. Never inferred (<see cref="Infer"/> is the backfill rule and stays as is): only an explicit "event" is stored.
+    public const string Event = "event";
     /// The Location every voice meeting carries.
     public const string OnlineLocation = "Online · iPop Meeting";
 
-    public static bool IsValid(string? kind) => kind is Voice or Room or InPerson;
+    public static bool IsValid(string? kind) => kind is Voice or Room or InPerson or Event;
 
     /// The kind to report: the stored one when valid, else <see cref="Infer"/> (rows an older binary wrote during a rollout).
     public static string? Of(string? stored, string? location, bool hasAttendees) =>
@@ -109,6 +121,10 @@ public class CalendarEvent
     public Guid? MeetingId { get; set; }
     /// Sepanjang hari: StartAt/EndAt menandai tanggal, jam diabaikan di tampilan.
     public bool AllDay { get; set; }
+    /// "Show as Free" (iCalendar TRANSP:TRANSPARENT / Google transparency "transparent", e.g. Google's holiday
+    /// calendars): shown on the owner's calendar but never a Busy block in Find a time, Free now, shared overlays or
+    /// conflict checks. False (Busy) for everything made in iPop and for rows older than this column.
+    public bool IsFree { get; set; }
     public string? Location { get; set; }
     public string? Link { get; set; }
     public string? Notes { get; set; }
@@ -134,10 +150,18 @@ public class CalendarEvent
     public string? ExternalUrl { get; set; }
     /// Attendee names of a mirrored entry (JSON array of { name, userId? }); names only, never NIKs.
     public string? ExternalPeople { get; set; }
+    /// The connected account (MDaemon / Google, #110) this mirror came from; its rows go when the account goes.
+    public Guid? ExternalAccountId { get; set; }
+    /// The account's calendar the mirror came from, e.g. "Calendar", "Tasks", "Personal".
+    public string? ExternalCalendarName { get; set; }
+    /// Admin → Event types (#206): Cuti, Sakit, Dinas luar, WFH or a custom type; null = a plain event. Set null when the
+    /// type is removed.
+    public Guid? CustomTypeId { get; set; }
     public DateTime CreatedAt { get; set; }
 
     public User Owner { get; set; } = default!;
     public Meeting? Meeting { get; set; }
+    public CalendarEventType? CustomType { get; set; }
 }
 
 /// Systems whose bookings iPop mirrors onto calendars.
@@ -147,6 +171,13 @@ public static class CalendarSources
     public const string IdeskZoom = "idesk-zoom";
     /// An ICT installation visit of an iDesk ticket; ExternalId = iDesk ticketId.
     public const string IdeskVisit = "idesk-visit";
+    /// An event imported from MDaemon over CalDAV (#110); ExternalId = calendar key + UID + recurrence start.
+    public const string Mdaemon = "mdaemon";
+    /// An event imported from Google Calendar (#110); ExternalId = calendar key + event id.
+    public const string Google = "google";
+
+    /// Imported from a connected calendar account (MDaemon/Google), as opposed to iDesk.
+    public static bool IsConnected(string? source) => source is Mdaemon or Google;
 
     public static bool IsExternal(string? source) => !string.IsNullOrEmpty(source);
 }
@@ -157,8 +188,16 @@ public class CompanyHoliday
     public Guid Id { get; set; }
     public DateTime Date { get; set; }
     public required string Title { get; set; }
-    /// "national" | "company" (collective leave, company anniversary, …).
+    /// "national" | "cuti" (cuti bersama, collective leave) | "company" (an SJA day off).
     public string Kind { get; set; } = "national";
+    /// "manual" (typed by an admin) | "google" (Google public "Hari libur di Indonesia", synced daily).
+    public string Source { get; set; } = "manual";
+    /// The VEVENT UID of a Google row; null for manual rows.
+    public string? ExternalUid { get; set; }
+    /// Hidden by an admin: kept (so the daily sync does not bring it back) but shown to nobody and ignored by Find a time.
+    public bool IsHidden { get; set; }
+    /// Only for people of this site (plant); null = everyone.
+    public Guid? SiteId { get; set; }
     public Guid? CreatedById { get; set; }
     public DateTime CreatedAt { get; set; }
 }

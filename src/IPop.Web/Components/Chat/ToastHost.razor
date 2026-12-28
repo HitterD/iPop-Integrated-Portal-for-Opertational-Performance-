@@ -96,7 +96,7 @@
     {
         if (string.IsNullOrEmpty(toast.TargetUrl)) return;
         Toasts.Dismiss(toast.Id);
-        Nav.NavigateTo(toast.TargetUrl);
+        Nav.NavigateTo(IPop.Application.Notifications.OpenTarget.Safe(toast.TargetUrl));
     }
 
     private async Task MarkAsRead(Toast toast)

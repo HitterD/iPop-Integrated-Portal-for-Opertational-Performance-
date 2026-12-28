@@ -1,0 +1,28 @@
+@implements IAsyncDisposable
+@inject IJSRuntime JS
+
+@* Renders nothing. While the meeting is minimized nobody can see the "You're muted" prompt, so the local check (js/meeting-audio.js)
+   is paused: its input is closed and opens again on restore. The tab being hidden is handled in the script itself. *@
+@code {
+    [Parameter] public bool Minimized { get; set; }
+
+    private bool sent;
+
+    protected override async Task OnParametersSetAsync()
+    {
+        if (sent == Minimized) return;
+        sent = Minimized;
+        await HoldAsync(Minimized);
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        if (sent) await HoldAsync(false);   // the room closed while minimized: the next meeting starts listening again
+    }
+
+    private async Task HoldAsync(bool hold)
+    {
+        try { await JS.InvokeVoidAsync("ipopMeetingAudio.setHold", hold); }
+        catch (Exception e) when (e is JSException or JSDisconnectedException or InvalidOperationException or TaskCanceledException) { }
+    }
+}

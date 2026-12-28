@@ -426,7 +426,8 @@ public sealed partial class NewsComposerService
     {
         await db.NewsTargets.Where(t => t.NewsPostId == postId).ExecuteDeleteAsync(ct);
         if (targets is null || targets.Count == 0) return;
-        foreach (var t in targets)
+        targets = await NewsUserTargets.ToStoredAsync(db, targets, ct);
+        foreach (var t in targets!)
         {
             var kind = t.Kind!.Trim().ToLowerInvariant();
             var value = t.Value?.Trim();

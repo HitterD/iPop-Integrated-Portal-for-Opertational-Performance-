@@ -1,0 +1,57 @@
+@* The thread under the resolution: the opening post, "N replies · Oldest first", then each reply with what hangs
+   under it (HubGroup) and the quiet timeline lines (added, let in, pinned, solved, reopened with its reason). *@
+@{
+    var t = S.Topic!;
+    var tree = S.Tree;
+    var op = t.Posts.FirstOrDefault(p => p.Kind == "op") ?? Fallback(t);
+    var count = tree.Count(null);
+    // The current pin is told by the label on the pinned answer, not by a second line.
+    var pinLine = t.PinnedPostId is null ? null : t.Posts.LastOrDefault(p => p.Event == "pinned");
+    var rows = tree.Children(null).Concat(t.Posts.Where(p => p.Kind == "system" && p.Id != pinLine?.Id)).OrderBy(p => p.CreatedAt);
+}
+<div class="hb-thr"><HubPostView Post="op" Op="true" /></div>
+@if (count > 0)
+{
+    <div class="hb2-bar"><b>@HubText.Plural(count, "reply", "replies")</b><span>Oldest first</span></div>
+}
+else
+{
+    <div class="hb2-none"><i data-lucide="messages-square"></i><b>No replies yet</b><span>Replies to this topic show up here.</span></div>
+}
+@foreach (var p in rows)
+{
+    if (p.Kind == "system")
+    {
+        <div class="hb-sys @(p.Event == "reopened" ? "reopen" : "")" @key="p.Id"><i data-lucide="@SysIcon(p.Event)"></i>
+            <span>@SysText(p)@if (p.EventNote is { Length: > 0 } why) {<text>: </text><q>@why</q>} <span class="hb-t" title="@HubText.Full(p.CreatedAt)">@(" · " + HubText.Relative(p.CreatedAt, DateTime.UtcNow))</span></span></div>
+        continue;
+    }
+    <HubGroup Head="p" @key="p.Id" />
+}
+
+@code {
+    /// A topic from before the opening post was a post (the migration adds one; this only guards a half-migrated DB).
+    private static HubPostDto Fallback(HubTopicDto t) =>
+        new(Guid.Empty, null, t.CreatedBy, t.Need, "op", t.CreatedAt, false, [], null, null, false);
+
+    private static string SysIcon(string? e) => e switch
+    {
+        "added" or "let_in" => "user-plus",
+        "removed" or "left" => "user-minus",
+        "solved" => "circle-check",
+        "reopened" => "rotate-ccw",
+        "pinned" or "unpinned" => "pin",
+        _ => "sparkles",
+    };
+
+    /// Names in bold, like the mockup: the actor (and the person) are the first words up to the verb.
+    private static RenderFragment SysText(HubPostDto p) => b =>
+    {
+        var verbs = new[] { " added ", " let ", " removed ", " left ", " marked ", " reopened ", " pinned ", " unpinned " };
+        var body = p.Body;
+        var at = verbs.Select(v => (v, i: body.IndexOf(v, StringComparison.Ordinal))).Where(x => x.i > 0).OrderBy(x => x.i).FirstOrDefault();
+        if (at.v is null) { b.AddContent(0, body); return; }
+        b.OpenElement(1, "b"); b.AddContent(2, body[..at.i]); b.CloseElement();
+        b.AddContent(3, body[at.i..]);
+    };
+}

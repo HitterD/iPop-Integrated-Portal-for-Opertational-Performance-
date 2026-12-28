@@ -55,9 +55,17 @@
     private string selectedLabel =>
         SelectedOption?.Label ?? Placeholder ?? (Options.Count > 0 ? Options[0].Label : "");
 
-    protected override void OnAfterRender(bool firstRender)
+    /// Opens the list as soon as the select appears (an in-place editor: one click on the cell, one on the option).
+    [Parameter] public bool OpenOnShow { get; set; }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
     {
-        if (firstRender) _ = JS.InvokeVoidAsync("ipop.icons");
+        if (!firstRender) return;
+        _ = JS.InvokeVoidAsync("ipop.icons");
+        if (OpenOnShow && !Disabled)
+        {
+            try { await trigger.FocusAsync(); await Toggle(); } catch (JSException) { } catch (InvalidOperationException) { }
+        }
     }
 
     // Enter/Space on a <button> fire keydown and then click; the keydown already acted.

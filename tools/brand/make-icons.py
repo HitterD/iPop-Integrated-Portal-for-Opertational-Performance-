@@ -126,13 +126,19 @@ def splash(w: int, h: int, scale: float = 3.0) -> Image.Image:
     return img.convert("RGB")
 
 
+# Portrait iPhone sizes in device px (css size x DPR). index.html has one apple-touch-startup-image per entry;
+# an iPhone with no matching entry launches the PWA on a blank frame, so keep this list in step with it.
+SPLASH_SIZES = ((1170, 2532), (1290, 2796), (1080, 2340),
+                (1206, 2622), (1320, 2868), (1179, 2556), (1284, 2778), (1125, 2436), (1242, 2688), (1260, 2736))
+
+
 def main():
     for size in (192, 512):
         maskable(size).save(os.path.join(BRAND, f"icon-maskable-{size}.png"), optimize=True)
     for name, color, glyph in (("chat", (0x2E, 0x9E, 0x5B), "chat"), ("mail", (0x0A, 0x84, 0xFF), "mail"),
                                ("calendar", (0xFF, 0x9F, 0x0A), "cal")):
         shortcut(color, glyph).save(os.path.join(BRAND, f"shortcut-{name}.png"), optimize=True)
-    for w, h in ((1170, 2532), (1290, 2796), (1080, 2340)):
+    for w, h in SPLASH_SIZES:
         splash(w, h).save(os.path.join(BRAND, f"splash-{w}x{h}.png"), optimize=True)
     twa = os.path.join(ROOT, "android", "twa")
     os.makedirs(twa, exist_ok=True)

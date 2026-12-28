@@ -19,10 +19,10 @@ public sealed class MailComposerHost(NavigationManager nav)
     public Task RaiseSent() => Sent?.Invoke() ?? Task.CompletedTask;
     public Task RaiseDiscarded() => Discarded?.Invoke() ?? Task.CompletedTask;
 
-    /// Mail settings live on the Mail page; from anywhere else, go there.
+    /// The Templates part of Mail settings (/mail/settings/templates); from anywhere else, go there.
     public void RaiseOpenTemplates()
     {
         if (OpenTemplatesRequested is { } handler) handler();
-        else nav.NavigateTo("/mail?settings=templates");
+        else nav.NavigateTo(MailSettingsSections.Href("templates"));
     }
 }

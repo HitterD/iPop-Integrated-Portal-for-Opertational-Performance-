@@ -158,6 +158,17 @@ const keyBytes = Uint8Array.from([4, 0, 1]);
   P.setBackgroundHandoff(true);
   assert.equal(globalThis.ipopPushBackgroundHandoff, true);
 
+  // 11b. The summary: a device without push shows it in the page; with push, only the window the person is looking at.
+  const hadDocument = globalThis.document;
+  const looking = (visible, focused) => { globalThis.document = { ...hadDocument, visibilityState: visible ? "visible" : "hidden", hasFocus: () => focused }; };
+  P.setBackgroundHandoff(false);
+  looking(false, false); assert.equal(P.pageShowsSummary(), true, "no push here: the page is the only place");
+  P.setBackgroundHandoff(true);
+  looking(true, true); assert.equal(P.pageShowsSummary(), true, "in front: the worker stays silent");
+  looking(true, false); assert.equal(P.pageShowsSummary(), false, "not focused: the Windows toast has it");
+  looking(false, false); assert.equal(P.pageShowsSummary(), false);
+  globalThis.document = hadDocument;
+
   // 12. Unsubscribe returns the endpoint and clears the subscription.
   currentSub = makeSub("https://push.test/x", keyBytes);
   assert.equal(await P.unsubscribe(), "https://push.test/x");

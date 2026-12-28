@@ -226,7 +226,7 @@ public class ChatMentionFlowTests
     {
         var dir = new Dir(new());
         var html = MentionRenderer.ToHtml($"cc @{LongName} and bob@corp.com and @someone", dir, true, null,
-            [("N9", LongName)]);
+            [new LegacyMention("N9", LongName, Guid.NewGuid())]);
         Assert.Contains($"data-nik=\"N9\"", html);
         Assert.Contains($">@{LongName}</span>", html);
         Assert.DoesNotContain("@corp</span>", html);

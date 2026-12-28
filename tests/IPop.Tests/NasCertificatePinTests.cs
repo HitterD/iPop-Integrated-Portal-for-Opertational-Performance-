@@ -41,6 +41,20 @@ public class NasCertificatePinTests
     }
 
     [Fact]
+    public void The_set_of_all_pins_is_built_once_not_per_handshake()
+    {
+        // B9 (BIGIS #55): it was a property returning a new Lazy, rebuilt on every TLS handshake without SNI.
+        var field = typeof(NasCertificatePins).GetField("_all", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
+        Assert.NotNull(field);
+        Assert.True(field!.IsInitOnly);
+        Assert.Null(typeof(NasCertificatePins).GetProperty("_all", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance));
+        using var nas = SelfSigned("synology");
+        var pins = Pins(("10.12.2.6", NasCertificatePins.PinOf(nas)), ("10.14.2.16", "other"));
+        Assert.Same(field.GetValue(pins), field.GetValue(pins));
+        Assert.Equal(2, ((HashSet<string>)field.GetValue(pins)!).Count);
+    }
+
+    [Fact]
     public void Unpinned_host_needs_a_valid_chain()
     {
         using var c = SelfSigned("other");

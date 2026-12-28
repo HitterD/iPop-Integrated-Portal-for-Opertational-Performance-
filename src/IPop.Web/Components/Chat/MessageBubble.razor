@@ -8,30 +8,23 @@
 @inject NavigationManager Nav
 
 <div class="@(Bare ? "msg-inner" : FullMessageClass)" @oncontextmenu="(e) => OnCtx.InvokeAsync((Message.Id, e))" @oncontextmenu:preventDefault>
-    @if (!isSent && Message.Type != "system" && Message.Type != "emergency" && ChatSvc.ActiveRoom?.Type == "group")
+    @* A run (same sender, close in time) shows the photo and the name once, on its first bubble.
+       Later bubbles render neither: the photo column is kept by the row's padding (css/modules/chat/message-runs.css),
+       not by a hidden button. *@
+    @if (ShowRunHead)
     {
-        <button type="button" class="msg-avatar avatar avatar-btn hover-lift" style="@AvatarPhotos.Style(Message.SenderNik)" @onclick="() => OnProfile.InvokeAsync(Message.SenderNik)">
+        <button type="button" class="msg-avatar avatar avatar-btn hover-lift" style="@AvatarPhotos.Style(Message.SenderId)" @onclick="() => OnProfile.InvokeAsync(Message.SenderId)">
             @Initials(Message.SenderName)
             <span class="avatar-ring"></span>
         </button>
     }
     <div class="bubble-wrap">
-        @if (!isSent && Message.Type != "system" && Message.Type != "emergency" && ChatSvc.ActiveRoom?.Type == "group")
+        @if (ShowRunHead && NameOutsideBubble)
         {
-            var senderMember = ChatSvc.ActiveRoom?.Members.FirstOrDefault(m => m.Nik == Message.SenderNik);
-            <div class="sender">
-                <span class="sender-name" style="color:@Color(Message.SenderNik)">@IPop.Application.PersonName.Display(Message.SenderName)</span>
-                @if (senderMember?.Role is "owner")
-                {
-                    <span class="role-badge owner">Owner</span>
-                }
-                else if (senderMember?.Role is "admin")
-                {
-                    <span class="role-badge admin">Admin</span>
-                }
-            </div>
+            @SenderHead
         }
         <div class="bubble @BubbleModifierClass bmeta-@MetaMode @(_hasLoadedPreview ? "lp-loaded" : "") @(MentionsMe ? "mention-me" : "") @(Message.IsDeleted ? "deleted" : "")">
+            @if (ShowRunHead && !NameOutsideBubble) { @SenderHead }
             @if (Message.Type == "emergency") { <i data-lucide="alert-triangle"></i> }
             @if (Message.Type == "system") { <i data-lucide="@SystemIcon" class="sys-icon"></i> }
             @if (IsForwarded)
@@ -56,7 +49,7 @@
                 @if (Message.ReplyToId is { } replyTo && OnReplyOpen.HasDelegate)
                 {
                     @* stopPropagation: the row's own click toggles the mobile tools. *@
-                    <button type="button" class="reply-quote rq-link" title="Go to the original message"
+                    <button type="button" class="reply-quote rq-link" data-mi-tip="Go to the original message" data-mi-tip-delay="500" aria-description="Go to the original message"
                             @onclick="() => OnReplyOpen.InvokeAsync(replyTo)" @onclick:stopPropagation="true">
                         <span class="rq-name">@IPop.Application.PersonName.Display(Message.ReplyPreview.SenderName)</span>@Message.ReplyPreview.Content
                     </button>
@@ -116,8 +109,14 @@
             {
                 @if (Attachments.Count > 0)
                 {
+                    var visualAtts = VisualAttachments;
+                    var otherAtts = OtherAttachments;
                     <div class="msg-attachments">
-                        @foreach (var attachment in Attachments)
+                        @if (visualAtts.Count > 0)
+                        {
+                            <MediaAttachmentGrid Items="visualAtts" OnOpen="OnAttachmentOpen" />
+                        }
+                        @foreach (var attachment in otherAtts)
                         {
                             var currentAttachment = attachment;
                             <ChatAttachment Attachment="currentAttachment" OnOpen="OnAttachmentOpen" />
@@ -168,7 +167,7 @@
 @code {
     [Parameter] public MessageDto Message { get; set; } = default!;
     [Parameter] public EventCallback<(Guid, Microsoft.AspNetCore.Components.Web.MouseEventArgs)> OnCtx { get; set; }
-    [Parameter] public EventCallback<string> OnProfile { get; set; }
+    [Parameter] public EventCallback<Guid?> OnProfile { get; set; }
     [Parameter] public EventCallback<(Guid, string)> OnReact { get; set; }
     [Parameter] public EventCallback<Guid> OnThread { get; set; }
     [Parameter] public EventCallback<AttachmentDto> OnAttachmentOpen { get; set; }
@@ -181,6 +180,43 @@
     [Parameter] public bool IsGroup { get; set; }
     /// When true, renders .msg-inner instead of .msg.{sent|recv} because the parent loop already wraps the row in .msg.
     [Parameter] public bool Bare { get; set; }
+    /// True when this message continues the previous one's run (ChatFormatters.ContinuesRun): no photo, no name.
+    [Parameter] public bool ContinuesPrev { get; set; }
+    /// The open room. The chat page leaves it unset and the bubble reads ChatState.ActiveRoom; bubble tests pass it.
+    [Parameter] public ChatRoomDto? Room { get; set; }
+    private ChatRoomDto? RoomCtx => Room ?? ChatSvc.ActiveRoom;
+
+    /// Group rooms, someone else's real message, first of its run: photo on the left, name inside the bubble.
+    private bool ShowRunHead =>
+        !ContinuesPrev && !isSent && Message.Type != "system" && Message.Type != "emergency" && RoomCtx?.Type == "group";
+
+    /// Big emoji and stickers have no bubble to hold a name, so it sits just above them instead.
+    private bool NameOutsideBubble => JumboCount > 0 || IsImageSticker;
+
+    /// First-of-run line: coloured name (12-colour palette, fixed per person by NIK) + OWNER/ADMIN badge.
+    /// Under the name, one line "Position · Department" (.b-title, c-job-title mockup). Position only exists for an Admin viewer (the server
+    /// filters it), so a normal user sees the Department alone; nothing at all when both are empty. Not on a big emoji/sticker (no bubble).
+    private RenderFragment SenderHead => __builder =>
+    {
+        var member = ChatMemberIndex.Find(RoomCtx, Message.SenderId);
+        var role = member?.Role;
+        var title = NameOutsideBubble ? null : ChatJobLine.Of(member);
+        <div class="b-head@(NameOutsideBubble ? " out" : "")">
+            <span class="b-name nm-@AvatarPalette.NameIndex(SenderKey)">@IPop.Application.PersonName.Display(Message.SenderName)</span>
+            @if (role is "owner")
+            {
+                <span class="role-badge owner">Owner</span>
+            }
+            else if (role is "admin")
+            {
+                <span class="role-badge admin">Admin</span>
+            }
+        </div>
+        @if (title is not null)
+        {
+            <div class="b-title" title="@title">@title</div>
+        }
+    };
 
     /// Where the time + ticks sit inside the bubble (WhatsApp-style):
     /// "text" — bottom-right on the last line (a hidden copy in the text reserves its room);
@@ -190,7 +226,7 @@
     {
         get
         {
-            if (isMediaOnly) return hasOnlyImages ? "media" : "block";
+            if (isMediaOnly) return hasOnlyVisualMedia ? "media" : "block";
             if (JumboCount > 0 || IsImageSticker) return "float";
             if (Message.IsDeleted) return "text";
             if (Message.Type is "sticker" or "event" || NoteCard(Message) is not null || IsPollMessage(Message)) return "block";
@@ -236,17 +272,27 @@
     [Parameter] public bool IsPinned { get; set; }
 
     /// Orange v6 ring on received messages that mention the viewer (directly or via @all).
-    private bool MentionsMe =>
-        !isSent && !Message.IsDeleted && Auth.Me?.Nik is { Length: > 0 } me
-        && (Message.MentionsAll || (Message.MentionedNiks?.Contains(me) ?? false));
+    private bool MentionsMe => !isSent && !Message.IsDeleted && ChatIdentity.MentionsMe(Message, Auth.Me);
+
+    /// The palette/name-colour key of the sender (their user id), built once per sender instead of once per render.
+    private Guid _senderKeyFor;
+    private string _senderKey = "";
+    private string SenderKey
+    {
+        get
+        {
+            if (_senderKeyFor != Message.SenderId) { _senderKeyFor = Message.SenderId; _senderKey = AvatarPhotos.Key(Message.SenderId); }
+            return _senderKey;
+        }
+    }
 
     private IReadOnlyList<AttachmentDto> Attachments => Message.Attachments ?? Array.Empty<AttachmentDto>();
     private IReadOnlyList<ReactionGroupDto> Reactions => Message.Reactions ?? Array.Empty<ReactionGroupDto>();
-    private bool isSent => Message.SenderNik == Auth.Me?.Nik;
+    private bool isSent => ChatIdentity.IsOwn(Message, Auth.Me);
 
     private bool IsForwarded =>
         Message.ForwardedFromSenderName is not null ||
-        Message.Content?.StartsWith("[forwarded]") == true;
+        Message.Content?.StartsWith("[forwarded]", StringComparison.Ordinal) == true;
 
     private string FullMessageClass
     {
@@ -285,18 +331,28 @@
         && (StickerLimits.CustomId(Message.Type, Message.Content) is not null
             || FluentStickers.Find(StickerLimits.FluentSlug(Message.Type, Message.Content)) is not null);
 
-    private bool hasOnlyImages => Attachments.Count > 0 && Attachments.All(ChatAttachments.IsImage);
+    private IReadOnlyList<AttachmentDto> VisualAttachments =>
+        Attachments.Count == 0 ? [] : Attachments.Where(ChatAttachments.IsVisualMedia).ToList();
+
+    private IReadOnlyList<AttachmentDto> OtherAttachments =>
+        Attachments.Count == 0 ? [] : Attachments.Where(a => !ChatAttachments.IsVisualMedia(a)).ToList();
+
+    private bool hasOnlyVisualMedia => Attachments.Count > 0 && Attachments.All(ChatAttachments.IsVisualMedia);
 
     private string BubbleModifierClass
     {
         get
         {
             if (isMediaOnly)
-                return hasOnlyImages ? "media-only media-image-only" : "media-only media-card-only";
+            {
+                // First bubble of a run: a thin frame in the bubble colour (message-runs.css) gives the name a home above the picture/card.
+                var kind = hasOnlyVisualMedia ? "media-image-only" : "media-card-only";
+                return ShowRunHead ? $"media-only media-framed {kind}" : $"media-only {kind}";
+            }
             if (JumboCount > 0) return $"jumbo-emoji jumbo-{JumboCount}";
             if (IsImageSticker) return "sticker-only";
             if (Attachments.Count > 0 && !string.IsNullOrWhiteSpace(Message.Content) && !IsAttachmentPlaceholder(Message))
-                return hasOnlyImages ? "has-media-and-text media-captioned" : "has-media-and-text";
+                return VisualAttachments.Count > 0 ? "has-media-and-text media-captioned" : "has-media-and-text";
             return PreviewUrl is not null ? "has-link-preview" : "";
         }
     }
@@ -315,13 +371,13 @@
         {
             if (string.IsNullOrWhiteSpace(Message.Content) || IsAttachmentPlaceholder(Message))
                 return "";
-            var room = ChatSvc.ActiveRoom;
+            var room = RoomCtx;
             // A sent @all past the cap (or switched off) went out as plain text: show it plain, not as a chip.
             var plainAll = !Message.MentionsAll && !isPending && Message.Type is "text" or null;
             if (ReferenceEquals(_htmlFor, Message.Content) && ReferenceEquals(_htmlRoom, room) && _htmlPlainAll == plainAll) return _html;
-            var text = Message.Content.StartsWith("[forwarded]") ? Message.Content.Substring("[forwarded]".Length).TrimStart() : Message.Content;
-            var dir = CachedDir(room);
-            var html = MentionRenderer.ToHtml(text, dir, room?.Type == "group", Auth.Me?.Nik, LegacyMentionNames(room));
+            var text = Message.Content.StartsWith("[forwarded]", StringComparison.Ordinal) ? Message.Content.Substring("[forwarded]".Length).TrimStart() : Message.Content;
+            var dir = RoomMentionDirectory.For(room);
+            var html = MentionRenderer.ToHtml(text, dir, room?.Type == "group", Auth.Me?.Nik, RoomMentionDirectory.LegacyNames(room, Message.Content), Auth.Me?.UserId);
             if (plainAll) html = html.Replace(MentionAllChip, "<span class=\"mention plain\">@all</span>", StringComparison.Ordinal);
             (_htmlFor, _htmlRoom, _htmlPlainAll, _html) = (Message.Content, room, plainAll, ChatFormatters.FormatMarkdown(html));
             return _html;
@@ -337,7 +393,7 @@
         {
             if (Message.IsDeleted || Message.LinkPreviewOff || Message.Type is "system" or "sticker" or "event" or "emergency"
                 || string.IsNullOrWhiteSpace(Message.Content) || IsAttachmentPlaceholder(Message)
-                || Message.Content.StartsWith("[note]") || IsPollMessage(Message)) return null;
+                || Message.Content.StartsWith("[note]", StringComparison.Ordinal) || IsPollMessage(Message)) return null;
             if (!ReferenceEquals(_previewFor, Message.Content))
                 (_previewFor, _previewUrl) = (Message.Content, MentionRenderer.FirstWebLink(Message.Content));
             return _previewUrl;
@@ -409,11 +465,11 @@
     /// The chat page re-renders on every hub event (typing, presence, other rooms); a bubble
     /// only needs to when something it draws changed. MessageDto is an immutable record that
     /// ChatState swaps on edit/delete/reaction/receipt, so a reference check covers the message.
-    private (MessageDto, bool, bool, bool, bool, bool, bool, ChatRoomDto?, string)? _drawn;
+    private (MessageDto, bool, bool, bool, bool, bool, bool, ChatRoomDto?, string, bool)? _drawn;
 
     protected override bool ShouldRender()
     {
-        var now = (Message, IsPinned, IsGroup, Bare, isPending, isFailed, _hasLoadedPreview, ChatSvc.ActiveRoom, AvatarPhotos.Style(Message.SenderNik));
+        var now = (Message, IsPinned, IsGroup, Bare, isPending, isFailed, _hasLoadedPreview, RoomCtx, AvatarPhotos.Style(SenderKey), ContinuesPrev);
         if (_drawn is { } d && d.Equals(now)) return false;
         _drawn = now;
         return true;
@@ -434,7 +490,7 @@
 
     private static IPop.Application.Notes.NoteCardDto? NoteCard(MessageDto m)
     {
-        if (string.IsNullOrEmpty(m.Content) || !m.Content.StartsWith("[note]")) return null;
+        if (string.IsNullOrEmpty(m.Content) || !m.Content.StartsWith("[note]", StringComparison.Ordinal)) return null;
         try { return System.Text.Json.JsonSerializer.Deserialize<IPop.Application.Notes.NoteCardDto>(m.Content[6..], new System.Text.Json.JsonSerializerOptions(System.Text.Json.JsonSerializerDefaults.Web)); }
         catch (System.Text.Json.JsonException) { return null; }
     }
@@ -443,46 +499,8 @@
         "indigo" => "#5856D6", "purple" => "#AF52DE", "pink" => "#FF2D55", "red" => "#FF3B30", "orange" => "#FF9500",
         "yellow" => "#FFCC00", "green" => "#34C759", "teal" => "#30B0C7", "gray" => "#8E8E93", _ => "#0A84FF",
     };
-    private static bool IsPollMessage(MessageDto m) => !string.IsNullOrEmpty(m.Content) && m.Content.StartsWith("[poll]");
-    private static string ExtractPollJson(string? content) => string.IsNullOrEmpty(content) ? "" : content.StartsWith("[poll]") ? content.Substring(6) : "";
-
-    /// Room members' full names, so legacy plain-text "@Full Name" highlights as one unit.
-    /// Only needed when the message actually has a loose '@' that is not a token.
-    private IReadOnlyList<(string Nik, string Name)>? LegacyMentionNames(ChatRoomDto? room)
-        => room?.MentionDirectory is { Count: > 0 } dir && Message.Content.Replace("@[", "").Contains('@')
-            ? dir.Select(d => (d.Nik, d.Name)).ToList()
-            : null;
-
-    private static ChatRoomDto? _cachedDirRoom;
-    private static SimpleDir? _cachedDir;
-    private static SimpleDir CachedDir(ChatRoomDto? room)
-    {
-        if (ReferenceEquals(room, _cachedDirRoom) && _cachedDir is not null) return _cachedDir;
-        _cachedDirRoom = room;
-        return _cachedDir = new SimpleDir(room);
-    }
-
-    private sealed class SimpleDir : IMentionDirectory
-    {
-        private readonly Dictionary<Guid, (string nik, string name, bool active)> _map;
-        public SimpleDir(ChatRoomDto? room)
-        {
-            var map = new Dictionary<Guid, (string nik, string name, bool active)>();
-            if (room?.MentionDirectory is not null)
-            {
-                foreach (var x in room.MentionDirectory)
-                {
-                    map[x.UserId] = (x.Nik, x.Name, x.IsActive);
-                }
-            }
-            _map = map;
-        }
-        public bool TryResolve(Guid userId, out string nik, out string name, out bool isActive)
-        {
-            if (_map.TryGetValue(userId, out var v)) { nik = v.nik; name = v.name; isActive = v.active; return true; }
-            nik = ""; name = ""; isActive = false; return false;
-        }
-    }
+    private static bool IsPollMessage(MessageDto m) => IPop.Application.Chat.PollVotes.IsPoll(m.Content);   // the server's definition: ordinal, so a ZWSP-prefixed "[poll]" is text on both sides
+    private static string ExtractPollJson(string? content) => IPop.Application.Chat.PollVotes.IsPoll(content) ? content![IPop.Application.Chat.PollVotes.Prefix.Length..] : "";
 
     private static string Initials(string? name)
     {
@@ -490,5 +508,4 @@
         var parts = name.Split(' ', StringSplitOptions.RemoveEmptyEntries);
         return parts.Length >= 2 ? $"{parts[0][0]}{parts[1][0]}".ToUpperInvariant() : name.Length >= 2 ? name[..2].ToUpperInvariant() : name.ToUpperInvariant();
     }
-    private static string Color(string? nik) => AvatarPalette.For(nik);
 }

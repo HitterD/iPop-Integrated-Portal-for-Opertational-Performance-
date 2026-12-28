@@ -16,26 +16,29 @@
 
 <PageTitle>Calls &amp; Meetings — IPop</PageTitle>
 
-<div class="calls-v6 @(mDetail ? "m-detail" : "") @(tab == "rooms" ? "calls-rooms" : "") @(phoneSearch ? "cl-psearch" : "")">
+<div class="calls-v6 @(mDetail ? "m-detail" : "") @(RoomsTab ? "calls-rooms" : "") @(phoneSearch ? "cl-psearch" : "")">
     @* Phone (v3 gaps, mockup "Phone · Scheduled list"): icon row + large title above a segmented control; css/v6/calls.css
        shows these only at ≤ 767 px (the app's phone breakpoint) and hides the desktop toolbar buttons there. *@
     <div class="cl-pnav">
         <span class="cl-sp"></span>
-        @if (tab != "rooms")
+        @if (!RoomsTab)
         {
             <button type="button" aria-label="Search calls" aria-pressed="@(phoneSearch ? "true" : "false")" @onclick="() => phoneSearch = !phoneSearch"><i data-lucide="search"></i></button>
         }
+        <button type="button" aria-label="Join a meeting" @onclick="() => showJoinMeeting = true"><i data-lucide="log-in"></i></button>
         <button type="button" aria-label="Test devices" @onclick="() => showDeviceTest = true"><i data-lucide="headphones"></i></button>
-        <button type="button" aria-label="New call" @onclick="FocusCallPicker"><i data-lucide="phone"></i></button>
     </div>
     <h2 class="cl-ptitle">Calls &amp; Meetings</h2>
+    @if (!mDetail) { <CallsActionCards CallOpen="PickerOpen" OnCallNow="ToggleCallPicker" OnSchedule="ScheduleVoice" OnBookRoom="BookRoomCard" /> }
+    @if (PickerOpen && !mDetail) { <CallNowPanel Peer="selectedPeer" PeerChanged="OnPickPeer" Notice="@notice" OnCall="CallPeer" OnVideoCall="@(CallSvc.VideoFeature ? EventCallback.Factory.Create(this, VideoCallPeer) : default)" VideoFirst="videoArmed" /> }
     <div class="toolbar calls-toolbar">
         <div class="calls-tabs" role="tablist" aria-label="Calls and meetings">
             <button role="tab" aria-selected="@(tab == "recents" ? "true" : "false")" class="@(tab == "recents" ? "active" : "")" @onclick='() => SetTab("recents")'><i data-lucide="history"></i><span class="cl-seg-long"> Recents </span><span class="cl-seg-short">Recents</span><span>@history.Total</span></button>
             <button role="tab" aria-selected="@(tab == "scheduled" ? "true" : "false")" class="@(tab == "scheduled" ? "active" : "")" @onclick='() => SetTab("scheduled")'><i data-lucide="calendar-clock"></i><span class="cl-seg-long"> Scheduled </span><span class="cl-seg-short">Scheduled</span><span>@meetings.Count</span></button>
-            <button role="tab" aria-selected="@(tab == "rooms" ? "true" : "false")" class="@(tab == "rooms" ? "active" : "")" @onclick='() => SetTab("rooms")'><i data-lucide="door-open"></i><span class="cl-seg-long"> Meeting Rooms </span><span class="cl-seg-short">Rooms</span><span>5</span></button>
+            <button role="tab" aria-selected="@(tab == "rooms" ? "true" : "false")" class="@(tab == "rooms" ? "active" : "")" @onclick='() => SetTab("rooms")'><i data-lucide="door-open"></i><span class="cl-seg-long"> Meeting Rooms </span><span class="cl-seg-short">Rooms</span><span>@roomCount</span></button>
+            <button role="tab" aria-selected="@(tab == "recordings" ? "true" : "false")" class="@(tab == "recordings" ? "active" : "")" @onclick='() => SetTab("recordings")'><i data-lucide="film"></i><span class="cl-seg-long"> Recordings </span><span class="cl-seg-short">Recordings</span><span>@recordingCount</span></button>
         </div>
-        @if (tab == "rooms")
+        @if (RoomsTab)
         {
             <span class="calls-toolbar-spacer"></span>
         }
@@ -43,37 +46,11 @@
         {
             <div class="v6-search calls-search"><i data-lucide="search"></i><input type="search" aria-label="Search calls or meetings" placeholder="Search calls" @bind="search" @bind:event="oninput" /></div>
         }
+        <button type="button" class="ghost-btn" @onclick="() => showJoinMeeting = true"><i data-lucide="log-in"></i>Join a meeting</button>
         <button type="button" class="ghost-btn" @onclick="() => showDeviceTest = true"><i data-lucide="headphones"></i>Test devices</button>
-        @if (tab == "rooms")
-        {
-            <button type="button" class="ghost-btn calls-book-room" @onclick="BookRoom"><i data-lucide="calendar-plus"></i>Book a room</button>
-        }
-        else
-        {
-            <span class="sch-menu-wrap">
-                <button type="button" class="@($"ghost-btn sch-btn {(scheduleMenu ? "sch-open" : "")}")" aria-haspopup="menu" aria-expanded="@(scheduleMenu ? "true" : "false")" @onclick="() => scheduleMenu = !scheduleMenu"><i data-lucide="calendar-plus"></i>Schedule<i data-lucide="chevron-down" class="sch-cv"></i></button>
-                @if (scheduleMenu)
-                {
-                    <ScheduleMenu OnVoice="ScheduleVoice" OnRoom="ScheduleRoomAsync" OnClose="() => scheduleMenu = false" />
-                }
-            </span>
-        }
-        <button type="button" class="btn-primary" @onclick="FocusCallPicker"><i data-lucide="phone"></i>New call</button>
     </div>
-    @if (tab != "rooms" && !mDetail)
-    {
-        <button type="button" class="cl-pfab" aria-haspopup="menu" aria-expanded="@(fabMenu ? "true" : "false")" @onclick="() => fabMenu = !fabMenu"><i data-lucide="calendar-plus"></i>Schedule</button>
-        @if (fabMenu)
-        {
-            <ScheduleMenu OnVoice="() => { fabMenu = false; ScheduleVoice(); }" OnRoom="async () => { fabMenu = false; await ScheduleRoomAsync(); }" OnClose="() => fabMenu = false" />
-        }
-    }
 
-    @* Schedule → Voice call opens the short voice form; Meeting room opens the booking sheet (v3 §5). *@
-    @if (bookingRoom is { } bk)
-    {
-        <BookingSheet RoomKey="@bk" Mode="@BookingSheet.ModeBook" OnClose="() => bookingRoom = null" OnBooked="BookedAsync" OnJoin="BookedNow" />
-    }
+    @* "Schedule a group call" (card or empty state) opens the short group-call form. *@
     @if (voiceSheet)
     {
         <VoiceCallSheet OnClose="() => voiceSheet = false" OnSaved="VoiceSavedAsync" />
@@ -88,14 +65,19 @@
         </div>
     }
     <CallDeviceTest Open="showDeviceTest" OpenChanged="v => showDeviceTest = v" />
+    @if (showJoinMeeting) { <JoinMeetingDialog Open="true" OpenChanged="v => showJoinMeeting = v" /> }
 
     @if (tab == "rooms")
     {
-        <MeetingRoomsTab JoinKey="@roomJoinKey" RecordingId="@roomRecordingId" />
+        <MeetingRoomsTab JoinKey="@roomJoinKey" />
+    }
+    else if (tab == "recordings")
+    {
+        <MeetingRecordings RecordingId="@roomRecordingId" OnCount="n => recordingCount = n" />
     }
     else
     {
-    <div class="@($"calls-split {(tab == "scheduled" ? "sch" : "")}")"><div class="@($"calls-list {(tab == "scheduled" ? "sch-col" : "")}")">
+    <div class="@($"calls-split {(tab == "scheduled" ? "sch cx-wide" : "")}")"><div class="@($"calls-list {(tab == "scheduled" ? "sch-col" : "")}")">
     @if (tab == "recents")
     {
     <div class="calls-favorites">
@@ -103,7 +85,7 @@
         @if (favorites.Count == 0) { <span>Star people in Directory to add them here.</span> }
         @foreach (var person in favorites)
         {
-            <button title="Call @person.Name" @onclick="() => CallAgain(person.Nik)"><PersonAvatar Nik="@person.Nik" Name="@person.Name" Size="44" Class="calls-fav-avatar" Decorative="true" />@person.Name</button>
+            <button title="Call @person.Name" @onclick="() => CallAgain(FavoriteKey(person))"><PersonAvatar UserId="@person.UserId" Name="@person.Name" Size="44" Class="calls-fav-avatar" Decorative="true" />@person.Name</button>
         }
     </div>
     }
@@ -124,32 +106,10 @@
         </div>
     }
     @* ---- Header / peer picker ---- *@
-    <div class="tray rise rise-1" id="calls-picker" hidden="@(!showPicker && selectedPeer is null)">
-        <div class="core" style="padding:0;overflow:hidden">
-            <div class="panel-head" style="flex-wrap:wrap;gap:10px">
-                <i data-lucide="phone"></i> <span>Calls &amp; Meetings</span>
-                <span class="meta conn"><i data-lucide="wifi" style="width:12px;height:12px"></i> @(CallSvc.IsConnected ? "Live" : "Connecting…")</span>
-            </div>
-            <div style="display:flex;align-items:center;gap:10px;padding:14px 18px;flex-wrap:wrap">
-                <div style="flex:1 1 260px;min-width:220px">
-                    <div style="font-size:12px;font-weight:600;color:var(--ink-2);margin-bottom:6px">Start a call with…</div>
-                    <AppMemberPicker Placeholder="Type a name…" Value="@selectedPeer" ValueChanged="OnPickPeer" />
-                </div>
-                <button class="btn" style="width:auto;margin:0;padding:10px 18px;align-self:end" disabled="@(selectedPeer is null)" @onclick="CallPeer">
-                    <i data-lucide="phone-outgoing" style="width:14px;height:14px"></i> Call
-                </button>
-            </div>
-            @if (!string.IsNullOrEmpty(notice))
-            {
-                <div class="note" style="margin:0 14px 14px;border-radius:10px"><i data-lucide="info"></i><span>@notice</span></div>
-            }
-        </div>
-    </div>
-
     @if (tab == "scheduled")
     {
         <ScheduledList Meetings="meetings" Me="@Auth.Me?.UserId" SelectedId="@detailMeeting?.Id" Search="@search" Now="clockNow"
-                       OnSelect="m => OpenMeeting(m.Id)" OnSelectPast="OpenPastAsync" />
+                       OnSelect="m => OpenMeeting(m.Id)" OnSelectPast="OpenPastAsync" OnJoin="JoinMeeting" OnScheduleCall="ScheduleVoice" OnBookRoom="BookRoomCard" />
     }
     @* ---- Call history (grouped by date) ---- *@
     @if (tab == "recents")
@@ -170,7 +130,7 @@
                         @foreach (var h in g)
                         {
                             <div class="calls-history-row @(detailCall?.CallId == h.CallId ? "selected" : "") @(h.Seen ? "" : "unseen")" role="button" tabindex="0" @onclick="() => OpenCall(h)" @onkeydown="e => SelectCallOnKey(e, h)">
-                                <PersonAvatar Nik="@h.PeerNik" Name="@h.PeerName" Size="40" Class="calls-history-av" Decorative="true" />
+                                <PersonAvatar UserId="@h.PeerUserId" Name="@h.PeerName" Size="40" Class="calls-history-av" Decorative="true" />
                                 <span class="calls-history-info">
                                     <strong class="@(h.Result == "missed" ? "missed" : "")">@h.PeerName</strong>
                                     <small class="calls-result @ResultClass(h)"><i data-lucide="@CallIcon(h)"></i> @HistoryDirection(h) · @ResultLabel(h)</small>
@@ -181,10 +141,10 @@
                                 }
                                 <time>@h.StartedAt.ToLocalTime().ToString("HH:mm")</time>
                                 <span class="calls-row-actions">
-                                    <button type="button" title="Call @h.PeerName" aria-label="Call @h.PeerName" disabled="@(string.IsNullOrWhiteSpace(h.PeerNik))" @onclick="() => CallAgain(h.PeerNik!)" @onclick:stopPropagation="true"><i data-lucide="phone"></i></button>
-                                    @if (!string.IsNullOrWhiteSpace(h.PeerNik))
+                                    <button type="button" title="Call @h.PeerName" aria-label="Call @h.PeerName" disabled="@(PeerKey(h) is null)" @onclick="() => CallAgain(PeerKey(h)!)" @onclick:stopPropagation="true"><i data-lucide="phone"></i></button>
+                                    @if (h.PeerUserId is { } rowId)
                                     {
-                                        <a href="@ChatHref(h.PeerNik)" title="Message @h.PeerName" aria-label="Message @h.PeerName" @onclick:stopPropagation="true"><i data-lucide="message-circle"></i></a>
+                                        <a href="@PLinks.Chat(rowId)" title="Message @h.PeerName" aria-label="Message @h.PeerName" @onclick:stopPropagation="true"><i data-lucide="message-circle"></i></a>
                                     }
                                 </span>
                             </div>
@@ -223,20 +183,21 @@
         else if (detailCall is { } h)
         {
             <div class="calls-detail-hero">
-                <PersonAvatar Nik="@h.PeerNik" Name="@h.PeerName" Size="84" Class="calls-detail-avatar" Viewable="true" />
+                <PersonAvatar UserId="@h.PeerUserId" Name="@h.PeerName" Size="84" Class="calls-detail-avatar" Viewable="true" />
                 <h2>@h.PeerName</h2>
                 <p><span class="calls-result-chip @ResultClass(h)"><i data-lucide="@CallIcon(h)"></i> @HistoryDirection(h) · @ResultLabel(h)</span></p>
                 <p>@h.StartedAt.ToLocalTime().ToString("dddd, MMM d, yyyy · HH:mm", System.Globalization.CultureInfo.InvariantCulture)</p>
             </div>
             <div class="calls-detail-actions call-actions">
-                <button type="button" disabled="@(string.IsNullOrWhiteSpace(h.PeerNik) || CallSvc.HasLiveCall)" @onclick="() => CallAgain(h.PeerNik!)"><i data-lucide="phone"></i>Call</button>
-                @if (!string.IsNullOrWhiteSpace(h.PeerNik))
+                <button type="button" disabled="@(PeerKey(h) is null || CallSvc.HasLiveCall)" @onclick="() => CallAgain(PeerKey(h)!)"><i data-lucide="phone"></i>Call</button>
+                @if (h.PeerUserId is { } detailId)
                 {
-                    <a href="@ChatHref(h.PeerNik)"><i data-lucide="message-circle"></i>Chat</a>
-                    <a href="@PLinks.Profile(h.PeerNik)"><i data-lucide="contact-round"></i>Profile</a>
+                    <a href="@PLinks.Chat(detailId)"><i data-lucide="message-circle"></i>Chat</a>
+                    <a href="@PLinks.Profile(detailId)"><i data-lucide="contact-round"></i>Profile</a>
                 }
             </div>
-            var withPeer = historyRows.Where(x => !string.IsNullOrWhiteSpace(h.PeerNik) && x.PeerNik == h.PeerNik).ToList();
+            var peerKey = PeerKey(h);
+            var withPeer = historyRows.Where(x => peerKey is not null && PeerKey(x) == peerKey).ToList();
             var talked = withPeer.Where(x => x.Result == "completed").Sum(x => x.DurationSeconds);
             <div class="calls-detail-stats">
                 <div><strong>@withPeer.Count</strong><span>Calls</span></div>
@@ -244,8 +205,8 @@
                 <div><strong>@withPeer.Count(x => x.Result == "missed")</strong><span>Missed</span></div>
                 <div><strong>@FormatSeconds(talked)</strong><span>Talk time</span></div>
             </div>
-            <div class="calls-detail-block calls-contact-history"><strong>CALL HISTORY</strong><span>@historyRows.Count(x => x.PeerNik == h.PeerNik && !string.IsNullOrWhiteSpace(h.PeerNik)) calls</span>
-                @foreach (var entry in historyRows.Where(x => x.PeerNik == h.PeerNik && !string.IsNullOrWhiteSpace(h.PeerNik)).Take(5))
+            <div class="calls-detail-block calls-contact-history"><strong>CALL HISTORY</strong><span>@withPeer.Count calls</span>
+                @foreach (var entry in withPeer.Take(5))
                 {
                     <div class="calls-contact-row @ResultClass(entry)"><i data-lucide="@CallIcon(entry)"></i><span>@HistoryDirection(entry) · @ResultLabel(entry)<small>@entry.StartedAt.ToLocalTime().ToString("MMM d, HH:mm", System.Globalization.CultureInfo.InvariantCulture)</small></span><time>@(entry.Result == "completed" ? DurationLabel(entry) : "—")</time></div>
                 }
@@ -263,7 +224,7 @@
 @code {
     /// Null only in component tests (no MainLayout cascade).
     [CascadingParameter] public MainLayout? Layout { get; set; }
-    private bool showDeviceTest;
+    private bool showDeviceTest, showJoinMeeting;
     private CallHistoryPage history = new([], 0, 1, 50);
     // ipop-49: the loader fetched one page of 50 and dropped the rest, while the panel head at
     // :109 renders the server's true Total. CallHistories gets a row PER PARTICIPANT per call and
@@ -278,15 +239,19 @@
     private MemberSearchRow? selectedPeer;
     private string notice = "";
     private string tab = "recents";
+    /// Meeting Rooms and Recordings have no search and no split view.
+    private bool RoomsTab => tab is "rooms" or "recordings";
+    private int roomCount = OpenRooms.FirstFive.Count;
+    private int? recordingCount;   // known once the Recordings tab was opened
     private string? roomJoinKey;
     private Guid? roomRecordingId;
     private string search = "";
     private string historyFilter = "all";
     private bool showPicker;
+    /// The Call now picker under the cards: opened by the card, or by ?callee= preselecting someone.
+    private bool PickerOpen => showPicker || selectedPeer is not null;
     private bool rsvpBusy;
     private System.Threading.Timer? clock;
-    private bool scheduleMenu;
-    private string? bookingRoom;
     /// The clock the countdowns and the Join window read; ticks every 30 s.
     private DateTime clockNow = DateTime.UtcNow;
     private MeetingInfo? detailMeeting;
@@ -367,8 +332,10 @@
     protected override async Task OnInitializedAsync()
     {
         await Auth.LoadMeAsync();
+        var rooms = OpenRooms.LoadAsync(Auth);
         await LoadMeetings();
         await LoadFavorites();
+        roomCount = (await rooms).Count;
         await HandleDeeplinkAsync();
     }
 
@@ -396,12 +363,17 @@
     private async Task HandleDeeplinkAsync()
     {
         var query = System.Web.HttpUtility.ParseQueryString(Nav.ToAbsoluteUri(Nav.Uri).Query);
-        if (query["tab"] is "recents" or "scheduled" or "rooms") tab = query["tab"]!;
+        if (query["tab"] is "recents" or "scheduled" or "rooms" or "recordings") tab = query["tab"]!;
         if (tab == "rooms")
         {
-            // Rooms deep links: ?join={key} joins once; ?recording={id} scrolls to it and opens the player.
+            // Rooms deep links: ?join={key} joins once.
             roomJoinKey = string.IsNullOrWhiteSpace(query["join"]) ? null : query["join"];
+        }
+        if (RoomsTab)
+        {
+            // Notifications sent before Recordings had its own tab link to tab=rooms&recording=….
             roomRecordingId = Guid.TryParse(query["recording"], out var rec) ? rec : null;
+            if (roomRecordingId is not null) tab = "recordings";
         }
         if (Guid.TryParse(query["meeting"], out var id))
         {
@@ -420,18 +392,23 @@
         var query = Nav.ToAbsoluteUri(Nav.Uri).Query.TrimStart('?');
         if (string.IsNullOrEmpty(query) || _lastHandledQuery == query) return;
         string? callee = null;
+        videoArmed = false;
         foreach (var part in query.Split('&', StringSplitOptions.RemoveEmptyEntries))
         {
             var eq = part.IndexOf('=');
             if (eq < 0) continue;
-            if (!part[..eq].Equals("callee", StringComparison.OrdinalIgnoreCase)) continue;
+            // &video=1: the Video call button is the armed one (still never auto-ring).
+            if (part[..eq].Equals("video", StringComparison.OrdinalIgnoreCase)) { videoArmed = part[(eq + 1)..] == "1"; continue; }
+            if (!part[..eq].Equals("callee", StringComparison.OrdinalIgnoreCase) || callee is not null) continue;
             callee = Uri.UnescapeDataString(part[(eq + 1)..]);
-            break;
         }
-        callee = PLinks.Nik(callee);
+        // Receiving side of /calls?callee=: a user id (token or raw Guid) first; anything else is an old bookmarked NIK
+        // (no link in the app makes those any more), taken as typed and sent to POST /api/calls, which still accepts one.
+        callee = PLinks.UserId(callee)?.ToString("D") ?? callee?.Trim();
         if (string.IsNullOrWhiteSpace(callee)) return;
         _lastHandledQuery = query;
-        selectedPeer = new MemberSearchRow(callee, await ResolvePeerNameAsync(callee), null, null);
+        // The link carries a user id (current links) or a NIK (older ones); POST /api/calls takes either.
+        selectedPeer = new MemberSearchRow(callee, await ResolvePeerNameAsync(callee), null, null, Guid.TryParse(callee, out var calleeId) ? calleeId : null);
         notice = "";
         StateHasChanged();
         await JS.InvokeVoidAsync("ipop.icons");
@@ -489,10 +466,16 @@
         StateHasChanged();
     }
 
-    private async Task CallPeer()
+    private bool videoArmed;
+
+    private Task CallPeer() => CallPeerAsync(video: false);
+    private Task VideoCallPeer() => CallPeerAsync(video: true);
+
+    private async Task CallPeerAsync(bool video)
     {
         if (selectedPeer is null) return;
-        var room = await CallSvc.CreateAsync(selectedPeer.Nik);
+        var key = selectedPeer.UserId?.ToString() ?? selectedPeer.Nik;
+        var room = await (video ? CallSvc.CreateVideoAsync(key) : CallSvc.CreateAsync(key));
         if (room is null) { Toasts.Show(CallSvc.LastError ?? "Couldn't start the call. Try again.", ToastKind.Error); return; }
         notice = $"Calling {selectedPeer.Name}…";
         StateHasChanged();
@@ -570,7 +553,6 @@
     private void SetTab(string selected)
     {
         tab = selected;
-        scheduleMenu = false;
         detailPast = null;
         // A deep link acts once: coming back to the Rooms tab by hand must not join or open the player again.
         roomJoinKey = null;
@@ -580,53 +562,19 @@
         if (mDetail) _ = MobileBack();
     }
 
-    private void FocusCallPicker()
+    /// The Call now card opens (or closes) the picker in place, on any tab.
+    private async Task ToggleCallPicker()
     {
-        tab = "recents";
-        showPicker = true;
+        showPicker = !PickerOpen;
+        if (showPicker) return;
+        selectedPeer = null; notice = "";
+        // The picker's suggestion list may sit on <body> (position:fixed): drop it with the panel.
+        await Task.Yield();
+        try { await JS.InvokeVoidAsync("ipop.dropOrphanPopups"); } catch (JSException) { }
     }
 
-    private static bool HistoryMatches(CallHistoryDto h, string filter) => filter switch
-    {
-        // Calls I did not pick up — the ones worth calling back.
-        "missed" => h.Direction.Equals("incoming", StringComparison.OrdinalIgnoreCase)
-                    && h.Result.Equals("missed", StringComparison.OrdinalIgnoreCase),
-        "incoming" => h.Direction.Equals("incoming", StringComparison.OrdinalIgnoreCase),
-        "outgoing" => h.Direction.Equals("outgoing", StringComparison.OrdinalIgnoreCase),
-        _ => true,
-    };
-
-    private static string HistoryDirection(CallHistoryDto h) => h.Direction.Equals("outgoing", StringComparison.OrdinalIgnoreCase) ? "Outgoing" : "Incoming";
-    private static string CallIcon(CallHistoryDto h) => h.Result switch
-    {
-        "missed" => "phone-missed",
-        "declined" or "canceled" or "no-answer" or "busy" => "phone-off",
-        _ => h.Direction.Equals("outgoing", StringComparison.OrdinalIgnoreCase) ? "phone-outgoing" : "phone-incoming",
-    };
-
-    /// History result as the user reads it; the raw values come from CallService.RecordHistory.
-    private static string ResultLabel(CallHistoryDto h) => h.Result switch
-    {
-        "completed" => h.Quality == "poor" ? $"{DurationLabel(h)} · weak connection" : DurationLabel(h),
-        "missed" => "Missed",
-        "declined" => "Declined",
-        "canceled" => "Canceled",
-        "no-answer" => "No answer",
-        "busy" => "On another call",
-        _ => h.Result,
-    };
-
-    private static string ResultClass(CallHistoryDto h) => h.Result switch
-    {
-        "completed" => "ok",
-        "missed" => "bad",
-        "declined" => "bad",
-        _ => "muted",
-    };
-
-    private static string FormatSeconds(int s) =>
-        s < 60 ? $"{s}s" : s < 3600 ? $"{s / 60}m {s % 60}s" : $"{s / 3600}h {(s % 3600) / 60}m";
-    private static string DateGroupLabel(DateTime date) => date.Date == DateTime.Today ? "Today" : date.Date == DateTime.Today.AddDays(-1) ? "Yesterday" : date.ToString("dddd, MMM d", System.Globalization.CultureInfo.InvariantCulture);
+    /// The Book a meeting room card: the Meeting Rooms tab, where today's free slots are.
+    private void BookRoomCard() { if (tab != "rooms") SetTab("rooms"); }
 
     private void SelectCallOnKey(KeyboardEventArgs e, CallHistoryDto h)
     {
@@ -708,13 +656,14 @@
 
     private async Task LoadFavorites()
     {
-        var niks = await Auth.GetAsync<List<string>>("/api/directory/favorites") ?? [];
+        // ?by=id: user ids, never NIKs (office rule: NIK is admin-only); /api/chat/users takes the id.
+        var keys = await Auth.GetAsync<List<string>>("/api/directory/favorites?by=id") ?? [];
         var people = new List<DirectoryEmployeeDto>();
-        foreach (var nik in niks.Take(4))
+        foreach (var key in keys.Take(4))
         {
             DirectoryEmployeeDto? person = null;
-            try { person = await Auth.GetAsync<DirectoryEmployeeDto>($"/api/chat/users/{Uri.EscapeDataString(nik)}"); } catch { }
-            if (person is not null) people.Add(person);
+            try { person = await Auth.GetAsync<DirectoryEmployeeDto>($"/api/chat/users/{Uri.EscapeDataString(key)}"); } catch { }
+            if (person is not null) people.Add(person.WithKey(key));   // /api/chat/users leaves Nik empty for non-admins
         }
         favorites = people;
     }
@@ -722,16 +671,12 @@
     /// Editing and the full form open the one Calendar meeting form.
     private void OpenSchedule() => Nav.NavigateTo(CalLinks.NewMeeting(from: "From Calls"));
 
-    /// Schedule → Voice call: the short voice form (title, date, times, people); "More options…" there opens the full
+    /// Schedule a group call: the short form (title, date, times, people); "More options…" there opens the full
     /// Calendar form on the voice kind.
     private bool voiceSheet;
-    /// Phone: the floating Schedule button's menu, and the search field revealed by the header's search icon.
-    private bool fabMenu, phoneSearch;
-    private void ScheduleVoice()
-    {
-        scheduleMenu = false;
-        voiceSheet = true;
-    }
+    /// Phone: the search field revealed by the header's search icon.
+    private bool phoneSearch;
+    private void ScheduleVoice() => voiceSheet = true;
 
     private async Task VoiceSavedAsync()
     {
@@ -739,36 +684,6 @@
         await LoadMeetings();
         StateHasChanged();
     }
-
-    /// Schedule → Meeting room: the booking sheet on the first room free in the next hour (switchable inside the sheet).
-    private async Task ScheduleRoomAsync()
-    {
-        scheduleMenu = false;
-        List<IPop.Application.MeetingRooms.RoomFreeDto>? free = null;
-        try
-        {
-            var from = DateTime.UtcNow; var to = from.AddHours(1);
-            free = await Auth.GetAsync<List<IPop.Application.MeetingRooms.RoomFreeDto>>(
-                $"/api/meeting-rooms/free?from={Uri.EscapeDataString(from.ToString("o"))}&to={Uri.EscapeDataString(to.ToString("o"))}");
-        }
-        catch { /* the sheet shows the default room's day either way */ }
-        bookingRoom = CallsSchedule.DefaultRoom(free);
-    }
-
-    private async Task BookedAsync(string key)
-    {
-        bookingRoom = null;
-        await LoadMeetings();
-        StateHasChanged();
-    }
-
-    /// The sheet books "now" only when its start was moved to now: join in the Meeting Rooms tab.
-    private void BookedNow(string key)
-    {
-        bookingRoom = null;
-        Nav.NavigateTo($"/calls?tab=rooms&join={Uri.EscapeDataString(key)}");
-    }
-    private void BookRoom() => Nav.NavigateTo(CalLinks.NewMeeting(location: IPop.Application.Hall.HallBooking.Prefix, from: "From Meeting Rooms"));
 
     private Task EditMeeting(MeetingInfo m) => OpenInCalendarAsync(m.Id, edit: true);
 
@@ -831,16 +746,13 @@
         finally { rsvpBusy = false; }
     }
 
-    private static string DurationLabel(CallHistoryDto h) =>
-        h.DurationSeconds < 60 ? $"{h.DurationSeconds}s"
-        : h.DurationSeconds < 3600 ? $"{h.DurationSeconds / 60}m {h.DurationSeconds % 60}s"
-        : $"{h.DurationSeconds / 3600}h {(h.DurationSeconds % 3600) / 60}m";
+    /// A favourite's key for calling and its avatar: the user id (the avatar map has user-id keys too); a NIK only from an older server.
+    private static string FavoriteKey(DirectoryEmployeeDto p) => p.UserId?.ToString() ?? p.Nik;
 
-    private string ChatHref(string nik) => PLinks.Chat(nik);
-
-    private async Task CallAgain(string peerNik)
+    /// peerKey: the user id (or, from an older server or link, a NIK); POST /api/calls resolves either.
+    private async Task CallAgain(string peerKey)
     {
-        var room = await CallSvc.CreateAsync(peerNik);
+        var room = await CallSvc.CreateAsync(peerKey);
         if (room is null)
         {
             var msg = !string.IsNullOrWhiteSpace(CallSvc.LastError) ? CallSvc.LastError : "Couldn't start the call.";

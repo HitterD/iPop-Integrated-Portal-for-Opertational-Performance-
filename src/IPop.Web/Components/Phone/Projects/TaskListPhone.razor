@@ -1,0 +1,101 @@
+@using IPop.Application.Projects
+@using IPop.Web.Components.Projects
+@inject IJSRuntime JS
+
+@* Phone List (Projects monday mockup, theme B1, phone-mtable): quick chips All / My tasks / Late / Filter, then the tasks
+   grouped by the project's groups (each folds), a row = status colour edge, name, the project's own status, due (red when
+   late), 1/3 subtasks, High/Urgent and the owner. The 1/3 badge opens the subtasks under their task. View only: tapping a
+   row opens the existing task drawer, nothing here edits a column (phone phase 1). *@
+<div class="m-ptl">
+    <div class="m-ptl-chips" role="group" aria-label="Quick filters">
+        <button type="button" data-chip="all" aria-pressed="@(!MyTasksOnly && !OverdueOnly ? "true" : "false")" @onclick='() => OnQuick.InvokeAsync("all")'>All <span>@Top(AllTasks).Count</span></button>
+        <button type="button" data-chip="mine" aria-pressed="@(MyTasksOnly ? "true" : "false")" @onclick='() => OnQuick.InvokeAsync("mine")'>My tasks <span>@Top(AllTasks).Count(t => ProjectUiHelpers.IsAssignedToUser(t, CurrentUserId))</span></button>
+        <button type="button" data-chip="late" aria-pressed="@(OverdueOnly ? "true" : "false")" @onclick='() => OnQuick.InvokeAsync("late")'>Late <span>@Top(AllTasks).Count(IsLate)</span></button>
+        <button type="button" data-chip="filter" class="m-ptl-filter" @onclick="() => OnFilter.InvokeAsync()"><i data-lucide="list-filter"></i>Filter</button>
+    </div>
+    @{ var tops = Top(Tasks); var kids = Tasks.Where(t => t.ParentTaskId is not null).ToLookup(t => t.ParentTaskId!.Value); }
+    @foreach (var group in Groups.OrderBy(g => g.SortOrder))
+    {
+        var items = tops.Where(t => t.GroupId == group.Id).ToList();
+        if (items.Count == 0) continue;
+        var folded = collapsed.Contains(group.Id);
+        <section class="m-ptl-group" style="--gc:@ProjectStatusUi.SafeColor(group.Color)" @key="group.Id" data-group="@group.Name">
+            <button type="button" class="m-ptl-gh" aria-expanded="@(folded ? "false" : "true")" @onclick="() => Fold(group.Id)">
+                <i data-lucide="chevron-down" class="m-ptl-cv @(folded ? "folded" : "")"></i><b>@group.Name</b><span>@items.Count</span>
+            </button>
+            @if (!folded)
+            {
+                @foreach (var t in items)
+                {
+                    var opt = ProjectStatusUi.Resolve(t, Options);
+                    var due = ProjectUiHelpers.GetDueState(t);
+                    var pill = ProjectUiHelpers.GetPriorityPill(t.Priority);
+                    var subs = kids[t.Id].OrderBy(s => s.SortOrder).ThenBy(s => s.Title).ToList();
+                    var open = expanded.Contains(t.Id);
+                    <article class="m-ptl-row @(t.Status == "done" ? "is-done" : "")" style="--st:@ProjectStatusUi.SafeColor(opt.Color)" @key="t.Id">
+                        <button type="button" class="m-ptl-open" @onclick="() => OnOpen.InvokeAsync(t)">@t.Title</button>
+                        <span class="m-ptl-meta">
+                            <span class="m-ptl-st">@opt.Label</span>
+                            @if (t.DueDate is { } d) { <span class="m-ptl-due @due"><i data-lucide="calendar"></i>@d.ToString("MMM d")</span> }
+                            @if (t.SubtaskCount > 0)
+                            {
+                                <button type="button" class="m-ptl-subs" aria-expanded="@(open ? "true" : "false")" aria-label="@(open ? "Hide" : "Show") @t.SubtaskCount subtasks of @t.Title" @onclick="() => ToggleSubs(t.Id)"><i data-lucide="list-checks"></i>@t.SubtaskDoneCount/@t.SubtaskCount</button>
+                            }
+                            @if (pill.Key is "urgent" or "high" && t.Status != "done") { <span class="m-ptl-pri @pill.Key">@pill.Label</span> }
+                        </span>
+                        @if (t.Assignees.Count > 0)
+                        {
+                            <span class="m-ptl-who" aria-label="@string.Join(", ", t.Assignees.Select(a => a.Name))">
+                                <PersonAvatar UserId="@t.Assignees[0].UserId" Name="@t.Assignees[0].Name" Size="28" Decorative="true" />
+                                @if (t.Assignees.Count > 1) { <em>+@(t.Assignees.Count - 1)</em> }
+                            </span>
+                        }
+                    </article>
+                    @if (open)
+                    {
+                        <div class="m-ptl-subrows" role="group" aria-label="Subtasks of @t.Title">
+                            @foreach (var s in subs)
+                            {
+                                var so = ProjectStatusUi.Resolve(s, Options);
+                                <button type="button" class="m-ptl-sub @(s.Status == "done" ? "is-done" : "")" @key="s.Id" @onclick="() => OnOpen.InvokeAsync(s)">
+                                    <i class="m-ptl-sdot" style="background:@ProjectStatusUi.SafeColor(so.Color)" title="@so.Label"></i>
+                                    <span class="m-ptl-stt">@s.Title</span>
+                                    @if (s.Assignees.Count > 0) { <PersonAvatar UserId="@s.Assignees[0].UserId" Name="@s.Assignees[0].Name" Size="22" Decorative="true" /> }
+                                </button>
+                            }
+                        </div>
+                    }
+                }
+            }
+        </section>
+    }
+    @if (tops.Count == 0) { <p class="m-project-empty">@(AllTasks.Count == 0 ? "No tasks yet." : "No tasks match the filters.")</p> }
+</div>
+
+@code {
+    /// What the filters let through (subtasks included); the chips count from <see cref="AllTasks"/>.
+    [Parameter] public IReadOnlyList<ProjectTaskDto> Tasks { get; set; } = [];
+    [Parameter] public IReadOnlyList<ProjectTaskDto> AllTasks { get; set; } = [];
+    [Parameter] public IReadOnlyList<ProjectGroupDto> Groups { get; set; } = [];
+    [Parameter] public IReadOnlyList<ProjectStatusOptionDto> StatusOptions { get; set; } = [];
+    [Parameter] public Guid? CurrentUserId { get; set; }
+    [Parameter] public bool MyTasksOnly { get; set; }
+    [Parameter] public bool OverdueOnly { get; set; }
+    /// "all", "mine" or "late".
+    [Parameter] public EventCallback<string> OnQuick { get; set; }
+    [Parameter] public EventCallback OnFilter { get; set; }
+    [Parameter] public EventCallback<ProjectTaskDto> OnOpen { get; set; }
+
+    private readonly HashSet<Guid> collapsed = [], expanded = [];
+    private IReadOnlyList<ProjectStatusOptionDto> Options => StatusOptions.Count > 0 ? StatusOptions : ProjectStatusUi.StageDefaults;
+
+    private static List<ProjectTaskDto> Top(IEnumerable<ProjectTaskDto> tasks) => tasks.Where(t => t.ParentTaskId is null).ToList();
+    private static bool IsLate(ProjectTaskDto t) => t.DueDate is { } d && d.Date < DateTime.Today && t.Status != "done";
+    private void Fold(Guid id) { if (!collapsed.Remove(id)) collapsed.Add(id); }
+    private void ToggleSubs(Guid id) { if (!expanded.Remove(id)) expanded.Add(id); }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        try { await JS.InvokeVoidAsync("ipop.icons"); } catch { /* prerender / disposed circuit */ }
+    }
+}

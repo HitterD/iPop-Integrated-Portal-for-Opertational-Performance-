@@ -13,7 +13,7 @@ namespace IPop.Notifier.Windows;
 ///  • "stack" (v1): glass cards stacked at the corner; as many as fit the screen height are shown, only the ones that
 ///    physically don't fit wait behind "+N more" and appear as cards close. While held they wait in the queue.
 /// Nothing is ever dropped: every notification is also in the tray Inbox.
-public sealed class PopupManager(IPopClient api, SettingsService settings, LocalState state, DeviceReporter device, Leaders leaders)
+public sealed partial class PopupManager(IPopClient api, SettingsService settings, LocalState state, DeviceReporter device, Leaders leaders)
 {
     private readonly List<NoticeWindow> open = [];
     private readonly Queue<Notice> waiting = new();
@@ -23,11 +23,15 @@ public sealed class PopupManager(IPopClient api, SettingsService settings, Local
     private int backlogTotal, backlogShown;
     public int BacklogCount => backlog.Count + (backlogWindow is null ? 0 : 1);
     private bool restyling;
+    /// One chat event = one popup + one sound, whichever way it reached the app (chat toast, @mention, emergency).
+    private readonly IPop.Application.Notifier.ChatAlertGate chatGate = new();
+    public bool ChatAlertAllowed(string? url, Guid? messageId, bool alarm) => chatGate.Allow(url, messageId, alarm);
     /// The screen the person is working on when the first popup of a group opens; every popup of that group stays on it
     /// (1.4.7 always used the primary monitor).
     private Rectangle? area;
     private Rectangle Area() => area ?? Screen.PrimaryScreen?.WorkingArea ?? new Rectangle(0, 0, 1280, 720);
     public event Action? CountChanged;
+    public event Action? OpenInbox;
     public int OpenCount => open.Count + waiting.Count;
 
     /// Unread "Needs action" in the Inbox (counted by the app): the number on the taskbar badge.
@@ -48,18 +52,20 @@ public sealed class PopupManager(IPopClient api, SettingsService settings, Local
     /// Needs action breaks through when "Let Needs action break through" is on.
     public bool Held(Notice n, NotifierSettings s)
     {
-        if (n.NeedsAction && s.UrgentBreaksThrough) return false;
+        if (n.BreaksBusy(s.UrgentBreaksThrough)) return false;
         return s.DuringMeetings == "hold" && (Native.UserIsBusy() || device.IPopBusy);
     }
 
     /// Everything still unread from while the PC was off. Only Needs action opens windows, one at a time (the next
     /// opens when that one is closed, read or answered). Messages collapse into toasts: one per conversation (chat,
     /// iDesk ticket chat) as before, one per module for the rest ("5 unread · newest title"). For your info stays in
-    /// the Inbox.
+    /// the Inbox, and so do the ones the server keeps quiet and mass mail (<see cref="QuietRules.NoCatchUp"/>).
     public void ShowBacklog(IReadOnlyList<Notice> items)
     {
         var s = settings.Effective(DateTime.UtcNow);
-        var fresh = items.Where(n => !state.Shown.Contains(n.Id) && backlog.All(b => b.Id != n.Id)).Select(Classify).ToList();
+        // Quiet ones are not marked as shown: a conversation's row comes back under the same id with a newer message.
+        var fresh = items.Where(n => !n.NoCatchUp && !state.Shown.Contains(n.Id) && backlog.All(b => b.Id != n.Id))
+            .Select(n => Classify(n).Shielded(state.HideContent != false)).ToList(); // unknown = show no content
         foreach (var n in fresh.Where(n => n.Tier == NotifierSettings.Info)) state.Shown.Add(n.Id);
         foreach (var group in fresh.Where(n => n.Tier == NotifierSettings.Msg).GroupBy(n => IsConversation(n) ? "c" + (n.TargetUrl ?? n.Id.ToString()) : "m" + n.Module))
         {
@@ -69,40 +75,76 @@ public sealed class PopupManager(IPopClient api, SettingsService settings, Local
             if (s.HideMessageToasts) continue;
             if (s.Popups != "on" || Held(newest, s)) { foreach (var n in group) Hold(n); continue; }
             var title = count > 1 ? $"{count} unread · " + newest.Title : newest.Title;
-            Toasts.ShowNotice(newest with { Title = title }, api.Server);
+            Remember(Toasts.ShowNotice(newest with { Title = title }, api.Server), group);
         }
-        foreach (var n in fresh.Where(n => n.NeedsAction)) backlog.Enqueue(n);
+        // Emergencies first, so nothing that waits can stand in front of them.
+        foreach (var n in fresh.Where(n => n.NeedsAction).OrderByDescending(n => PopupPolicy.Emergency(n.EventType))) backlog.Enqueue(n);
         backlogTotal = backlogShown + backlog.Count + (backlogWindow is null ? 0 : 1);
         state.Save();
         NextBacklog();
         CountChanged?.Invoke();
     }
 
+    private void Remember((string Tag, string Group) toast, IEnumerable<Notice> items) => ToastRecord.Remember(state.Toasts,
+        new ToastRecord { Tag = toast.Tag, Group = toast.Group, Ids = [.. items.Select(n => n.Id)], At = items.Min(n => n.At) });
+
     /// Chat and iDesk ticket chat: one toast per conversation even when many messages piled up.
     private static bool IsConversation(Notice n) => n.Module == "chat" || (n.Module == "tickets" && n.EventType == "ticket.message_created");
 
-    /// Opens the next pending notification when none is on screen (and the person isn't in a meeting / paused).
+    /// Opens the next pending notification when none is on screen. One that has to wait (paused, busy screen) does not
+    /// block the ones behind it (<see cref="PopupPolicy.Pick"/>).
     public void NextBacklog()
     {
         if (backlogWindow is { IsDisposed: false } || backlog.Count == 0) return;
         var s = settings.Effective(DateTime.UtcNow);
-        var peek = Classify(backlog.Peek());
-        if ((s.Popups != "on" && !(peek.NeedsAction && s.UrgentBreaksThrough)) || Held(peek, s)) return;
-        while (backlog.Count > 0)
+        var queued = new List<Notice>();
+        foreach (var item in backlog.Select(Classify))
         {
-            var n = Classify(backlog.Dequeue());
-            if (state.Shown.Contains(n.Id)) continue;
+            if (state.Shown.Contains(item.Id)) continue;
+            if (item.NeedsAction) queued.Add(item);
+            else state.Shown.Add(item.Id); // its category changed while it waited: it stays in the Inbox
+        }
+        var (next, toInbox, left) = PopupPolicy.Pick(queued, n => FateOf(n, s), n => PopupPolicy.Emergency(n.EventType));
+        backlog.Clear();
+        foreach (var item in left) backlog.Enqueue(item);
+        foreach (var item in toInbox)
+        {
+            state.Shown.Add(item.Id);
+            Hold(item);
+            backlogTotal--;
+        }
+        if (next is { } n)
+        {
             state.Shown.Add(n.Id);
-            if (!n.NeedsAction) continue; // its category changed while it waited: it stays in the Inbox
             backlogShown++;
             var w = Open(n, s, minimized: false, pending: (backlogShown, Math.Max(backlogTotal, backlogShown)));
             backlogWindow = w;
             w.FormClosed += (_, _) => { if (backlogWindow == w) backlogWindow = null; NextBacklog(); CountChanged?.Invoke(); };
-            Sounds.Play(Sounds.For(n), s);
-            break;
+            Sounds.Play(n, s);
         }
         if (backlog.Count == 0 && backlogWindow is null) { backlogTotal = 0; backlogShown = 0; }
         state.Save();
+    }
+
+    /// Paused, unless it breaks through a pause; and not held for a busy screen.
+    private bool MayShow(Notice n, NotifierSettings s) =>
+        PopupPolicy.MayShow(s.Popups != "on", n.BreaksPause(s.UrgentBreaksThrough), Held(n, s));
+
+    private Fate FateOf(Notice n, NotifierSettings s) =>
+        PopupPolicy.FateOf(s.Popups != "on", n.BreaksPause(s.UrgentBreaksThrough), n.StraightToInbox, Held(n, s));
+
+    /// v1 stack: waiting cards take the free places; one that has to wait does not block the ones behind it.
+    private void OpenWaitingCards(NotifierSettings s)
+    {
+        while (waiting.Count > 0 && StackHasRoom())
+        {
+            // A card that was waiting for room only stays queued through a pause; nothing is moved to the Inbox here.
+            var (next, _, left) = PopupPolicy.Pick(waiting.ToList(), n => MayShow(n, s) ? Fate.Show : Fate.Wait, n => PopupPolicy.Emergency(n.EventType));
+            if (next is null) return;
+            waiting.Clear();
+            foreach (var n in left) waiting.Enqueue(n);
+            OpenWaiting(next, s);
+        }
     }
 
     /// Tray "Skip pending": the queue is dropped from the screen; everything stays unread in the Inbox.
@@ -115,18 +157,29 @@ public sealed class PopupManager(IPopClient api, SettingsService settings, Local
     }
 
     /// Entry point for every notification (live or caught up). By tier: Needs action → its own window with sound
-    /// (breaks through Busy/full screen/paused popups when "Let Needs action break through" is on); Messages → a toast
+    /// (breaks through Busy/full screen/paused popups as <see cref="PopupPolicy"/> says); Messages → a toast
     /// with a soft sound (none at all with "Hide Messages toasts"; held while Busy or paused); For your info → nothing
     /// but the count.
     public void Show(Notice n)
     {
         if (state.Shown.Contains(n.Id)) return;
-        state.Shown.Add(n.Id);
         if (state.LastShownAt is null || n.At > state.LastShownAt) state.LastShownAt = n.At;
+        if (n.NoPopup)
+        {
+            Log.Info("popup", "no pop-up: " + (n.QuietReason ?? "info"));
+            state.Save();
+            CountChanged?.Invoke();
+            return;
+        }
+        state.Shown.Add(n.Id);
 
         var s = settings.Effective(DateTime.UtcNow);
-        n = n.Classified(s, leaders);
+        n = n.Classified(s, leaders).Shielded(state.HideContent == true);
         var popupsOff = s.Popups != "on";
+        // The same chat message already shown as a chat toast (or the same emergency as its chat window): not twice.
+        if (n.Module == "chat" && n.EventType is "chat.mention" or "chat.emergency"
+            && !chatGate.Allow(n.TargetUrl, IPop.Application.Notifier.ChatAlertGate.MessageOf(n.TargetUrl), n.EventType == "chat.emergency"))
+        { Log.Info("chat", "same chat event already shown; skipped"); state.Save(); CountChanged?.Invoke(); return; }
         if (n.Tier == NotifierSettings.Info) { state.Save(); CountChanged?.Invoke(); return; }
         var held = Held(n, s);
 
@@ -135,47 +188,37 @@ public sealed class PopupManager(IPopClient api, SettingsService settings, Local
             if (!s.HideMessageToasts)
             {
                 if (popupsOff || held) Hold(n);
-                else { Toasts.ShowNotice(n, api.Server); Sounds.Play(Sounds.For(n), s); }
+                else { Remember(Toasts.ShowNotice(n, api.Server), [n]); Sounds.Play(n, s); }
             }
             state.Save();
             CountChanged?.Invoke();
             return;
         }
-        if (popupsOff && !s.UrgentBreaksThrough) { Hold(n); state.Save(); return; }
+        if (popupsOff && !n.BreaksPause(s.UrgentBreaksThrough)) { Hold(n); state.Save(); return; }
         if (held) Hold(n);
         state.Save();
         ShowWindow(n, s, held);
     }
 
-    /// A Needs action chat message that came as a "desktopToast" (a leader's / VIP's chat, an emergency): opens as a
-    /// window. One window per conversation: the next message from the same chat refreshes the one already open.
-    public void ShowChat(Notice n)
-    {
-        var s = settings.Effective(DateTime.UtcNow);
-        var held = Held(n, s);
-        if (s.Popups != "on" && !s.UrgentBreaksThrough) return; // the toast path holds it; the Inbox has it anyway
-        ShowWindow(n, s, held);
-    }
-
-    private void ShowWindow(Notice n, NotifierSettings s, bool held)
+    private void ShowWindow(Notice n, NotifierSettings s, bool held, bool chat = false)
     {
         if (n.Module == "chat" && n.TargetUrl is { } url
             && open.FirstOrDefault(w => !w.IsDisposed && w.Notice.Module == "chat" && w.Notice.TargetUrl == url) is { } same)
         {
             same.Update(n);
-            if (!held) Sounds.Play(Sounds.For(n), s);
+            if (!held) Sounds.Play(n, s);
             return;
         }
         if (s.Style == "stack")
         {
             if (held || !StackHasRoom()) { waiting.Enqueue(n); UpdateMore(); CountChanged?.Invoke(); return; }
-            Open(n, s, minimized: false);
+            Open(n, s, minimized: false, chat: chat);
         }
         else
         {
-            Open(n, s, minimized: held);
+            Open(n, s, minimized: held, chat: chat);
         }
-        if (!held) Sounds.Play(Sounds.For(n), s);
+        if (!held) Sounds.Play(n, s);
     }
 
     /// Snooze (5 min on a meeting reminder; 15 min / 1 h / tomorrow 08:00 from the Snooze menu): the server only hides
@@ -188,9 +231,13 @@ public sealed class PopupManager(IPopClient api, SettingsService settings, Local
 
     private void SnoozeAgain(Notice n, DateTime? until)
     {
-        if (!snoozed.Add(n.Id)) return;
         var now = DateTime.UtcNow;
-        var due = until is { } u && u > now && u < now.AddDays(8) ? u : now + SnoozeFor;
+        Schedule(n, until is { } u && u > now && u < now.AddDays(8) ? u : now + SnoozeFor);
+    }
+
+    private void Schedule(Notice n, DateTime due)
+    {
+        if (!snoozed.Add(n.Id)) return;
         dueAgain.Add((n, due));
         snoozeTimer ??= new System.Windows.Forms.Timer { Interval = 15_000 };
         snoozeTimer.Tick -= OnSnoozeTick;
@@ -207,18 +254,33 @@ public sealed class PopupManager(IPopClient api, SettingsService settings, Local
             snoozed.Remove(due.Notice.Id);
             state.Shown.Remove(due.Notice.Id);
             state.Held.Remove(due.Notice.Id);
-            Show(due.Notice with { Priority = "high" });
+            Show(due.Notice with { Priority = "high", Again = true });
         }
         if (dueAgain.Count == 0) snoozeTimer?.Stop();
     }
 
     /// Inbox > click a notification: opens as its own window, always (also for held ones and Messages / For your info),
     /// without a sound and without changing what counts as shown or missed.
+    /// Manual open (BIGIS chat fix): the window is flagged <see cref="NoticeWindow.Manual"/>, so it shows the last
+    /// messages of the room (read or not) and stays until the person closes it or acts: the automatic chat rules (only
+    /// unread, auto-hide, closes when read elsewhere, folded into "+N other chats") do not apply to it.
     public void OpenFromInbox(Notice n)
     {
         var s = settings.Effective(DateTime.UtcNow);
         state.Held.Remove(n.Id);
-        Open(Classify(n), s with { Style = "windows" }, minimized: false);
+        n = Classify(n);
+        // That chat is already on screen as an automatic card: the person asked for it, so that card now stays.
+        if (n.Module == "chat" && n.TargetUrl is { } url
+            && open.FirstOrDefault(w => !w.IsDisposed && w.Notice.Module == "chat" && w.Notice.TargetUrl == url) is { } same)
+        {
+            same.MakeManual();
+            same.Update(n);
+            if (same.WindowState == FormWindowState.Minimized) same.WindowState = FormWindowState.Normal;
+            same.Activate();
+            state.Save();
+            return;
+        }
+        Open(n, s with { Style = "windows" }, minimized: false, manual: true);
         state.Save();
     }
 
@@ -227,7 +289,7 @@ public sealed class PopupManager(IPopClient api, SettingsService settings, Local
         if (!state.Held.Contains(n.Id)) state.Held.Add(n.Id);
     }
 
-    private NoticeWindow Open(Notice n, NotifierSettings s, bool minimized, (int Index, int Total)? pending = null)
+    private NoticeWindow Open(Notice n, NotifierSettings s, bool minimized, (int Index, int Total)? pending = null, bool chat = false, bool manual = false)
     {
         if (open.Count == 0)
         {
@@ -235,8 +297,11 @@ public sealed class PopupManager(IPopClient api, SettingsService settings, Local
             catch { area = null; }
         }
         var w = new NoticeWindow(n, s.Style, api, pending, PageContext);
+        w.OpenInbox += () => OpenInbox?.Invoke();
         w.FormClosed += (_, _) => Closed(w);
-        w.Done += (_, action, until) => { if (action == "snooze") SnoozeAgain(w.Notice, until); };
+        w.Done += (_, action, until) => { if (action == "snooze") SnoozeAgain(w.Notice, until); ChatCardActed(w, action); };
+        if (manual) w.MakeManual();
+        if (chat) TrackChatCard(w);
         w.HeightChanged += _ => Layout();
         w.Activated += (_, _) => Front(w);
         open.Add(w);
@@ -259,9 +324,9 @@ public sealed class PopupManager(IPopClient api, SettingsService settings, Local
         open.Remove(w);
         if (restyling) return;
         var s = settings.Effective(DateTime.UtcNow);
+        ChatCardClosed(w, s);
         // A card closed: the next waiting one takes its place (v1). Held ones wait for the user to be back.
-        while (waiting.Count > 0 && StackHasRoom() && !Held(waiting.Peek(), s))
-            Open(waiting.Dequeue(), s with { Style = "stack" }, minimized: false);
+        OpenWaitingCards(s);
         Layout();
         Badge();
         UpdateMore();
@@ -272,14 +337,13 @@ public sealed class PopupManager(IPopClient api, SettingsService settings, Local
     public void Release()
     {
         var s = settings.Effective(DateTime.UtcNow);
-        if (Native.UserIsBusy() || device.IPopBusy) return;
-        foreach (var w in open.Where(w => w.Style != "stack" && w.WindowState == FormWindowState.Minimized && state.Held.Contains(w.Notice.Id)).ToList())
+        // One by one: what may come out does, while URGENT stays put as long as pop-ups are paused.
+        foreach (var w in open.Where(w => w.Style != "stack" && w.WindowState == FormWindowState.Minimized && state.Held.Contains(w.Notice.Id) && MayShow(w.Notice, s)).ToList())
         {
             state.Held.Remove(w.Notice.Id);
             w.WindowState = FormWindowState.Normal;
         }
-        while (waiting.Count > 0 && StackHasRoom())
-            Open(waiting.Dequeue(), s with { Style = "stack" }, minimized: false);
+        OpenWaitingCards(s);
         NextBacklog();
     }
 
@@ -293,8 +357,11 @@ public sealed class PopupManager(IPopClient api, SettingsService settings, Local
     public void CloseAll()
     {
         dueAgain.Clear(); snoozed.Clear(); snoozeTimer?.Stop();
+        readAway.Clear();
         waiting.Clear();
         backlog.Clear();
+        ResetChat();
+        seenOpen.Clear();
         actCount = 0;
         foreach (var w in open.ToList()) w.Close();
     }
@@ -308,17 +375,20 @@ public sealed class PopupManager(IPopClient api, SettingsService settings, Local
     /// The style changed in Settings: open windows/cards are rebuilt in the new style.
     public void Restyle()
     {
-        var notices = open.Select(w => w.Notice).Concat(waiting).ToList();
+        var notices = open.Select(w => (w.Notice, w.Manual)).Concat(waiting.Select(n => (Notice: n, Manual: false))).ToList();
+        var card = chatCard?.Notice;
+        ForgetChatCard(); // the chat card is tracked again below; the other chats stay
         waiting.Clear();
         restyling = true;
         foreach (var w in open.ToList()) w.Close();
         restyling = false;
         open.Clear();
         var s = settings.Effective(DateTime.UtcNow);
-        foreach (var n in notices)
+        foreach (var (n, manual) in notices)
         {
-            if (s.Style == "stack" && !StackHasRoom()) waiting.Enqueue(n);
-            else Open(n, s, minimized: false);
+            // Opened by hand stays opened by hand: a window of its own, never queued behind the stack.
+            if (!manual && s.Style == "stack" && !StackHasRoom()) waiting.Enqueue(n);
+            else Open(n, manual ? s with { Style = "windows" } : s, minimized: false, chat: card is not null && n.Id == card.Id, manual: manual);
         }
         Layout();
     }

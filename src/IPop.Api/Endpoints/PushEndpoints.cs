@@ -13,6 +13,15 @@ namespace IPop.Api.Endpoints;
 /// the chat-preview privacy switch, and the call toast's "Tolak" action.
 public static class PushEndpoints
 {
+    public const string TabRateLimitPolicy = "push-tab";
+
+    /// Tab reports have their own quota: at the end of the day a whole office may close iPop behind one address, and that must
+    /// never use up what a call's "Decline" or the Android receipts need. Per client address, not the proxy's.
+    public static void AddTabRateLimit(Microsoft.AspNetCore.RateLimiting.RateLimiterOptions o, int perMinute = 300) =>
+        o.AddPolicy(TabRateLimitPolicy, http => System.Threading.RateLimiting.RateLimitPartition.GetFixedWindowLimiter(
+            IPop.Api.Notifier.ClientAddress.Of(http, http.RequestServices.GetRequiredService<IConfiguration>()) ?? "unknown",
+            _ => new System.Threading.RateLimiting.FixedWindowRateLimiterOptions { PermitLimit = perMinute, Window = TimeSpan.FromMinutes(1) }));
+
     public static IEndpointRouteBuilder MapPush(this IEndpointRouteBuilder app)
     {
         var g = app.MapGroup("/api/push");
@@ -23,7 +32,7 @@ public static class PushEndpoints
 
         // Register (or refresh) this browser. The endpoint is unique: a browser shared by two
         // accounts belongs to whoever signed in last, so toasts never reach the previous user.
-        g.MapPost("/subscriptions", async (PushSubscribeRequest req, HttpContext http, IPopDbContext db, PushOptions o, CancellationToken ct) =>
+        g.MapPost("/subscriptions", async (PushSubscribeRequest req, HttpContext http, IPopDbContext db, PushOptions o, IConfiguration cfg, CancellationToken ct) =>
         {
             if (!o.IsConfigured) return Results.Json(new { code = "push_disabled" }, statusCode: 503);
             if (!IsValidEndpoint(req.Endpoint) || string.IsNullOrWhiteSpace(req.P256dh) || string.IsNullOrWhiteSpace(req.Auth)
@@ -34,6 +43,7 @@ public static class PushEndpoints
 
             var now = DateTime.UtcNow;
             var sub = await db.PushSubscriptions.FirstOrDefaultAsync(s => s.Endpoint == req.Endpoint, ct);
+            if (!await MayRegisterAsync(db, sub, userId.Value, now, ct)) return TooManyDevices();
             if (sub is null)
             {
                 sub = new PushSubscription { Id = Guid.NewGuid(), Endpoint = req.Endpoint, P256dh = req.P256dh, Auth = req.Auth, CreatedAt = now };
@@ -44,7 +54,10 @@ public static class PushEndpoints
             sub.Auth = req.Auth;
             sub.Label = DeviceLabel(http.Request.Headers.UserAgent.ToString());
             sub.ApiBase = NormalizeApiBase(req.ApiBase);
+            // The PC's own address (not the proxy's): tells "browser on the PC with the Notifier" from the user's other PCs.
+            sub.ClientIp = IPop.Api.Notifier.ClientAddress.Of(http, cfg) is { Length: <= 64 } ip ? ip : null;
             sub.LastSeenAt = now;
+            sub.SessionFamilyId = FamilyOf(http);
             await db.SaveChangesAsync(ct);
             return Results.Ok(new { id = sub.Id });
         }).RequireAuthorization();
@@ -66,6 +79,7 @@ public static class PushEndpoints
             var endpoint = NativePush.EndpointOf(req.Token);
             var now = DateTime.UtcNow;
             var sub = await db.PushSubscriptions.FirstOrDefaultAsync(s => s.Endpoint == endpoint, ct);
+            if (!await MayRegisterAsync(db, sub, userId.Value, now, ct)) return TooManyDevices();
             if (sub is null)
             {
                 sub = new PushSubscription { Id = Guid.NewGuid(), Endpoint = endpoint, P256dh = "-", Auth = "-", CreatedAt = now };
@@ -76,6 +90,7 @@ public static class PushEndpoints
             sub.Label = model.Length is > 0 and <= 60 ? $"{NativePush.Label} · {model}" : NativePush.Label;
             sub.ApiBase = null;
             sub.LastSeenAt = now;
+            sub.SessionFamilyId = FamilyOf(http);
             await db.SaveChangesAsync(ct);
             return Results.Ok(new { id = sub.Id });
         }).RequireAuthorization();
@@ -115,6 +130,20 @@ public static class PushEndpoints
             }
             catch (System.Text.Json.JsonException) { return Results.NotFound(); }
         }).AllowAnonymous();
+
+        // A tab signed in without "Keep me signed in" closes or is still open: from the page as it unloads (sendBeacon can't send
+        // a token, and a tab that slept has an expired one) or from the service worker. The random session or delivery id is the
+        // capability; it can only pause or resume that one device's push, and always answers the same.
+        g.MapPost("/tab", async (HttpContext http, IPopDbContext db, CancellationToken ct) =>
+        {
+            if (http.Request.ContentLength is not (> 0 and <= 200)) return Results.BadRequest();
+            TabReport? r;
+            try { r = await System.Text.Json.JsonSerializer.DeserializeAsync<TabReport>(http.Request.Body, System.Text.Json.JsonSerializerOptions.Web, ct); }
+            catch (System.Text.Json.JsonException) { return Results.BadRequest(); }
+            if (r?.Session is { } family) await PushSessions.ReportTabAsync(db, family, r.Open, DateTime.UtcNow, ct);
+            else if (Guid.TryParse(r?.DeliveryId, out var delivery)) await PushSessions.ReportDeliveryAsync(db, delivery, r!.Open, r.Gone, DateTime.UtcNow, ct);
+            return Results.NoContent();
+        }).AllowAnonymous().RequireRateLimiting(TabRateLimitPolicy);
 
         // Sign-out / turning toasts off in this browser.
         g.MapPost("/subscriptions/remove", async (PushUnsubscribeRequest req, HttpContext http, IPopDbContext db, CancellationToken ct) =>
@@ -182,13 +211,9 @@ public static class PushEndpoints
         {
             var userId = await MyId(http, db, ct);
             if (userId is null) return Results.Unauthorized();
-            var p = await db.NotificationPreferences.FirstOrDefaultAsync(x => x.UserId == userId, ct);
-            if (p is null)
-            {
-                p = new NotificationPreference { Id = Guid.NewGuid(), UserId = userId.Value };
-                db.NotificationPreferences.Add(p);
-            }
+            var p = await IPop.Infrastructure.Notifications.NotificationPreferenceRows.GetOrAddAsync(db, userId.Value, ct);
             p.PushShowPreview = req.ShowPreview;
+            if (p.HideContent is not null) p.HideContent = !req.ShowPreview;   // the newer setting says the same for every module
             p.UpdatedAt = DateTime.UtcNow;
             await db.SaveChangesAsync(ct);
             return Results.Ok(new PushPreferencesDto(p.PushShowPreview));
@@ -213,7 +238,33 @@ public static class PushEndpoints
     /// Push services are https endpoints on the public internet (FCM, Mozilla, WNS, Apple).
     internal static bool IsValidEndpoint(string? endpoint) =>
         !string.IsNullOrWhiteSpace(endpoint) && endpoint.Length <= 1000 && !NativePush.IsNative(endpoint)
-        && Uri.TryCreate(endpoint, UriKind.Absolute, out var u) && u.Scheme == Uri.UriSchemeHttps;
+        && PushHosts.IsAllowed(endpoint);
+
+    internal const int MaxDevices = 20;
+    private static readonly TimeSpan IdleDevice = TimeSpan.FromDays(30);
+
+    /// Room for one more device: at the limit the one unseen longest makes way, but only after 30 days without a visit, so a
+    /// browser or phone in use never loses its notifications. False = the person removes one in Settings first.
+    internal static async Task<bool> MakeRoomAsync(IPopDbContext db, Guid userId, DateTime now, CancellationToken ct)
+    {
+        if (await db.PushSubscriptions.CountAsync(s => s.UserId == userId, ct) < MaxDevices) return true;
+        var oldest = await db.PushSubscriptions.Where(s => s.UserId == userId).OrderBy(s => s.LastSeenAt).FirstAsync(ct);
+        if (now - oldest.LastSeenAt < IdleDevice) return false;
+        db.PushSubscriptions.Remove(oldest);
+        return true;
+    }
+
+    /// Refused (no room) for a browser or phone that still belongs to someone else: that row goes, so the earlier person's
+    /// notifications never reach whoever uses the device now.
+    private static async Task<bool> MayRegisterAsync(IPopDbContext db, PushSubscription? existing, Guid userId, DateTime now, CancellationToken ct)
+    {
+        if (existing?.UserId == userId || await MakeRoomAsync(db, userId, now, ct)) return true;
+        if (existing is not null) await db.PushSubscriptions.Where(s => s.Id == existing.Id).ExecuteDeleteAsync(ct);
+        return false;
+    }
+
+    private static IResult TooManyDevices() =>
+        Results.Conflict(new { code = "too_many_devices", message = $"Notifications are on for {MaxDevices} devices. Remove one first." });
 
     internal enum ReceiptResult { Recorded, AlreadyReported, Bad, Unknown }
 
@@ -274,6 +325,9 @@ public static class PushEndpoints
         return os.Length == 0 ? browser : $"{browser} · {os}";
     }
 
+    private static Guid? FamilyOf(HttpContext http) =>
+        Guid.TryParse(http.User.FindFirst(IPop.Infrastructure.Auth.AccessTokenGuard.SessionClaim)?.Value, out var f) ? f : null;
+
     private static Task<Guid?> MyId(HttpContext http, IPopDbContext db, CancellationToken ct)
     {
         var nik = http.User.FindFirst("nik")?.Value;
@@ -282,6 +336,7 @@ public static class PushEndpoints
 
     public sealed record PushConfigDto(bool Enabled, string? PublicKey);
     public sealed record PushSubscribeRequest(string Endpoint, string P256dh, string Auth, string? ApiBase);
+    public sealed record TabReport(Guid? Session, string? DeliveryId, bool Open, bool Gone = false);
     public sealed record PushUnsubscribeRequest(string Endpoint);
     public sealed record PushDeviceDto(Guid Id, string Label, string Endpoint, DateTime CreatedAt, DateTime LastSeenAt);
     public sealed record PushPreferencesDto(bool ShowPreview);

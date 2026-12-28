@@ -1,9 +1,11 @@
 @page "/notifications/gateway"
+@using System.Net.Http.Json
 @implements IDisposable
 @inject IJSRuntime JS
 @inject AuthState Auth
 @inject NavigationManager Nav
 @inject IPop.Web.Services.ToastService Toasts
+@inject IPop.Web.Services.ConfirmService Confirm
 
 <PageTitle>Notification Gateway — IPop</PageTitle>
 
@@ -81,7 +83,7 @@ else
                 {
                     <table class="u-table">
                         <thead>
-                            <tr><th>Client ID</th><th>Allowed IPs</th><th>Event types</th><th>Rate/s</th><th>Max recips</th><th>Requests</th><th>Status</th><th>Secret rotated</th></tr>
+                            <tr><th>Client ID</th><th>Allowed IPs</th><th>Event types</th><th>Rate/s</th><th>Max recips</th><th>Requests</th><th>Status</th><th>Secret rotated</th><th></th></tr>
                         </thead>
                         <tbody>
                             @foreach (var c in clients.Items)
@@ -95,6 +97,13 @@ else
                                     <td class="mono">@c.RequestCount</td>
                                     <td><span class="dot @(c.IsActive ? "on" : "off")">@(c.IsActive ? "Active" : "Inactive")</span></td>
                                     <td class="mono" style="font-size:11px;color:var(--ink-3)">@(c.SecretRotatedAt?.ToLocalTime().ToString("MMM dd yyyy") ?? "never")</td>
+                                    <td class="acts">
+                                        @if (!c.IsInternal)
+                                        {
+                                            <button title="New secret" aria-label="New secret for @c.ClientId" disabled="@clientBusy" @onclick="() => NewSecret(c)"><i data-lucide="key-round"></i></button>
+                                            <button title="@(c.IsActive ? "Deactivate" : "Activate")" aria-label="@(c.IsActive ? "Deactivate" : "Activate") @c.ClientId" disabled="@clientBusy" @onclick="() => SetActive(c, !c.IsActive)"><i data-lucide="@(c.IsActive ? "ban" : "circle-check")" @key="c.IsActive"></i></button>
+                                        }
+                                    </td>
                                 </tr>
                             }
                         </tbody>
@@ -264,6 +273,13 @@ else
         </div>
     }
 
+    <Modal IsOpen="@(secret is not null)" IsOpenChanged="CloseSecret" Title="New secret" Subtitle="@secretFor" CloseOnBackdrop="false">
+        <ChildContent>
+            <p style="margin:0 0 10px">Copy it now. It won't be shown again, and the old secret no longer works.</p>
+            <code class="mono" style="display:block;padding:10px;border-radius:10px;background:var(--tray);overflow-wrap:anywhere;user-select:all">@secret</code>
+        </ChildContent>
+        <Footer><button type="button" class="btn-sm surface" @onclick="CopySecret">Copy</button></Footer>
+    </Modal>
 </div>
 }
 
@@ -306,7 +322,7 @@ else
 
     private record DeadLetterItem(Guid Id, Guid RequestId, Guid UserId, string Status, string? Channel, int AttemptCount, string? LastError, DateTime? NextAttemptAt, DateTime UpdatedAt, string? ClientId);
     private record DeadLetterDto(IReadOnlyList<DeadLetterItem> Items, int Total, int Page, int PageSize);
-    private record ClientRow(Guid Id, string ClientId, string? AllowedIps, string? AllowedEventTypes, int RateLimitPerSecond, int MaxRecipients, bool IsActive, DateTime CreatedAt, DateTime? SecretRotatedAt, int RequestCount);
+    private record ClientRow(Guid Id, string ClientId, string? AllowedIps, string? AllowedEventTypes, int RateLimitPerSecond, int MaxRecipients, bool IsActive, DateTime CreatedAt, DateTime? SecretRotatedAt, int RequestCount, bool IsInternal = false);
     private record ClientsDto(IReadOnlyList<ClientRow> Items, int Total);
     private record RequestRow(Guid Id, string ClientId, string EventType, string Title, string Priority, string Status, DateTime AcceptedAt, DateTime? DeliveredAt, DateTime? FailedAt, int DeliveryCount);
     private record RequestsDto(IReadOnlyList<RequestRow> Items, int Total, IReadOnlyList<ByStatusItem> ByStatus, int Page, int PageSize);
@@ -339,6 +355,45 @@ else
     {
         clients = await Auth.GetAsync<ClientsDto>("/api/notifications/v1/clients") ?? new([], 0);
     }
+
+    private bool clientBusy;
+    private string? secret, secretFor;   // the new secret, only while its dialog is open
+
+    private async Task SetActive(ClientRow c, bool active)
+    {
+        if (!active && !await Confirm.AskAsync($"Deactivate {c.ClientId}?",
+                "It can't send notifications until you activate it again. Notifications already sent stay.", "Deactivate"))
+            return;
+        clientBusy = true;
+        var res = await Auth.SendAsync(HttpMethod.Put, $"/api/notifications/v1/clients/{c.Id}/active", new { isActive = active });
+        clientBusy = false;
+        if (!res.IsSuccessStatusCode) { Toasts.Show("Could not change this client.", ToastKind.Error); return; }
+        Toasts.Show($"{c.ClientId} is {(active ? "active" : "inactive")}.", ToastKind.Success);
+        await LoadClients();
+    }
+
+    private async Task NewSecret(ClientRow c)
+    {
+        if (!await Confirm.AskAsync($"New secret for {c.ClientId}?",
+                "The current secret stops working at once. The app can't send until it uses the new one.", "Create new secret"))
+            return;
+        clientBusy = true;
+        var res = await Auth.SendAsync(HttpMethod.Post, $"/api/notifications/v1/clients/{c.Id}/secret");
+        clientBusy = false;
+        if (!res.IsSuccessStatusCode) { Toasts.Show("Could not create a new secret.", ToastKind.Error); return; }
+        (secret, secretFor) = ((await res.Content.ReadFromJsonAsync<SecretDto>())?.Secret, c.ClientId);
+        await LoadClients();
+    }
+
+    private void CloseSecret(bool open) { if (!open) secret = null; }
+
+    private async Task CopySecret()
+    {
+        try { await JS.InvokeVoidAsync("navigator.clipboard.writeText", secret); Toasts.Show("Secret copied.", ToastKind.Success); }
+        catch { Toasts.Show("Copy failed. Select the secret and copy it.", ToastKind.Error); }
+    }
+
+    private sealed record SecretDto(string Secret);
 
     // ipop-51: the status filter is part of the paging identity — SetStatusFilter re-enters here
     // and must restart at page 1 against the new predicate, never append onto the old one.

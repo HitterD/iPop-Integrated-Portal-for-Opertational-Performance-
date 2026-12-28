@@ -90,7 +90,7 @@ test('a shape someone else is typing in is locked; Present works without frames'
   const { win, el } = setup();
   const doc = new Y.Doc(), ymap = doc.getMap('wb:board');
   const aw = new Awareness(doc);
-  aw.setLocalStateField('user', { name: 'Me', nik: 'me', color: '#34A853' });
+  aw.setLocalStateField('user', { name: 'Me', id: 'me', color: '#34A853' });
   const toasts = [];
   try {
     const inst = mountCanvas(el, { ymap, doc, Y, mode: 'board', theme: 'light', awareness: aw, voteMap: doc.getMap('wbvote:board'), onFullscreen: () => true, toast: m => toasts.push(m) });
@@ -98,7 +98,7 @@ test('a shape someone else is typing in is locked; Present works without frames'
     doc.transact(() => ymap.set('po', shape));
     await tick(40);
     // Rina is typing in it
-    aw.states.set(999, { user: { name: 'Rina Second', nik: 'rina', color: '#5856D6' }, wb: { board: 'board', typing: { id: 'po', at: Date.now() } } });
+    aw.states.set(999, { user: { name: 'Rina Second', id: 'rina', color: '#5856D6' }, wb: { board: 'board', typing: { id: 'po', at: Date.now() } } });
     aw.emit('change', [{ added: [999], updated: [], removed: [] }, 'remote']);
     await tick(40);
     const pill = [...el.querySelectorAll('.wb-typing text')].map(t => t.textContent);
@@ -111,7 +111,7 @@ test('a shape someone else is typing in is locked; Present works without frames'
     assert.equal(el.querySelector('textarea.wb-edit'), null, 'no editor while Rina types');
     assert.ok(toasts.some(t => /Rina is typing here/.test(t)), 'a short note says why');
     // a lock with no keystroke for 30 s is let go
-    aw.states.set(999, { user: { name: 'Rina Second', nik: 'rina', color: '#5856D6' }, wb: { board: 'board', typing: { id: 'po', at: Date.now() - 31000 } } });
+    aw.states.set(999, { user: { name: 'Rina Second', id: 'rina', color: '#5856D6' }, wb: { board: 'board', typing: { id: 'po', at: Date.now() - 31000 } } });
     aw.emit('change', [{ added: [], updated: [999], removed: [] }, 'remote']);
     await tick(30);
     assert.equal(el.querySelectorAll('.wb-typing').length, 0, 'an old lock is gone');

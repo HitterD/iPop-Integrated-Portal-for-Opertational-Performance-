@@ -3,6 +3,7 @@
 <PhoneScreen Title="News & Memos" Class="m-news-screen">
     <Trailing>@if (CanManage) { <a class="ph-ib" aria-label="Private drafts" href="/news/drafts"><i data-lucide="files"></i></a><a class="ph-ib" aria-label="New post" href="/news/new"><i data-lucide="square-pen"></i></a> }</Trailing>
     <Below>
+        @Ribbon
         <label class="m-news-search"><i data-lucide="search"></i><input type="search" aria-label="Search news" placeholder="Search news, memos or authors" value="@Query" @oninput="e => OnSearch.InvokeAsync(e.Value?.ToString() ?? string.Empty)" /></label>
         <div class="m-news-chips" role="group" aria-label="News filters">
             @foreach (var (key, label) in Filters) { <button type="button" data-view="@key" aria-pressed="@(View == key && Category.Length == 0 ? "true" : "false")" @onclick="() => OnView.InvokeAsync(key)">@label</button> }
@@ -14,19 +15,28 @@
         @if (Loading && Items is null) { <p role="status">Loading news…</p> }
         @if (Items is { Count: > 0 })
         {
-            var hero = Items.FirstOrDefault(x => x.IsPinned) ?? Items[0];
-            <button type="button" class="m-news-hero" @onclick="() => OnOpen.InvokeAsync(hero.Id)">
-                @Thumbnail(hero)
-                <span class="m-news-category">@NewsUiHelper.GetCategoryLabel(hero.Type)@(hero.IsPinned ? " · Pinned" : "")</span>
-                <b>@hero.Title</b><small>@hero.AuthorName · @NewsHome.When(hero)</small>
-            </button>
-            @foreach (var post in Items.Where(x => x.Id != hero.Id))
+            var hero = NewsHome.Feature(Items);
+            if (hero is not null)
             {
-                <button type="button" class="m-news-row" @onclick="() => OnOpen.InvokeAsync(post.Id)">
-                    <span class="m-news-row-text"><small>@NewsUiHelper.GetCategoryLabel(post.Type) · @NewsHome.When(post)</small><b>@if (!post.IsRead) { <span class="m-news-unread" aria-label="Unread"></span> }@post.Title</b><small>@post.AuthorName</small></span>@Thumbnail(post)
+                <button type="button" class="m-news-hero v2" @onclick="() => OnOpen.InvokeAsync(hero.Id)">
+                    <span class="m-news-pic">@HeroPic(hero)</span>
+                    <span class="m-news-category">@NewsHome.Label(hero.Type)@(hero.IsPinned ? " · Pinned" : "")</span>
+                    <b>@if (NewsHome.IsUnread(hero)) { <span class="m-news-unread" aria-label="Unread"></span> }@hero.Title</b>
+                    @if (!string.IsNullOrWhiteSpace(hero.Summary)) { <span class="m-news-sum">@hero.Summary</span> }
+                    <small>@hero.AuthorName · @NewsHome.When(hero) · @hero.ViewCount views</small>
                 </button>
             }
-            @if (HasMore) { <button type="button" class="m-news-action" disabled="@Loading" @onclick="OnMore">@(Loading ? "Loading…" : "Load more")</button> }
+            <div class="m-news-allh"><b>All news</b><small>@CountLine</small></div>
+            @foreach (var post in Items.Where(x => x.Id != hero?.Id))
+            {
+                var unread = NewsHome.IsUnread(post);
+                <button type="button" class="m-news-row @(unread ? "unread" : "")" @onclick="() => OnOpen.InvokeAsync(post.Id)">
+                    <span class="m-news-row-text"><small>@NewsHome.Label(post.Type) · @NewsHome.When(post)</small><b>@if (unread) { <span class="m-news-unread" aria-label="Unread"></span> }@post.Title</b><small>@post.AuthorName</small>
+                        @if (post.RequiresAcknowledgement) { <Meta Post="post" Compact="true" /> }</span>@Thumbnail(post)
+                </button>
+            }
+            @if (LoadingMore) { @for (var i = 0; i < 2; i++) { <div class="m-news-skel" aria-hidden="true"><div class="skel" style="height:14px;width:50%;border-radius:6px"></div><div class="skel" style="height:16px;width:80%;border-radius:6px;margin-top:8px"></div></div> } }
+            <NewsMoreSentinel HasMore="HasMore" Loading="@(Loading || LoadingMore)" OnNearEnd="OnMore" />
         }
         else if (!Loading && Error is null) { <p class="m-news-notice">No posts here. Try another filter.</p> }
     </ChildContent>
@@ -46,7 +56,19 @@
     [Parameter] public EventCallback<string> OnSearch { get; set; }
     [Parameter] public EventCallback OnRetry { get; set; }
     [Parameter] public EventCallback OnMore { get; set; }
+    /// Posts matching the current filter (all pages) and, on the unfiltered feed, the unread total.
+    [Parameter] public int Total { get; set; }
+    [Parameter] public int? Unread { get; set; }
+    [Parameter] public bool LoadingMore { get; set; }
+    /// The yellow memo ribbon (rendered by the page: it owns the acknowledge flow).
+    [Parameter] public RenderFragment? Ribbon { get; set; }
+    private string CountLine => $"{Math.Max(Total, Items?.Count ?? 0)} {(Math.Max(Total, Items?.Count ?? 0) == 1 ? "post" : "posts")}{(Unread is > 0 ? $" · {Unread} unread" : "")}";
     private static readonly (string, string)[] Filters = [("all", "For you"), ("unread", "Unread"), ("ack", "To acknowledge")];
+    private RenderFragment HeroPic(NewsSummaryDto p) => @<text>
+        @if (p.Video is { } video) { <NewsVideoThumb Video="@video" /> }
+        else if (NewsHome.HasCover(p)) { <NewsCoverThumb PostId="@p.Id" MediaId="@p.CoverMediaId!.Value" /> }
+        else { <i data-lucide="@NewsHome.Icon(p.Type)"></i> }
+    </text>;
     private RenderFragment Thumbnail(NewsSummaryDto p) => @<span class="m-news-thumb">
         @if (p.Type is "condolence" or "duka") { <i data-lucide="flower-2"></i> }
         else if (p.Video is { } video) { <NewsVideoThumb Video="@video" /> }

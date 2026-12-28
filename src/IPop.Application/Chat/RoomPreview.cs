@@ -12,7 +12,7 @@ public static class RoomPreview
     {
         if (isDeleted) return "This message was deleted";
         var body = type == "sticker" ? "🎨 Sticker"
-            : content.StartsWith("[poll]", StringComparison.Ordinal) ? "📊 Poll"
+            : PollVotes.IsPollLike(content) ? "📊 Poll"
             : content.StartsWith("[note]", StringComparison.Ordinal) ? "📄 Note"
             : IsAttachmentPlaceholder(content) ? FormatAttachmentPreview(content, attachmentMime, attachmentCount)
             : MentionPlainText.Project(content, max);

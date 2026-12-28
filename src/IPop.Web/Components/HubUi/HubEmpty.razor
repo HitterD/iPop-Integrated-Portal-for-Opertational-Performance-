@@ -1,0 +1,23 @@
+@* The topic pane with nothing open: pick one, start one, or a link that leads nowhere. *@
+<div class="hb-empty-st fadein">
+    <div>
+        @if (Kind == "gone")
+        {
+            <div class="hb-ei muted"><i data-lucide="link-2-off"></i></div>
+            <h5>This topic isn’t available</h5><p>@Message</p>
+            <button type="button" class="hb-btn sec" @onclick='() => S.Nav.NavigateTo("/hub")'><i data-lucide="arrow-left"></i>All topics</button>
+        }
+        else
+        {
+            <div class="hb-ei"><i data-lucide="messages-square"></i></div>
+            <h5>Ask another department</h5>
+            <p>Start a topic when you need an answer or a decision from people outside your team. Everything stays in writing, with a clear resolution at the end.</p>
+            <button type="button" class="hb-btn pri" @onclick='() => S.Open("new")' @onclick:stopPropagation="true"><i data-lucide="plus"></i>New topic</button>
+        }
+    </div>
+</div>
+
+@code {
+    [Parameter] public string Kind { get; set; } = "pick";
+    [Parameter] public string? Message { get; set; }
+}

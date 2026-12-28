@@ -2159,8 +2159,8 @@ export function mountCanvas(container, opts) {
     const byPerson = new Map();
     aw?.getStates().forEach((st, id) => {
       if (id === aw.clientID || st?.wb?.board !== boardKey || !st.user) return;
-      const key = st.user.nik || st.user.name || String(id);
-      if (key === (aw.getLocalState()?.user?.nik ?? null)) return;   // my own other tab
+      const key = st.user.id || st.user.name || String(id);
+      if (key === (aw.getLocalState()?.user?.id ?? null)) return;   // my own other tab
       const prev = byPerson.get(key);
       if (!prev || id > prev.id) byPerson.set(key, { id, user: st.user, wb: st.wb });
     });
@@ -2442,7 +2442,7 @@ export function mountCanvas(container, opts) {
   // ── Voting ───────────────────────────────────────────────────────────────
   // The round lives in the shared document ("wbvote:<board>" key on the scene map is avoided: a separate Y.Map), so it survives
   // reloads and everyone sees the same round. Votes are per person; they stay hidden until the round ends.
-  function myKey() { return String(opts.me?.id || aw?.getLocalState()?.user?.nik || 'me'); }
+  function myKey() { return String(opts.me?.id || aw?.getLocalState()?.user?.id || 'me'); }
   function round() { const r = vmap?.get('round'); return r && typeof r === 'object' ? r : null; }
   function votingOn() { const r = round(); return !!r && !r.closedAt && (!r.endsAt || r.endsAt > now()); }
   function myVotes() { const v = vmap?.get(`v:${round()?.id}:${myKey()}`); return Array.isArray(v) ? v : []; }
@@ -3872,7 +3872,7 @@ export function mountCanvas(container, opts) {
     } else if (k === 'org') {
       r4.innerHTML = head4('Org chart from Directory') + `<p class="wb-note">Pick a person; their manager line and their team are added as cards with photos. Positions and NIK are not shown.</p>
         <input class="wb-search" data-orgq value="${esc(r4State.q || '')}" placeholder="Search a name" aria-label="Search a name">
-        <div class="wb-cardlist">${(r4State.res || []).map((p, i) => `<button type="button" data-orgpick="${i}"><b>${esc(p.name)}</b><span>${esc(p.dept || '')}</span></button>`).join('') || (r4State.q?.length > 1 ? '<p class="wb-note">No one found.</p>' : '')}</div>
+        <div class="wb-cardlist">${(r4State.res || []).map((p, i) => `<button type="button" data-orgpick="${i}"><b>${esc(p.name)}</b><span>${esc(p.hint || p.dept || '')}</span></button>`).join('') || (r4State.q?.length > 1 ? '<p class="wb-note">No one found.</p>' : '')}</div>
         ${r4State.busy ? '<p class="wb-note">Adding the team…</p>' : ''}`;
       const inp = r4.querySelector('[data-orgq]');
       inp.addEventListener('input', () => {

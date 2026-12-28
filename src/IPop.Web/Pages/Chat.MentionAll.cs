@@ -28,7 +28,7 @@ public partial class Chat
     }
 
     private bool IsGroupMember => ChatSvc.ActiveRoom?.Type == "group"
-        && ChatSvc.ActiveRoom.Members.Any(m => m.Nik == GetCurrentUserNik());
+        && ChatSvc.ActiveRoom.Members.Any(m => m.UserId == GetCurrentUserId());
 
     /// Owners/admins always; ordinary members unless an admin switched it off for this group.
     private bool MayMentionAll => IsGroupAdmin || (IsGroupMember && ChatSvc.ActiveRoom!.AllowMemberMentionAll);

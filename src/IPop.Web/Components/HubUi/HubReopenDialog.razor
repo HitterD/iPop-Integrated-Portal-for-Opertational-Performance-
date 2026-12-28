@@ -1,0 +1,36 @@
+@* Reopen: anyone in the topic, with a short reason that shows in the timeline. The resolution stays. *@
+<HubDialog Title="Reopen this topic?" Size="sm" OnClose="S.CloseDialog">
+    <ChildContent>
+        <p class="hb-lead">Say briefly what changed. Your reason shows in the timeline, and the resolution stays so you can edit it.</p>
+        <textarea id="hb-reason" class="hb-field" rows="3" maxlength="@HubEvents.ReasonMax" placeholder="e.g. The vendor raised the price, so Finance needs to check the budget again."
+                  aria-label="What changed" @bind="reason" @bind:event="oninput"></textarea>
+        <div class="hb-counter">@reason.Length / @HubEvents.ReasonMax</div>
+    </ChildContent>
+    <Footer>
+        <span class="hb-sp"></span>
+        <button type="button" class="hb-btn ghost" @onclick="S.CloseDialog">Cancel</button>
+        <button type="button" class="hb-btn pri @(busy ? "busy" : "")" disabled="@(reason.Trim().Length < 3)" @onclick="ReopenAsync"><i data-lucide="rotate-ccw"></i>Reopen</button>
+    </Footer>
+</HubDialog>
+
+@code {
+    private string reason = "";
+    private bool busy;
+
+    protected override async Task OnAfterRenderAsync(bool first)
+    {
+        if (first) try { await S.JS.InvokeVoidAsync("ipopHub.focus", "hb-reason"); } catch { }
+    }
+
+    private async Task ReopenAsync()
+    {
+        busy = true;
+        var ok = await S.RunAsync(() => S.Api.ReopenAsync(S.Topic!.Id, reason.Trim()), "Topic reopened. The resolution is kept.");
+        busy = false;
+        if (!ok) return;
+        S.Dialog = null;
+        S.FlashPost = S.Topic!.Posts.LastOrDefault()?.Id;
+        S.Notify();
+        await S.ReloadListAsync();
+    }
+}

@@ -1,3 +1,4 @@
+using IPop.Application;
 using IPop.Application.Attachments;
 using IPop.Application.Mail;
 using IPop.Application.Notifications;
@@ -16,7 +17,8 @@ using MailEntity = IPop.Core.Entities.Mail;
 namespace IPop.Infrastructure.Mail;
 
 public sealed partial class MailService(IPopDbContext db, INotificationGatewayService? notificationGateway = null, IRealtime? realtime = null,
-    MailNotifySignal? notifySignal = null, ILogger<MailService>? log = null, IAttachmentStore? attachments = null) : IMailService
+    MailNotifySignal? notifySignal = null, ILogger<MailService>? log = null, IAttachmentStore? attachments = null,
+    INotificationNeeds? needs = null) : IMailService
 {
     private static readonly System.Text.Json.JsonSerializerOptions Json = new(System.Text.Json.JsonSerializerDefaults.Web);
     private const int MaxSubjectLength = 500;
@@ -27,12 +29,19 @@ public sealed partial class MailService(IPopDbContext db, INotificationGatewaySe
     // Compose & delivery
     // ──────────────────────────────────────────────────────────────────────────
 
-    public async Task<SendMailResult> SendAsync(Guid senderId, ComposeMailRequest req, CancellationToken ct)
+    public Task<SendMailResult> SendAsync(Guid senderId, ComposeMailRequest req, CancellationToken ct)
+        => SendCoreAsync(senderId, req, isForward: false, ct);
+
+    private async Task<SendMailResult> SendCoreAsync(Guid senderId, ComposeMailRequest req, bool isForward, CancellationToken ct)
     {
         req = Normalize(req);
         var validation = Validate(req);
         if (validation is not null) return validation;
-
+        // Here as well as in the composer: quick replies, the Notifier popup and older clients build "Re: [URGENT] …" themselves.
+        // Only after Validate: it re-reads the subject per tag, so it must never see one over the length limit.
+        if (isForward || req.InReplyToId is not null) req = req with { Subject = MailSubjectTags.WithoutInheritedUrgent(req.Subject.Trim()) };
+        var (officialTags, badTag) = await CheckOfficialTagsAsync(req.OfficialTagIds, req.Subject, ct);
+        if (badTag is not null) return badTag;
         req = await AuthorizeThreadAsync(senderId, req, ct);
         var x = await ExpandAsync(senderId, req, ct);
         if (x.Invalid.Count > 0)
@@ -84,6 +93,7 @@ public sealed partial class MailService(IPopDbContext db, INotificationGatewaySe
             SkippedJson = x.Skipped.Count > 0 ? System.Text.Json.JsonSerializer.Serialize(x.Skipped, Json) : null,
         };
         db.Mails.Add(mail);
+        AddOfficialTags(mail.Id, officialTags);
 
         // Sender's own row lives in Scheduled or Sent.
         db.MailRecipients.Add(MakeRecipient(mail.Id, senderId, "from", isScheduled ? "scheduled" : "sent", now));
@@ -105,6 +115,7 @@ public sealed partial class MailService(IPopDbContext db, INotificationGatewaySe
         if (!isScheduled) await BumpThreadAsync(mail, now, ct);
         if (!isScheduled) QueueNotify(mail.Id, now);
         await db.SaveChangesAsync(ct);
+        if (!isScheduled) await ResolveRepliedAsync(mail);
         if (!isScheduled) await RecountThreadAsync(mail.ThreadRootId, now, ct);
 
         var recipientUsers = recipients.Select(r => r.User).ToList();
@@ -170,13 +181,10 @@ public sealed partial class MailService(IPopDbContext db, INotificationGatewaySe
             .Concat(req.Bcc.Select(n => (Nik: n, Type: "bcc")))
             .ToList();
         var niks = typed.Select(t => t.Nik).Distinct().ToList();
-        var users = niks.Count == 0
-            ? new Dictionary<string, User>()
-            : (await db.Users.AsNoTracking().Where(u => niks.Contains(u.Nik) && u.IsActive).ToListAsync(ct))
-                .GroupBy(u => u.Nik).ToDictionary(g => g.Key, g => g.First());
-        var invalid = niks.Where(n => !users.ContainsKey(n)).ToList();
+        var users = await ResolveUsersAsync(db, niks, activeOnly: true, ct);
+        var invalid = niks.Where(n => !users.ContainsKey(n.Trim())).ToList();
         foreach (var (nik, type) in typed)
-            if (users.TryGetValue(nik, out var u)) Add(u, type, false);
+            if (users.TryGetValue(nik.Trim(), out var u)) Add(u, type, false);
         var individuals = map.Count;
 
         var groups = new List<RecipientGroupCountDto>();
@@ -194,7 +202,7 @@ public sealed partial class MailService(IPopDbContext db, INotificationGatewaySe
                     .Select(x => new { x.Name, Users = x.Members.Select(m => m.User).ToList() }).FirstOrDefaultAsync(ct);
             if (found is null) { invalid.Add($"group:{g.Id}"); continue; }
             var active = found.Users.Where(u => u.IsActive).ToList();
-            foreach (var u in found.Users.Where(u => !u.IsActive)) skipped.TryAdd(u.Nik, new SkippedRecipientDto(u.Nik, u.Name));
+            foreach (var u in found.Users.Where(u => !u.IsActive)) skipped.TryAdd(u.Nik, new SkippedRecipientDto(u.Nik, u.Name, u.Id));
             foreach (var u in active) Add(u, field, true);
             groups.Add(new RecipientGroupCountDto(field, kind, g.Id, found.Name, active.Count));
         }
@@ -253,6 +261,7 @@ public sealed partial class MailService(IPopDbContext db, INotificationGatewaySe
         mail.HasAttachment = await LinkAttachmentsAsync(mail.Id, userId, req.AttachmentIds, ct);
         await Inline.LinkAsync(mail.Id, userId, inline.Ids, replace: false, ct);
         await ApplySenderLabelsAsync(mail.Id, userId, req.LabelIds, now, ct);
+        await SyncDraftOfficialTagsAsync(mail.Id, req.OfficialTagIds, mail.Subject, ct);
         await db.SaveChangesAsync(ct);
         await SyncUserAsync(userId, ct);
         return new SendMailResult(true, mail.Id, null);
@@ -291,6 +300,7 @@ public sealed partial class MailService(IPopDbContext db, INotificationGatewaySe
         db.MailLabelAssignments.RemoveRange(await db.MailLabelAssignments
             .Where(a => a.MailId == mailId && a.Label.UserId == userId).ToListAsync(ct));
         await ApplySenderLabelsAsync(mail.Id, userId, req.LabelIds, mail.UpdatedAt.Value, ct);
+        await SyncDraftOfficialTagsAsync(mail.Id, req.OfficialTagIds, mail.Subject, ct);
         await db.SaveChangesAsync(ct);
         return new SendMailResult(true, mailId, null);
     }
@@ -320,7 +330,7 @@ public sealed partial class MailService(IPopDbContext db, INotificationGatewaySe
 
         // Forward is a NEW thread — the frontend has already prefixed the subject.
         var forwarded = req with { ThreadRootId = null, InReplyToId = null };
-        var result = await SendAsync(senderId, forwarded, ct);
+        var result = await SendCoreAsync(senderId, forwarded, isForward: true, ct);
         if (!result.Success) return result;
 
         var newMail = await db.Mails.FindAsync([result.MailId!.Value], ct);
@@ -349,7 +359,12 @@ public sealed partial class MailService(IPopDbContext db, INotificationGatewaySe
     // Folder queries
     // ──────────────────────────────────────────────────────────────────────────
 
-    public async Task<PagedResult<MailSummaryDto>> GetFolderAsync(Guid userId, MailFolder folder, int page, int pageSize, MailSearchRequest? search = null, CancellationToken ct = default)
+    public Task<PagedResult<MailSummaryDto>> GetFolderAsync(Guid userId, MailFolder folder, int page, int pageSize, MailSearchRequest? search = null, CancellationToken ct = default)
+        => string.IsNullOrWhiteSpace(search?.Tag)
+            ? GetFolderPageAsync(userId, folder, page, pageSize, search, null, ct)
+            : GetTaggedFolderAsync(userId, folder, page, pageSize, search, ct);
+
+    private async Task<PagedResult<MailSummaryDto>> GetFolderPageAsync(Guid userId, MailFolder folder, int page, int pageSize, MailSearchRequest? search, TagScope? tag, CancellationToken ct)
     {
         if (page < 1) page = 1;
         if (pageSize < 1) pageSize = 20;
@@ -381,11 +396,18 @@ public sealed partial class MailService(IPopDbContext db, INotificationGatewaySe
                     EF.Functions.Like(r.Mail.Subject.ToLower(), pattern) ||
                     EF.Functions.Like(r.Mail.Body.ToLower(), pattern) ||
                     EF.Functions.Like(r.Mail.Sender.Name.ToLower(), pattern) ||
-                    EF.Functions.Like(r.Mail.Sender.Nik.ToLower(), pattern));
+                    (search.IncludeNik && EF.Functions.Like(r.Mail.Sender.Nik.ToLower(), pattern)));
             }
             if (search.StarredOnly == true) query = query.Where(r => r.IsStarred);
             if (search.UnreadOnly == true) query = query.Where(r => !r.IsRead);
-            if (!string.IsNullOrWhiteSpace(search.SenderNik)) query = query.Where(r => r.Mail.Sender.Nik == search.SenderNik);
+            if (!string.IsNullOrWhiteSpace(search.SenderNik))
+            {
+                // The sender filter takes a user id (a NIK still works for older clients).
+                var sender = search.SenderNik.Trim();
+                query = Guid.TryParse(sender, out var senderId)
+                    ? query.Where(r => r.Mail.SenderId == senderId)
+                    : query.Where(r => r.Mail.Sender.Nik == sender);
+            }
             // Filter label (Fase 3): surat yang ditempel label bernama ini milik pengguna.
             if (!string.IsNullOrWhiteSpace(search.Label))
             {
@@ -418,7 +440,11 @@ public sealed partial class MailService(IPopDbContext db, INotificationGatewaySe
                 query = query.Where(r => r.Mail.Importance == search.Importance.ToLowerInvariant().Trim());
         }
 
-        var totalCount = await query.CountAsync(ct);
+        if (tag is not null) query = query.Where(r => EF.Functions.Like(r.Mail.Subject.ToLower(), tag.Like));
+        var totalCount = tag is null ? await query.CountAsync(ct) : tag.Total ?? await TagTotalAsync(query, tag, ct);
+
+        var cursor = ListCursor.Parse(search?.After);
+        if (cursor is { } c0) query = After(query, c0);
 
         // A row shows a 120-character snippet, so only a bounded prefix of the body is read (never the whole HTML,
         // which can be megabytes) and only the columns the summary uses; nothing here is tracked or written back.
@@ -428,8 +454,8 @@ public sealed partial class MailService(IPopDbContext db, INotificationGatewaySe
             // Tie-breaker: a scheduled batch shares one SentAt, and without a unique key Skip/Take
             // could repeat or drop a message between "Load more" pages.
             .ThenByDescending(r => r.MailId)
-            .Skip((page - 1) * pageSize)
-            .Take(pageSize)
+            .Skip(cursor is null ? (page - 1) * pageSize : 0)
+            .Take(pageSize + 1)   // one extra row only tells whether there is a next page
             .Select(r => new
             {
                 r.MailId, r.IsStarred, r.IsRead, r.IsPinned, r.IsMuted, r.Folder,
@@ -438,6 +464,8 @@ public sealed partial class MailService(IPopDbContext db, INotificationGatewaySe
                     r.Mail.ThreadCount, r.Mail.ThreadRootId, r.Mail.InReplyToId, r.Mail.Importance, r.Mail.ScheduledAt),
             })
             .ToListAsync(ct);
+        var hasMore = items.Count > pageSize;
+        if (hasMore) items.RemoveAt(pageSize);
 
         // Label per surat pada halaman ini (satu query untuk seluruh halaman).
         var mailIds = items.Select(r => r.MailId).ToList();
@@ -455,7 +483,9 @@ public sealed partial class MailService(IPopDbContext db, INotificationGatewaySe
             Labels = labelByMail.TryGetValue(r.MailId, out var lbls) ? lbls : null,
             Folder = r.Folder,
         }).ToList();
-        return new PagedResult<MailSummaryDto>(dtos, totalCount, page, pageSize);
+        var last = hasMore ? items[^1] : null;
+        var next = last is null ? null : new ListCursor(last.IsPinned, last.Row.SentAt ?? last.Row.CreatedAt, last.MailId).Encode();
+        return new PagedResult<MailSummaryDto>(dtos, totalCount, page, pageSize, next);
     }
 
     public async Task<FolderCountsDto> GetFolderCountsAsync(Guid userId, CancellationToken ct)
@@ -622,6 +652,7 @@ public sealed partial class MailService(IPopDbContext db, INotificationGatewaySe
                 .Where(a => a.MailId == mailId && a.Label.UserId == userId)
                 .Select(a => a.LabelId)
                 .ToListAsync(ct),
+            OfficialTagIds = (await MailTagCatalog.OfficialOnMailAsync(db, mailId, ct)).Select(t => t.Id).ToList(),
             DraftExtra = draftState?.Extra,
             RecipientTotal = recipientTotal,
             RecipientGroups = groups,
@@ -702,7 +733,7 @@ public sealed partial class MailService(IPopDbContext db, INotificationGatewaySe
         var total = await q.CountAsync(ct);
         var ordered = read ? q.OrderByDescending(r => r.ReadAt).ThenBy(r => r.User.Name) : q.OrderBy(r => r.User.Name);
         var items = await ordered.Skip((page - 1) * pageSize).Take(pageSize)
-            .Select(r => new MailReaderDto(r.User.Name, r.User.Nik, r.ReadAt))
+            .Select(r => new MailReaderDto(r.User.Name, r.User.Nik, r.ReadAt, r.UserId))
             .ToListAsync(ct);
         return new PagedResult<MailReaderDto>(items, total, page, pageSize);
     }
@@ -770,10 +801,13 @@ public sealed partial class MailService(IPopDbContext db, INotificationGatewaySe
             .Concat((s.Bcc ?? []).Select(n => (n, "bcc")))
             .ToList();
         if (typed.Count == 0) return [];
-        var niks = typed.Select(t => t.n).Distinct().ToList();
-        var users = await db.Users.AsNoTracking().Where(u => niks.Contains(u.Nik)).ToDictionaryAsync(u => u.Nik, ct);
-        return typed.Where(t => users.ContainsKey(t.n))
-            .Select(t => new MailRecipient { MailId = mailId, UserId = users[t.n].Id, User = users[t.n], RecipientType = t.Item2, Folder = "draft" })
+        var users = await ResolveUsersAsync(db, typed.Select(t => t.n), activeOnly: false, ct);
+        // One row per person: the same colleague typed as an id and as a NIK (or in To and Cc) is still one row, as Send does.
+        return typed.Where(t => users.ContainsKey(t.n.Trim()))
+            .Select(t => (User: users[t.n.Trim()], Type: t.Item2))
+            .GroupBy(t => t.User.Id)
+            .Select(g => (g.First().User, Type: g.Select(x => x.Type).OrderBy(TypeRank).First()))
+            .Select(t => new MailRecipient { MailId = mailId, UserId = t.User.Id, User = t.User, RecipientType = t.Type, Folder = "draft" })
             .ToList();
     }
 
@@ -886,6 +920,7 @@ public sealed partial class MailService(IPopDbContext db, INotificationGatewaySe
         if (recipient.Folder == folderStr) return new SendMailResult(true, mailId, null);
         recipient.Folder = folderStr;
         await db.SaveChangesAsync(ct);
+        if (folderStr == "trash") await ResolveDeletedAsync(userId, [mailId]);
         await SyncUserAsync(userId, ct);
         return new SendMailResult(true, mailId, null);
     }
@@ -911,6 +946,7 @@ public sealed partial class MailService(IPopDbContext db, INotificationGatewaySe
         {
             db.MailRecipients.Remove(recipient);
             await db.SaveChangesAsync(ct);
+            await ResolveDeletedAsync(userId, [mailId]);
             await DropOrphanLabelsAsync(userId, [mailId], ct);
             await SyncUserAsync(userId, ct);
             return new SendMailResult(true, mailId, null);
@@ -918,6 +954,7 @@ public sealed partial class MailService(IPopDbContext db, INotificationGatewaySe
 
         recipient.Folder = "trash";
         await db.SaveChangesAsync(ct);
+        await ResolveDeletedAsync(userId, [mailId]);
         await SyncUserAsync(userId, ct);
         return new SendMailResult(true, mailId, null);
     }
@@ -984,6 +1021,7 @@ public sealed partial class MailService(IPopDbContext db, INotificationGatewaySe
             moved++;
         }
         await db.SaveChangesAsync(ct);
+        if (folder == MailFolder.Trash) await ResolveDeletedAsync(userId, rows.Where(r => r.Folder == "trash").Select(r => r.MailId).ToList());
         await SyncUserAsync(userId, ct);
         return new BulkResultDto(moved);
     }
@@ -1023,6 +1061,7 @@ public sealed partial class MailService(IPopDbContext db, INotificationGatewaySe
         foreach (var r in rows.Except(permanent)) r.Folder = "trash";
         foreach (var r in permanent) db.MailRecipients.Remove(r);
         await db.SaveChangesAsync(ct);
+        await ResolveDeletedAsync(userId, rows.Select(r => r.MailId).ToList());
         await DropOrphanLabelsAsync(userId, permanent.Select(r => r.MailId).ToList(), ct);
         await SyncUserAsync(userId, ct);
         return new BulkResultDto(rows.Count);
@@ -1193,6 +1232,7 @@ public sealed partial class MailService(IPopDbContext db, INotificationGatewaySe
 
         await db.SaveChangesAsync(ct);
         await tx.CommitAsync(ct);
+        await ResolveRepliedAsync(mail);
         await RecountThreadAsync(mail.ThreadRootId, now, ct);
         await SyncUserAsync(userId, ct);
         notifySignal?.Notify();
@@ -1252,7 +1292,8 @@ public sealed partial class MailService(IPopDbContext db, INotificationGatewaySe
     private async Task NotifyDeliveredAsync(MailNotifyJob job, CancellationToken ct)
     {
         var mail = await db.Mails.AsNoTracking().Include(m => m.Sender).FirstOrDefaultAsync(m => m.Id == job.MailId, ct);
-        if (mail is null || mail.Status != "sent") return;
+        if (mail is null) return;
+        if (mail.Status != "sent") { await MailRecallNotifications.CleanAsync(db, mail.Id, ct); return; }
         var recipients = await db.MailRecipients.AsNoTracking()
             .Where(r => r.MailId == mail.Id && r.RecipientType != "from" && r.UserId != mail.SenderId && r.DeliveredAt != null)
             .Select(r => new { r.UserId, r.User.Nik })
@@ -1295,19 +1336,25 @@ public sealed partial class MailService(IPopDbContext db, INotificationGatewaySe
         if (recipientIds.Count == 0) return;
 
         var preview = Truncate(MailHtml.ToPlainText(mail.Body), 120);
+        // The tags picked from the Tag menu and stored with the mail, never what the subject says.
+        var tags = (await MailTagCatalog.OfficialOnMailAsync(db, mail.Id, ct)).Select(t => EffectOf(t.Id)).OfType<NotificationTag>().ToList();
+        var sender = PersonName.Display(mail.Sender?.Name);
         var result = await notificationGateway.PublishInternalAsync(
             clientSlug: "mail",
             eventType: "mail.new",
-            title: $"New email from {mail.Sender?.Name ?? "Someone"}",
+            title: sender.Length > 0 ? sender : "Someone",
             message: string.IsNullOrWhiteSpace(preview) ? mail.Subject : $"{mail.Subject} — {preview}",
             target: new NotificationTarget(UserIds: recipientIds),
+            meta: new NotificationMeta(Tags: tags),
             actorUserId: mail.SenderId,
             // Stable per mail: a retry after a failed job save returns the existing notification (no second toast).
-            idempotencyKey: $"new-{mail.Id:N}",
+            idempotencyKey: MailRecallNotifications.KeyOf(mail.Id),
             // Mass mail ("All staff", department blasts) is published low: the Notifier files it under For your info.
             priority: mail.IsMass ? "low" : mail.Importance == "high" ? "high" : "normal",
             targetUrl: $"/mail?mailId={mail.Id}",
             ct: ct);
+        await MailRecallNotifications.CleanAsync(db, mail.Id, ct);   // recalled while this was being published
+        await SettleNeedsAsync(mail, tags, recipientIds);
         // A rejected request (validation) won't succeed on retry; only exceptions are retried.
         if (result is { Success: false }) job.LastError = Truncate($"{result.ErrorCode}: {result.Error}", 1000);
     }
@@ -1358,6 +1405,7 @@ public sealed partial class MailService(IPopDbContext db, INotificationGatewaySe
                 await db.SaveChangesAsync(ct);
                 await tx.CommitAsync(ct);
                 delivered.Add(mail);
+                await ResolveRepliedAsync(mail);
                 await AfterDeliveryAsync("thread count", mail.Id, () => RecountThreadAsync(mail.ThreadRootId, now, ct));
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
@@ -1654,7 +1702,7 @@ public sealed partial class MailService(IPopDbContext db, INotificationGatewaySe
                 // balasan manual yang kebetulan "Re: ..." tidak memblokir OOO berikutnya.
                 var alreadyToday = await db.Mails.AnyAsync(m =>
                     m.SenderId == s.UserId &&
-                    m.Signature == "auto-reply" &&
+                    m.Signature == AutoReplySignature &&
                     m.CreatedAt >= today &&
                     m.Recipients.Any(r => r.UserId == original.SenderId && r.RecipientType == "to"), ct);
                 if (alreadyToday) continue;
@@ -1663,12 +1711,12 @@ public sealed partial class MailService(IPopDbContext db, INotificationGatewaySe
                 {
                     Id = Guid.NewGuid(),
                     SenderId = s.UserId,
-                    Subject = "Re: " + original.Subject,
+                    Subject = MailSubjectTags.WithoutInheritedUrgent("Re: " + original.Subject),
                     // Stored as HTML (encoded text, line breaks kept): the message is user input, and
                     // a plain-text body was rendered as markup by the reading pane (stored XSS).
                     Body = PlainToHtml(s.Message ?? "I'm currently out of the office."),
                     IsHtml = true,
-                    Signature = "auto-reply",
+                    Signature = AutoReplySignature,
                     InReplyToId = original.Id,
                     ThreadRootId = original.ThreadRootId ?? original.Id,
                     Status = "sent",

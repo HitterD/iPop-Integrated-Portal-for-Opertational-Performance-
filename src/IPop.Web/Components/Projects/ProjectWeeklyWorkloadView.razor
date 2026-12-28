@@ -85,7 +85,7 @@
                     var person = p;
                     <div class="pv2w-row" role="row" @key="person.UserId">
                         <div role="rowheader">
-                            <PersonAvatar Nik="@person.Nik" Name="@person.Name" Size="28" Class="pv2-av" Decorative="true" />
+                            <PersonAvatar UserId="@(person.UserId)" Name="@person.Name" Size="28" Class="pv2-av" Decorative="true" />
                             <div><b>@person.Name</b><div class="role">@RoleLabel(person.Role)</div></div>
                         </div>
                         @for (var i = 0; i < dto.Weeks.Count && i < person.Weeks.Count; i++)
@@ -276,7 +276,7 @@
         $"W{ISOWeek.GetWeekOfYear(w.Start)} · {w.Start.ToString("d MMM", CultureInfo.InvariantCulture)}";
 
     private static string Hrs(decimal h) => h.ToString("0.#", CultureInfo.InvariantCulture);
-    private static string First(string name) => name.Split(' ', StringSplitOptions.RemoveEmptyEntries).FirstOrDefault() ?? name;
+    private static string First(string name) => IPop.Application.PersonName.First(name);
     private static string RoleLabel(string role) => role switch { "owner" => "Project lead", "manager" => "Manager", "member" => "Team member", "viewer" => "Viewer", _ => role };
 
     private string CellLabel(WorkloadPersonDto p, WorkloadCellDto c, int i)

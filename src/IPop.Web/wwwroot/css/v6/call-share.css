@@ -1,0 +1,65 @@
+/* Screen share in 1:1 calls (mockup call-video-share 06-09; prefix vx-). Like call-video.css, every rule hangs off a vx-
+   element or class that only exists while 1:1 video is switched on: with the flag off nothing here applies. */
+
+/* ---------- sender: "You are sharing your screen" + Stop ---------- */
+.vx-banner { display: flex; align-items: center; gap: 10px; margin: 4px 16px 6px; padding: 9px 10px; border-radius: 14px; background: var(--accent-soft); color: var(--accent-ink); }
+.vx-banner .ic { width: 32px; height: 32px; flex: none; border-radius: 50%; display: grid; place-items: center; background: var(--accent); color: #fff; }
+.vx-banner .ic svg.lucide { width: 17px; height: 17px; }
+.vx-banner .t { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.vx-banner .t b { font-size: 13px; font-weight: 700; }
+.vx-banner .t small { font-size: 11.5px; opacity: .85; }
+.vx-stop { flex: none; display: inline-flex; align-items: center; gap: 6px; min-height: 44px; padding: 0 14px; border: 0; border-radius: 10px; background: var(--danger); color: #fff; font: inherit; font-size: 12.5px; font-weight: 700; cursor: pointer; }
+.vx-stop svg.lucide { width: 12px; height: 12px; fill: currentColor; }
+.vx-stop:focus-visible { outline: 2px solid var(--danger); outline-offset: 2px; }
+
+/* ---------- receiver: 760 px window, the screen fills the stage, faces in the corner ---------- */
+.callx-window.vx-win.vx-recv { width: 760px; }
+.callx-window.vx-win.vx-recv .vx-stage { aspect-ratio: 16 / 9; }
+.vx-stage.is-share { background: #000; }
+.vx-shot { display: block; width: 100%; height: 100%; object-fit: contain; background: #000; }
+.vx-shotwrap { position: absolute; inset: 0; background: #000; }
+.vx-tag { position: absolute; left: 10px; top: 10px; z-index: 3; display: inline-flex; align-items: center; gap: 7px; height: 28px; padding: 0 12px 0 9px; border-radius: 999px; background: rgba(0,0,0,.58); color: #fff; font-size: 12.5px; font-weight: 600; backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px); }
+.vx-tag svg.lucide { width: 15px; height: 15px; color: #6ee7a0; }
+.vx-tag small { font-size: 11.5px; opacity: .72; font-weight: 500; }
+.vx-thumbs { position: absolute; right: 10px; top: 10px; z-index: 3; display: flex; gap: 8px; }
+.vx-th { position: relative; width: 112px; height: 76px; border-radius: 12px; overflow: hidden; background: radial-gradient(120% 100% at 30% 0%, #2c5846, #0f1f19 75%); box-shadow: 0 0 0 2px rgba(255,255,255,.88), 0 6px 14px rgba(0,0,0,.4); }
+.vx-th .av { position: absolute; inset: 0; display: grid; place-items: center; }
+.vx-fs { position: absolute; right: 10px; bottom: 10px; z-index: 3; width: 44px; height: 44px; border: 0; border-radius: 50%; display: grid; place-items: center; background: rgba(0,0,0,.58); color: #fff; cursor: pointer; backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px); }
+.vx-fs svg.lucide { width: 18px; height: 18px; }
+.vx-fs:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
+.vx-stage.is-share:fullscreen { margin: 0; border-radius: 0; aspect-ratio: auto; }
+.vx-stage.is-share:fullscreen .vx-th { width: 168px; height: 112px; }
+
+/* ---------- phone sheet: why this device cannot share ---------- */
+.vx-na-card { display: flex; flex-direction: column; align-items: center; text-align: center; gap: 8px; padding: 18px 20px 26px; }
+.vx-na-card .ic { width: 56px; height: 56px; border-radius: 50%; display: grid; place-items: center; background: var(--ph-fill, var(--surface-3)); color: var(--ph-ink-2, var(--ink-2)); }
+.vx-na-card .ic svg.lucide { width: 26px; height: 26px; }
+.vx-na-card b { font-size: 17px; color: var(--ph-ink, var(--ink)); }
+.vx-na-card p { margin: 0; font-size: 15px; line-height: 1.4; color: var(--ph-ink-2, var(--ink-2)); }
+
+/* ---------- phone ---------- */
+@media (max-width: 767px), (max-height: 500px) and (max-width: 932px) and (pointer: coarse) {
+  .vx-banner.ph { margin: 6px 12px 0; background: rgba(46,158,91,.26); color: #fff; backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px); border: .5px solid rgba(255,255,255,.22); position: relative; z-index: 2; }
+  .vx-banner.ph .t small { opacity: .8; }
+  .vx-banner.ph .vx-stop { min-height: 44px; padding: 0 16px; font-size: 14px; }
+  .callx-window.m-call-full .vx-bg.is-share { background: #000; }
+  .callx-window.m-call-full .vx-pan { position: absolute; left: 0; right: 0; top: calc(var(--m-safe-t) + 60px); bottom: calc(var(--m-safe-b) + 136px); overflow: hidden; touch-action: none; }
+  .callx-window.m-call-full .vx-pan .vx-shot { width: 100%; height: 100%; }
+  .callx-window.m-call-full .vx-share-layer > .vx-thumbs { position: absolute; z-index: 2; top: calc(var(--m-safe-t) + 118px); right: 12px; flex-direction: column; }
+  .callx-window.m-call-full .vx-share-layer .vx-th { width: 76px; height: 100px; border-radius: 14px; }
+  .callx-window.m-call-full .vx-zoom { position: absolute; left: 50%; transform: translateX(-50%); bottom: calc(var(--m-safe-b) + 150px); z-index: 2; display: inline-flex; align-items: center; gap: 7px; height: 32px; padding: 0 13px; border-radius: 999px; background: rgba(0,0,0,.62); color: #fff; font-size: 13px; font-weight: 600; white-space: nowrap; pointer-events: none; }
+  .callx-window.m-call-full .vx-zoom svg.lucide { width: 15px; height: 15px; }
+  .callx-window.m-call-full .vx-mini { display: none; position: absolute; left: 12px; top: calc(var(--m-safe-t) + 100px); z-index: 2; width: 92px; height: 58px; border-radius: 8px; overflow: hidden; background: #000; box-shadow: 0 0 0 1.5px rgba(255,255,255,.7); pointer-events: none; }
+  .callx-window.m-call-full .vx-share-layer.vx-zoomed .vx-mini { display: block; }
+  .callx-window.m-call-full .vx-mini i { position: absolute; border: 2px solid #ffd60a; border-radius: 3px; background: rgba(255,214,10,.14); }
+  .callx-window.m-call-full .vx-shot { transition: none; }
+}
+
+/* ---------- phone landscape: screen on the left of the rail, faces in a row, banner top-left ---------- */
+@media (max-height: 500px) and (max-width: 932px) and (pointer: coarse) {
+  .callx-window.m-call-full .vx-pan { top: calc(var(--m-safe-t) + 54px); bottom: 8px; right: calc(var(--m-safe-r) + 72px); }
+  .callx-window.m-call-full .vx-share-layer > .vx-thumbs { top: calc(var(--m-safe-t) + 62px); right: calc(var(--m-safe-r) + 76px); flex-direction: row; }
+  .callx-window.m-call-full .vx-share-layer .vx-th { width: 96px; height: 68px; border-radius: 12px; }
+  .callx-window.m-call-full .vx-zoom { bottom: 14px; left: 42%; }
+  .callx-window.m-call-full > .vx-banner { position: absolute; top: calc(var(--m-safe-t) + 56px); left: 12px; width: 400px; max-width: calc(100% - 110px); margin: 0; z-index: 3; }
+}

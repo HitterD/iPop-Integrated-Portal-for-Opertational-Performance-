@@ -25,6 +25,7 @@ public class PhoneWave2GapsTests
         ctx.Services.AddSingleton(auth);
         ctx.Services.AddSingleton(calls);
         ctx.Services.AddSingleton(new MailService(auth, http));
+        ctx.Services.AddSingleton(new MailTagService(auth));
         ctx.Services.AddSingleton(new ToastService());
         ctx.Services.AddSingleton(new ConfirmService());
         ctx.Services.AddSingleton(new MeetingRoomState(auth, ctx.JSInterop.JSRuntime, calls));
@@ -41,9 +42,11 @@ public class PhoneWave2GapsTests
         var cut = ctx.Render<MailComposer>(p => p.Add(x => x.IsOpen, true).Add(x => x.IsOpenChanged, v => closed = !v));
         Assert.Contains("New mail", cut.Find(".m-mail-compose-nav").TextContent);
         Assert.Single(cut.FindAll(".m-mail-compose-nav button[aria-label='Send']"));
-        Assert.Single(cut.FindAll(".mrte-bar button[aria-label='From NAS']"));
-        Assert.Single(cut.FindAll(".mrte-bar button[aria-label='Photo']"));
-        Assert.Single(cut.FindAll(".mrte-bar button[aria-label='Attach file']"));
+        // Attaching moved from the keyboard toolbar to the tiles under the recipients (BIGIS 209).
+        Assert.Single(cut.FindAll(".mc-tiles button[aria-label='iPop Files']"));
+        Assert.Single(cut.FindAll(".mc-tiles button[aria-label='Photos']"));
+        Assert.Single(cut.FindAll(".mc-tiles button[aria-label='Files']"));
+        Assert.Empty(cut.FindAll(".mrte-bar button[aria-label='Attach file']"));
         Assert.Single(cut.FindAll(".mrte-bar button[aria-label='Schedule send']"));
         Assert.Single(cut.FindAll(".mc-sheet")); // version-check busy detector
         cut.Find(".m-mail-compose-nav button[aria-label='Cancel']").Click();

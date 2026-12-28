@@ -1,0 +1,67 @@
+/* #109 PR-2 — Calendar settings sheet: access ladder that is never cut off, one-line preview, followers, Display (K4). */
+
+/* The ladder is a fixed popover placed by calendar-ui.js (opens up when the last row has no room below). */
+.cs-ladder { position: fixed; top: 0; left: 0; right: auto; width: 330px; max-height: calc(100vh - 16px); overflow-y: auto; transform-origin: top right; }
+.cs-ladder:not([data-placed]) { visibility: hidden; }
+@media (max-width: 760px) {
+  .cs-ladder { left: 8px; right: 8px; bottom: 8px; top: auto; width: auto; }
+  .cs-ladder:not([data-placed]) { visibility: visible; }
+}
+
+/* Preview on one line */
+.cs-pv-line { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 10px; margin: 2px 0 10px; color: var(--ink-2); font-size: 12.5px; }
+.cs-pv-line .cs-pv-seg { margin: 0; }
+.cs-pv-mine svg.lucide { width: 12px; height: 12px; margin-right: 4px; vertical-align: -2px; }
+
+/* People who follow your calendar */
+.cs-followers { display: flex; align-items: center; gap: 11px; margin-top: 10px; padding: 10px 12px; border: 1px dashed var(--line); border-radius: 13px; background: color-mix(in srgb, var(--fill) 40%, var(--surface)); }
+.cs-faces { display: inline-flex; align-items: center; }
+.cs-faces > * { margin-left: -6px; box-shadow: 0 0 0 2px var(--surface); border-radius: 50%; }
+.cs-faces > :first-child { margin-left: 0; }
+.cs-faces .more { display: grid; place-items: center; width: 24px; height: 24px; background: var(--fill); font-size: 10px; font-weight: 600; color: var(--ink-2); }
+
+/* Display */
+.cs-hours { display: inline-flex; align-items: center; gap: 6px; color: var(--ink-3); }
+.cs-time { height: 30px; padding: 0 8px; border: 1px solid var(--line); border-radius: 9px; background: var(--surface); color: var(--ink); font: inherit; font-size: 12.5px; font-variant-numeric: tabular-nums; }
+.cs-time:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.cs-row .cal-seg.sm { flex: none; }
+.cs-hint-inline { display: block; margin-top: 2px; font-size: 11.5px; color: var(--ink-3); }
+
+/* ── Settings v2: four tabs under the header, Connect-MDaemon steps, plain-English Share card ── */
+.cs-tabs { padding: 6px 22px 8px; }
+.cs-tabs .cal-seg { display: flex; width: 100%; }
+.cs-tabs .cal-seg-item { flex: 1 1 auto; text-align: center; white-space: nowrap; padding: 6px 8px; font-size: 12.5px; }
+.cs-tabhead { display: flex; align-items: flex-start; gap: 14px; }
+.cs-tabhead > div { flex: 1; min-width: 0; }
+.cs-tabhead h3 { margin: 0 0 3px; font-size: 13.5px; font-weight: 600; display: flex; align-items: center; gap: 8px; }
+.cs-tabhead p { margin: 0; color: var(--ink-2); font-size: 12.5px; line-height: 1.45; }
+.cs-tabhead .cal-btn { flex: none; margin-top: 1px; }
+.cs-tabhead .cal-btn svg.lucide:last-child { width: 14px; height: 14px; opacity: .85; margin-left: -1px; }
+.cs-back { display: inline-flex; align-items: center; gap: 4px; height: 26px; padding: 0 8px 0 4px; margin: 0 0 8px -4px; border: 0; background: none; border-radius: 8px; color: var(--accent-ink, var(--accent)); font: inherit; font-size: 12.5px; font-weight: 600; cursor: pointer; }
+.cs-back svg.lucide { width: 14px; height: 14px; }
+.cs-back:hover { background: var(--fill); }
+.cs-steps { list-style: none; margin: 0; padding: 12px; display: grid; gap: 10px; }
+.cs-steps li { display: flex; gap: 10px; align-items: flex-start; font-size: 12.5px; line-height: 1.45; color: var(--ink); }
+.cs-steps .n { flex: none; width: 20px; height: 20px; border-radius: 50%; background: var(--accent-soft); color: var(--accent-ink, var(--accent)); font-size: 11.5px; font-weight: 700; display: grid; place-items: center; }
+.cs-steps li small { display: block; color: var(--ink-3); font-size: 11.5px; }
+.cs-steps b { font-weight: 600; }
+.cs-steps .path { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px; }
+.cs-steps .path em { font-style: normal; padding: 0 6px; border-radius: 6px; background: var(--fill); font-weight: 600; font-size: 12px; }
+.cs-steps .path svg.lucide { width: 12px; height: 12px; color: var(--ink-3); }
+.share-pick { display: grid; gap: 8px; }
+.share-pick .lbl { font-size: 12.5px; font-weight: 600; color: var(--ink); }
+.share-pick .cal-seg { display: flex; }
+.share-pick .cal-seg-item { flex: 1; text-align: center; }
+.share-pick small { color: var(--ink-3); font-size: 11.5px; }
+.how { display: flex; gap: 10px; margin-top: 12px; padding: 10px 12px; border-radius: 11px; background: color-mix(in srgb, var(--fill) 55%, var(--surface)); color: var(--ink-2); font-size: 12.5px; line-height: 1.45; }
+.how svg.lucide { width: 15px; height: 15px; flex: none; margin-top: 1px; color: var(--ink-3); }
+.lan.net { display: inline-flex; align-items: center; gap: 4px; }
+.lan.net svg.lucide { width: 11px; height: 11px; }
+
+/* General → Holidays (BIGIS #196 B1): Show Indonesian holidays + the "each holiday shows once" note */
+.cs-gi.hol { background: color-mix(in srgb, var(--danger, #dc2626) 11%, var(--surface)); color: #b91c1c; }
+:root[data-theme="dark"] .cs-gi.hol { color: #fca5a5; }
+.cs-hol-dup { gap: 10px; background: color-mix(in srgb, var(--fill) 45%, var(--surface)); }
+.cs-hol-dup > svg.lucide { width: 16px; height: 16px; color: var(--ink-3); flex: none; margin-left: 7px; }
+.cs-hol-dup small { white-space: normal; overflow: visible; text-overflow: clip; display: block; line-height: 1.4; }
+.cs-hol-dup small b { color: var(--ink-2); font-weight: 600; }

@@ -9,7 +9,7 @@ using Xunit;
 
 namespace IPop.Tests;
 
-/// The in-room meeting view (FaceTime-style) and its minimized pill, driven by MeetingRoomState.
+/// The in-room meeting view (FaceTime-style) and its minimized floating window, driven by MeetingRoomState.
 [Collection("AvatarPhotos")]
 public class MeetingRoomOverlayTests
 {
@@ -17,7 +17,7 @@ public class MeetingRoomOverlayTests
     public void Nothing_renders_when_not_in_a_room()
     {
         using var ctx = Context(out _);
-        Assert.Empty(ctx.Render<MeetingRoomOverlay>().FindAll(".mr-meet, .mr-pill"));
+        Assert.Empty(ctx.Render<MeetingRoomOverlay>().FindAll(".mr-meet, .mx-float"));
     }
 
     [Fact]
@@ -100,17 +100,19 @@ public class MeetingRoomOverlayTests
     }
 
     [Fact]
-    public void Minimize_shows_the_pill_and_keeps_the_media_containers()
+    public void Minimize_shows_the_floating_window_and_keeps_the_media_containers()
     {
         using var ctx = Context(out var state);
         state.SetForTest(new("kalosi", "Kalosi", "hall-kalosi", "wss://x", "t", true, "me"));
         var cut = ctx.Render<MeetingRoomOverlay>();
         cut.Find("button.mr-minimize").Click();
-        Assert.NotNull(cut.Find(".mr-pill"));
+        Assert.NotNull(cut.Find(".mx-float"));
+        Assert.Empty(cut.FindAll(".mr-pill"));               // the pill is gone for good
         Assert.NotNull(cut.Find("#mr-strip"));               // still in the DOM so video keeps playing
         Assert.NotNull(cut.Find("#mr-stage"));
         Assert.Contains("mr-hidden", cut.Find(".mr-meet").ClassName);
-        cut.Find(".mr-pill").Click();
+        cut.Find(".mx-float .fx").Click();
+        Assert.Empty(cut.FindAll(".mx-float"));
         Assert.DoesNotContain("mr-hidden", cut.Find(".mr-meet").ClassName);
     }
 
@@ -142,6 +144,72 @@ public class MeetingRoomOverlayTests
 
         await state.JoinAsync("arabika");      // not a phantom "already in this room" success
         Assert.Equal(2, ctx.JSInterop.Invocations["ipopRooms.join"].Count);
+    }
+
+    // Native Android app: a Meeting Room is a call to the phone (AudioRouter only routes sound while one is active, so the Audio
+    // menu's Speaker rows said "can't be used" in a room). ipopNative is missing in a browser: that must never break a join.
+
+    [Fact]
+    public async Task Joining_a_room_tells_the_native_app_a_call_started_and_leaving_ends_it_after_the_media_is_closed()
+    {
+        using var ctx = Context(out var state, out _, JoinOk);
+        ctx.JSInterop.Setup<bool>("ipopRooms.join", _ => true).SetResult(true);
+        var leave = ctx.JSInterop.SetupVoid("ipopRooms.leave");
+
+        var (error, _) = await state.JoinAsync("arabika");
+
+        Assert.Null(error);
+        Assert.Equal("Arabika", Assert.Single(ctx.JSInterop.Invocations["ipopNative.callStarted"]).Arguments[0]);
+        Assert.Empty(ctx.JSInterop.Invocations["ipopNative.callEnded"]);
+
+        var leaving = state.LeaveAsync();
+        Assert.Empty(ctx.JSInterop.Invocations["ipopNative.callEnded"]);   // the stream is still closing
+        leave.SetVoidResult();
+        await leaving;
+        Assert.Single(ctx.JSInterop.Invocations["ipopNative.callEnded"]);
+        Assert.Null(state.Room);
+    }
+
+    [Fact]
+    public async Task A_join_that_fails_in_the_browser_ends_the_native_call_it_started()
+    {
+        using var ctx = Context(out var state, out _, JoinOk);
+        ctx.JSInterop.Setup<bool>("ipopRooms.join", _ => true).SetResult(false);
+
+        var (error, _) = await state.JoinAsync("arabika");
+
+        Assert.Equal("connect_failed", error);
+        Assert.Single(ctx.JSInterop.Invocations["ipopNative.callStarted"]);
+        Assert.Single(ctx.JSInterop.Invocations["ipopNative.callEnded"]);
+    }
+
+    [Fact]
+    public async Task Without_the_native_app_a_join_still_works()
+    {
+        using var ctx = Context(out var state, out _, JoinOk);
+        ctx.JSInterop.Setup<bool>("ipopRooms.join", _ => true).SetResult(true);
+        ctx.JSInterop.SetupVoid("ipopNative.callStarted").SetException(new JSException("ipopNative is not defined"));
+        ctx.JSInterop.SetupVoid("ipopNative.callEnded").SetException(new JSException("ipopNative is not defined"));
+
+        Assert.Null((await state.JoinAsync("arabika")).Error);
+        await state.LeaveAsync();
+        Assert.Null(state.Room);
+    }
+
+    [Fact]
+    public async Task Leaving_a_room_does_not_end_the_native_call_of_a_live_1to1_call()
+    {
+        // A 1:1 / group call ends the room first (MediaStarting) and owns the phone's call state from then on.
+        using var ctx = Context(out var state, out var calls);
+        state.SetForTest(new("arabika", "Arabika", "hall-arabika", "wss://x", "t", true, "me"));
+        typeof(CallState).GetProperty(nameof(CallState.Current))!.SetValue(calls, new CallRoomDto(
+            Guid.NewGuid(), CallKind.User, CallStatus.Active, null, Guid.NewGuid(), DateTime.UtcNow, DateTime.UtcNow, null, null,
+            [new CallParticipantDto(Guid.NewGuid(), "200", "Budi Santoso", CallParticipantStatus.Accepted, false, false, null)]));
+
+        await state.LeaveAsync();
+
+        Assert.Null(state.Room);
+        Assert.Empty(ctx.JSInterop.Invocations["ipopNative.callEnded"]);
     }
 
     [Fact]
@@ -311,6 +379,84 @@ public class MeetingRoomOverlayTests
         Assert.DoesNotContain("90 days", cut.Find(".mr-menu").TextContent);
     }
 
+    [Fact]
+    public void Full_server_is_marked_in_the_menu_before_it_is_clicked()
+    {
+        using var ctx = Context(out var state, out _, new Recorders(full: true));
+        state.SetForTest(new("arabika", "Arabika", "hall-arabika", "wss://x", "t", true, "me"));
+        var cut = ctx.Render<MeetingRoomOverlay>();
+        cut.Find("button.mr-rec").Click();
+        cut.WaitForAssertion(() => Assert.True(cut.Find(".mr-opt-srv").HasAttribute("disabled")));
+        Assert.Contains("Full right now: other meetings are using every server recorder.", cut.Find(".mr-opt-srv").TextContent);
+        Assert.False(cut.FindAll(".mr-opt")[0].HasAttribute("disabled"));   // Record to this PC stays open
+    }
+
+    [Fact]
+    public async Task A_record_menu_left_open_on_full_opens_up_when_a_recorder_is_free_again()
+    {
+        var api = new Recorders(full: true);
+        using var ctx = Context(out var state, out _, api);
+        state.SetForTest(new("arabika", "Arabika", "hall-arabika", "wss://x", "t", true, "me"));
+        var cut = ctx.Render<MeetingRoomOverlay>();
+        async Task TenSeconds() { for (var i = 0; i < 10; i++) await cut.InvokeAsync(cut.Instance.TickAsync); }
+
+        cut.Find("button.mr-rec").Click();
+        cut.WaitForAssertion(() => Assert.True(cut.Find(".mr-opt-srv").HasAttribute("disabled")));
+        await TenSeconds();
+        Assert.True(cut.Find(".mr-opt-srv").HasAttribute("disabled"));   // still full
+
+        api.Full = false;
+        await TenSeconds();
+        Assert.False(cut.Find(".mr-opt-srv").HasAttribute("disabled"));
+        Assert.DoesNotContain("Full right now", cut.Find(".mr-opt-srv").TextContent);
+
+        var asked = api.Asked;
+        await TenSeconds();
+        Assert.Equal(asked, api.Asked);   // free: nothing left to wait for
+        api.Full = true;
+        cut.Find("button.mr-rec").Click();   // close
+        cut.Find("button.mr-rec").Click();   // open: full again
+        cut.WaitForAssertion(() => Assert.True(cut.Find(".mr-opt-srv").HasAttribute("disabled")));
+        cut.Find("button.mr-rec").Click();
+        asked = api.Asked;
+        await TenSeconds();
+        Assert.Equal(asked, api.Asked);   // closed while full: no polling
+    }
+
+    [Fact]
+    public void Losing_the_last_recorder_after_the_click_says_the_meeting_goes_on_and_offers_this_pc()
+    {
+        using var ctx = Context(out var state, out _, new Recorders(full: false));
+        state.SetForTest(new("arabika", "Arabika", "hall-arabika", "wss://x", "t", true, "me"));
+        var cut = ctx.Render<MeetingRoomOverlay>();
+        cut.Find("button.mr-rec").Click();
+        cut.Find(".mr-opt-srv").Click();
+        cut.WaitForAssertion(() => Assert.Equal("Server recording is full", cut.Find("#mr-full-t").TextContent));
+        Assert.Contains("Your meeting continues.", cut.Find("#mr-full-d").TextContent);
+        cut.Find(".mr-full .mr-def").Click();
+        cut.WaitForAssertion(() => Assert.Empty(cut.FindAll(".mr-full")));
+        Assert.Single(ctx.JSInterop.Invocations["ipopRooms.startPcRecording"]);
+        Assert.NotNull(state.Room);
+    }
+
+    private sealed class Recorders(bool full) : HttpMessageHandler
+    {
+        public bool Full { get; set; } = full;
+        public int Asked { get; private set; }
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
+        {
+            if (request.RequestUri!.AbsolutePath == "/api/meeting-rooms/recorders") Asked++;
+            return Task.FromResult(request.RequestUri.AbsolutePath switch
+            {
+                "/api/meeting-rooms/recorders" => Reply(HttpStatusCode.OK, Full ? """{"full":true}""" : """{"full":false}"""),
+                "/api/meeting-rooms/arabika/recordings" => Reply(HttpStatusCode.Conflict, """{"code":"recorders_full"}"""),
+                _ => new HttpResponseMessage(HttpStatusCode.NotFound),
+            });
+        }
+        private static HttpResponseMessage Reply(HttpStatusCode code, string body) =>
+            new(code) { Content = new StringContent(body, System.Text.Encoding.UTF8, "application/json") };
+    }
+
     [Theory]
     [InlineData("accept")]
     [InlineData("place")]
@@ -425,7 +571,7 @@ public class MeetingRoomOverlayTests
         throw new DirectoryNotFoundException("IPop.slnx not found");
     }
 
-    private static BunitContext Context(out MeetingRoomState state) => Context(out state, out _);
+    internal static BunitContext Context(out MeetingRoomState state) => Context(out state, out _);
 
     private static BunitContext Context(out MeetingRoomState state, out CallState calls, HttpMessageHandler? handler = null)
     {

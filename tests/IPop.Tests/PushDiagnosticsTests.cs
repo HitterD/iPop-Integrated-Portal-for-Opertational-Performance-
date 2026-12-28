@@ -27,6 +27,7 @@ public class PushDiagnosticsTests
             Label = "Chrome · Windows", CreatedAt = DateTime.UtcNow, LastSeenAt = DateTime.UtcNow,
         };
         db.PushSubscriptions.Add(s);
+        db.AuthSessions.Add(new AuthSession { Id = Guid.NewGuid(), UserId = userId, RefreshTokenHash = s.Id.ToString("N"), CreatedAt = DateTime.UtcNow, ExpiresAt = DateTime.UtcNow.AddDays(90) });
         db.SaveChanges();
         return s;
     }

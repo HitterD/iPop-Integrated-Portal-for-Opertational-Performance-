@@ -48,7 +48,7 @@
                     }
                     else if (CanEdit)
                     {
-                        <AppMemberPicker Placeholder="Add (type a name)" Value="null" ValueChanged="r => SetSlot(idx, r?.Nik, r?.Name)" />
+                        <AppMemberPicker AdminMode="true" Placeholder="Add (type a name)" Value="null" ValueChanged="r => SetSlot(idx, r?.Nik, r?.Name)" />
                     }
                     else
                     {
@@ -102,7 +102,7 @@
     private const int SaveDelayMs = 600;
 
     private string SaveText => saveState switch { "saving" => "Saving…", "saved" => "Saved", "failed" => "Not saved — retrying on next change", _ => "" };
-    private string FirstName => (Chain.Name ?? "they").Split(' ')[0] is var f && f.Length > 0 ? char.ToUpper(f[0]) + f[1..].ToLower() : "they";
+    private string FirstName => IPop.Application.PersonName.First(Chain.Name) is { Length: > 0 } first ? first : "They";
 
     protected override async Task OnParametersSetAsync()
     {
@@ -132,6 +132,9 @@
 
     private void SetSlot(int idx, string? nik, string? name)
     {
+        // The picker row has a NIK only for an Admin or HC with approval.manage / directory.manage (server-checked);
+        // anyone else could not save the chain anyway, so an empty NIK changes nothing.
+        if (nik is { Length: 0 }) return;
         slots[idx] = nik;
         if (nik is not null && name is not null) names[nik] = name;
         QueueSave();

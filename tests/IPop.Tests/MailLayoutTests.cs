@@ -19,10 +19,10 @@ public class MailLayoutTests
     private const string Me = "ME01";
 
     private static WebMail.MailRecipient R(string nik, string name, string type, string? email = null)
-        => new(Guid.NewGuid(), name, nik, email ?? $"{name.Split(' ')[0].ToLowerInvariant()}@santos.co.id", type);
+        => new(MailIds.Of(nik), name, nik, email ?? $"{name.Split(' ')[0].ToLowerInvariant()}@santos.co.id", type);
 
     private static MailDetail Mail(string senderNik, string senderName, DateTime sent, params WebMail.MailRecipient[] r) => new(
-        Guid.NewGuid(), Guid.NewGuid(), senderName, senderNik, "Halo Saya Jason", $"<p>from {senderName}</p>", true, null,
+        Guid.NewGuid(), MailIds.Of(senderNik), senderName, senderNik, "Halo Saya Jason", $"<p>from {senderName}</p>", true, null,
         sent, null, null, 0, false, true, "inbox", null, null, r, [], []);
 
     private static MailSummary Sum(MailDetail d, string snip) => new(d.Id, d.SenderId, d.SenderName, d.SenderNik, d.Subject, snip, d.SentAt,
@@ -87,7 +87,7 @@ public class MailLayoutTests
     {
         var (oldest, mid, newest, ctx) = Thread();
         using var _ = ctx;
-        var cut = ctx.Render<MailThreadStack>(p => p.Add(c => c.Detail, newest).Add(c => c.MyNik, Me));
+        var cut = ctx.Render<MailThreadStack>(p => p.Add(c => c.Detail, newest).Add(c => c.MyId, MailIds.Of(Me)));
         cut.WaitForAssertion(() => Assert.Equal(3, cut.FindAll(".thr-msg").Count));
 
         var items = cut.FindAll(".thr-msg");
@@ -110,7 +110,7 @@ public class MailLayoutTests
     {
         var (_, mid, newest, ctx) = Thread();
         using var _c = ctx;
-        var cut = ctx.Render<MailThreadStack>(p => p.Add(c => c.Detail, newest).Add(c => c.MyNik, Me));
+        var cut = ctx.Render<MailThreadStack>(p => p.Add(c => c.Detail, newest).Add(c => c.MyId, MailIds.Of(Me)));
         cut.WaitForAssertion(() => Assert.Equal(3, cut.FindAll(".thr-msg").Count));
         cut.Find($".thr-msg[data-thr-id=\"{mid.Id}\"] .thr-head").Click();
         cut.WaitForAssertion(() => Assert.NotNull(cut.Find($".thr-msg[data-thr-id=\"{mid.Id}\"] .thr-body .mrd-body")));
@@ -123,7 +123,7 @@ public class MailLayoutTests
     {
         var solo = Mail("S1", "Sender", DateTime.UtcNow, R(Me, "Bagastyo", "to"));
         using var ctx = Ctx(_ => null);
-        var cut = ctx.Render<MailThreadStack>(p => p.Add(c => c.Detail, solo).Add(c => c.MyNik, Me));
+        var cut = ctx.Render<MailThreadStack>(p => p.Add(c => c.Detail, solo).Add(c => c.MyId, MailIds.Of(Me)));
         cut.WaitForAssertion(() => Assert.Single(cut.FindAll(".thr-msg.newest.open")));
         Assert.Empty(cut.FindAll(".thr-earlier"));
         Assert.NotNull(cut.Find(".mqr"));
@@ -137,7 +137,7 @@ public class MailLayoutTests
         var (_, mid, newest, ctx) = Thread();
         using var _c = ctx;
         MailDetail? forwarded = null;
-        var cut = ctx.Render<MailThreadStack>(p => p.Add(c => c.Detail, newest).Add(c => c.MyNik, Me).Add(c => c.OnForward, d => forwarded = d));
+        var cut = ctx.Render<MailThreadStack>(p => p.Add(c => c.Detail, newest).Add(c => c.MyId, MailIds.Of(Me)).Add(c => c.OnForward, d => forwarded = d));
         cut.WaitForAssertion(() => Assert.Equal(3, cut.FindAll(".thr-msg").Count));
         Assert.Empty(cut.FindAll(".thr-acts"));
         Assert.Empty(cut.FindAll(".comp-btn:not(.thr-older)"));
@@ -157,7 +157,7 @@ public class MailLayoutTests
     {
         var (_, _, newest, ctx) = Thread();
         using var _c = ctx;
-        var cut = ctx.Render<MailThreadStack>(p => p.Add(c => c.Detail, newest).Add(c => c.MyNik, Me));
+        var cut = ctx.Render<MailThreadStack>(p => p.Add(c => c.Detail, newest).Add(c => c.MyId, MailIds.Of(Me)));
         cut.WaitForAssertion(() => Assert.Equal(3, cut.FindAll(".thr-msg").Count));
         var newestEl = cut.Find(".thr-msg.newest");
         Assert.Equal("mqr", newestEl.NextElementSibling!.ClassName?.Split(' ')[0]);
@@ -171,25 +171,27 @@ public class MailLayoutTests
         var (_, _, newest, ctx) = Thread();
         using var _c = ctx;
         MailReplyStart? sent = null, full = null;
-        var cut = ctx.Render<MailThreadStack>(p => p.Add(c => c.Detail, newest).Add(c => c.MyNik, Me)
+        var cut = ctx.Render<MailThreadStack>(p => p.Add(c => c.Detail, newest).Add(c => c.MyId, MailIds.Of(Me))
             .Add(c => c.QuickSend, s => { sent = s; return Task.FromResult(true); })
             .Add(c => c.OnOpenFull, s => full = s));
         cut.WaitForAssertion(() => Assert.Equal(3, cut.FindAll(".thr-msg").Count));
 
-        cut.Find("button.mqr-in").Click();
-        var box = cut.Find("#mail-quick-reply");
+        cut.WaitForElement("button.mqr-in").Click();
+        var box = cut.WaitForElement("#mail-quick-reply");
         Assert.NotNull(box.QuerySelector("textarea#mail-quick-reply-text"));
         Assert.NotNull(box.QuerySelector("button[aria-label=Emoji]"));
         Assert.NotNull(box.QuerySelector("button[aria-label=Attach]"));
-        Assert.Contains("Open full editor", box.TextContent);
-        Assert.Contains("Jason Kristanto", box.QuerySelector(".mqr-to")!.TextContent);
+        Assert.NotNull(box.QuerySelector("button.mqr-open[aria-label=\"Open full editor\"]"));
+        Assert.Contains("Jason Kristanto", box.QuerySelector(".mqr-rr[data-row=To]")!.TextContent);
 
-        cut.Find("button.mqr-mode").Click();                       // Reply → Reply all
-        Assert.Contains("Reply all", cut.Find("button.mqr-mode").TextContent);
-        Assert.Contains("Kevin Austin Widjaja", cut.Find(".mqr-to").TextContent);
+        cut.WaitForElement("button.mqr-mode");
+        cut.FindAll("button.mqr-mode")[1].Click();                 // Reply → Reply all: sender in To, the others in Cc
+        cut.WaitForAssertion(() => Assert.Contains("Reply all", cut.Find("button.mqr-mode.on").TextContent));
+        cut.WaitForAssertion(() => Assert.Contains("Kevin Austin Widjaja", cut.Find(".mqr-rr[data-row=Cc]").TextContent));
+        Assert.DoesNotContain("Kevin", cut.Find(".mqr-rr[data-row=To]").TextContent);
 
-        cut.Find("textarea#mail-quick-reply-text").Input("Halo Jason");
-        cut.Find("button.mqr-send").Click();
+        cut.WaitForElement("textarea#mail-quick-reply-text").Input("Halo Jason");
+        cut.WaitForElement("button.mqr-send").Click();
         cut.WaitForAssertion(() => Assert.NotNull(sent));
         Assert.Equal(newest.Id, sent!.Target.Id);
         Assert.Equal("Halo Jason", sent.Text);
@@ -197,14 +199,14 @@ public class MailLayoutTests
         Assert.Empty(sent.Attachments);
         cut.WaitForAssertion(() => Assert.Empty(cut.FindAll("textarea")));   // sent → back to the 40 px box
 
-        cut.Find("button.mqr-in").Click();
-        cut.Find("textarea#mail-quick-reply-text").Input("draft");
-        cut.Find("button.mqr-open").Click();
-        Assert.Equal(newest.Id, full?.Target.Id);
+        cut.WaitForElement("button.mqr-in").Click();
+        cut.WaitForElement("textarea#mail-quick-reply-text").Input("draft");
+        cut.WaitForElement("button.mqr-open").Click();
+        cut.WaitForAssertion(() => Assert.Equal(newest.Id, full?.Target.Id));
         Assert.Equal("draft", full?.Text);
 
-        cut.Find("button.mqr-in").Click();
-        cut.Find("#mail-quick-reply").KeyDown(new Microsoft.AspNetCore.Components.Web.KeyboardEventArgs { Key = "Escape" });
+        cut.WaitForElement("button.mqr-in").Click();
+        cut.WaitForElement("#mail-quick-reply").KeyDown(new Microsoft.AspNetCore.Components.Web.KeyboardEventArgs { Key = "Escape" });
         cut.WaitForAssertion(() => Assert.Empty(cut.FindAll("textarea")));
     }
 
@@ -214,11 +216,11 @@ public class MailLayoutTests
         var (_, mid, newest, ctx) = Thread();
         using var _c = ctx;
         MailReplyStart? sent = null;
-        var cut = ctx.Render<MailThreadStack>(p => p.Add(c => c.Detail, newest).Add(c => c.MyNik, Me)
+        var cut = ctx.Render<MailThreadStack>(p => p.Add(c => c.Detail, newest).Add(c => c.MyId, MailIds.Of(Me))
             .Add(c => c.QuickSend, s => { sent = s; return Task.FromResult(true); }));
         cut.WaitForAssertion(() => Assert.Equal(3, cut.FindAll(".thr-msg").Count));
         cut.Find($".thr-msg[data-thr-id=\"{mid.Id}\"] button.thr-ib[aria-label=\"Reply to this message\"]").Click();
-        cut.WaitForAssertion(() => Assert.Contains("Kevin Austin Widjaja", cut.Find(".mqr-to").TextContent));
+        cut.WaitForAssertion(() => Assert.Contains("Kevin Austin Widjaja", cut.Find(".mqr-rr[data-row=To]").TextContent));
         cut.Find("textarea#mail-quick-reply-text").Input("ok");
         cut.Find("button.mqr-send").Click();
         cut.WaitForAssertion(() => Assert.Equal(mid.Id, sent?.Target.Id));
@@ -230,10 +232,10 @@ public class MailLayoutTests
     {
         var (_, _, newest, ctx) = Thread();
         using var _c = ctx;
-        var cut = ctx.Render<MailThreadStack>(p => p.Add(c => c.Detail, newest).Add(c => c.MyNik, Me));
+        var cut = ctx.Render<MailThreadStack>(p => p.Add(c => c.Detail, newest).Add(c => c.MyId, MailIds.Of(Me)));
         cut.WaitForAssertion(() => Assert.Equal(3, cut.FindAll(".thr-msg").Count));
         cut.InvokeAsync(() => cut.Instance.OpenQuickReplyAsync(null, all: true));
-        cut.WaitForAssertion(() => Assert.Contains("Reply all", cut.Find("button.mqr-mode").TextContent));
+        cut.WaitForAssertion(() => Assert.Contains("Reply all", cut.Find("button.mqr-mode.on").TextContent));
         Assert.Equal(newest.Id, cut.Instance.Newest.Id);
     }
 
@@ -244,7 +246,7 @@ public class MailLayoutTests
     {
         var (_, _, newest, ctx) = Thread();
         using var _c = ctx;
-        var cut = ctx.Render<MailThreadStack>(p => p.Add(c => c.Detail, newest).Add(c => c.MyNik, Me));
+        var cut = ctx.Render<MailThreadStack>(p => p.Add(c => c.Detail, newest).Add(c => c.MyId, MailIds.Of(Me)));
         cut.WaitForAssertion(() => Assert.Equal(3, cut.FindAll(".thr-msg").Count));
         var top = cut.Find(".thr-msg.newest");
         Assert.Equal("Jason Kristanto", top.QuerySelector(".thr-name")!.TextContent.Trim());
@@ -275,14 +277,14 @@ public class MailLayoutTests
         var people = Enumerable.Range(1, 7).Select(i => R($"T{i}", $"Person {i}", "to")).ToList();
         var mine = Mail(Me, "Bagastyo", DateTime.UtcNow, [.. people, R("B1", "Hidden Person", "bcc")]);
         using var ctx = Ctx(_ => null);
-        var cut = ctx.Render<MailDetailsTable>(p => p.Add(c => c.Mail, mine).Add(c => c.MyNik, Me));
+        var cut = ctx.Render<MailDetailsTable>(p => p.Add(c => c.Mail, mine).Add(c => c.MyId, MailIds.Of(Me)));
         Assert.Equal(["From", "To", "Bcc", "Date"], cut.FindAll(".mdt-k").Select(k => k.TextContent.Trim()));
         Assert.Equal(4, cut.FindAll(".mdt-row[data-k=to] .mdt-pill").Count);
         cut.Find(".mdt-row[data-k=to] button.mdt-more").Click();
         Assert.Equal(7, cut.FindAll(".mdt-row[data-k=to] .mdt-pill").Count);
 
         var theirs = Mail("S1", "Sender", DateTime.UtcNow, R(Me, "Bagastyo", "to"), R("B1", "Hidden Person", "bcc"));
-        var cut2 = ctx.Render<MailDetailsTable>(p => p.Add(c => c.Mail, theirs).Add(c => c.MyNik, Me));
+        var cut2 = ctx.Render<MailDetailsTable>(p => p.Add(c => c.Mail, theirs).Add(c => c.MyId, MailIds.Of(Me)));
         Assert.DoesNotContain("Bcc", cut2.Markup);
         Assert.DoesNotContain("Hidden Person", cut2.Markup);
     }
@@ -302,7 +304,7 @@ public class MailLayoutTests
     {
         var (_, _, newest, ctx) = Thread();
         ctx.Dispose();
-        var parts = MailRecipientLine.Compact(newest, Me);
+        var parts = MailRecipientLine.Compact(newest, MailIds.Of(Me));
         Assert.Equal("To", parts[0].Label);
         Assert.Equal("you, Kevin Austin Widjaja", parts[0].Names);
         Assert.Equal(0, parts[0].More);
@@ -311,7 +313,7 @@ public class MailLayoutTests
         Assert.Equal(3, parts[1].More);
 
         var hidden = newest with { HideRecipients = true };
-        var h = Assert.Single(MailRecipientLine.Compact(hidden, Me));
+        var h = Assert.Single(MailRecipientLine.Compact(hidden, MailIds.Of(Me)));
         Assert.Equal("undisclosed recipients", h.Names);
     }
 
@@ -321,14 +323,14 @@ public class MailLayoutTests
     public void Quick_reply_all_copies_everyone_but_me_and_keeps_cc()
     {
         var d = Mail("S1", "Sender", DateTime.UtcNow, R(Me, "Me", "to"), R("T2", "Tini", "to"), R("C1", "Cici", "cc"), R("B1", "Hidden", "bcc"));
-        var one = MailAddressing.QuickReply(d, "x", Me);
-        Assert.Equal(["S1"], one.To);
+        var one = MailAddressing.QuickReply(d, "x", MailIds.Of(Me));
+        Assert.Equal([MailIds.Key("S1")], one.To);
         Assert.Empty(one.Cc);
-        var all = MailAddressing.QuickReply(d, "x", Me, all: true);
-        Assert.Equal(["S1", "T2"], all.To);
-        Assert.Equal(["C1"], all.Cc);
-        var mass = MailAddressing.QuickReply(d with { CanReplyAll = false }, "x", Me, all: true);
-        Assert.Equal(["S1"], mass.To);
+        var all = MailAddressing.QuickReply(d, "x", MailIds.Of(Me), all: true);
+        Assert.Equal([MailIds.Key("S1")], all.To);
+        Assert.Equal([MailIds.Key("T2"), MailIds.Key("C1")], all.Cc);
+        var mass = MailAddressing.QuickReply(d with { CanReplyAll = false }, "x", MailIds.Of(Me), all: true);
+        Assert.Equal([MailIds.Key("S1")], mass.To);
         Assert.Empty(mass.Cc);
     }
 
@@ -336,10 +338,10 @@ public class MailLayoutTests
     public void Reply_label_never_names_me_when_my_own_mail_has_nobody_else_on_it()
     {
         var mine = Mail(Me, "Bagastyo", DateTime.UtcNow, R(Me, "Bagastyo", "to"));
-        Assert.Equal("no one yet (no other recipients)", MailAddressing.ReplyToLabel(mine, Me, all: false));
+        Assert.Equal("no one yet (no other recipients)", MailAddressing.ReplyToLabel(mine, MailIds.Of(Me), all: false));
         var theirs = Mail("S1", "JOHANES HALIM", DateTime.UtcNow, R(Me, "Bagastyo", "to"), R("C1", "Cici", "cc"));
-        Assert.Equal("Johanes Halim", MailAddressing.ReplyToLabel(theirs, Me, all: false));
-        Assert.Equal("Johanes Halim · Cc Cici", MailAddressing.ReplyToLabel(theirs, Me, all: true));
+        Assert.Equal("Johanes Halim", MailAddressing.ReplyToLabel(theirs, MailIds.Of(Me), all: false));
+        Assert.Equal("Johanes Halim · Cc Cici", MailAddressing.ReplyToLabel(theirs, MailIds.Of(Me), all: true));
     }
 
     // ───────────── list rows: density + label chips ─────────────
@@ -416,7 +418,13 @@ public class MailLayoutTests
         Assert.Contains("New mail", page);
         Assert.Contains("data-mlx-act=\"collapse\"", page);
         Assert.Contains("data-mlx-act=\"expand\"", page);
-        Assert.Contains("data-mlx-act=\"reset\"", page);
+        // Reset pane widths and Empty Trash moved from the popup menu to Mail settings > Display > Maintenance.
+        Assert.DoesNotContain("data-mlx-act=\"reset\"", page);
+        Assert.DoesNotContain("mlx-spop", page);
+        var display = Read("src/IPop.Web/Components/Mail/Settings/MailSettingsDisplay.razor");
+        Assert.Contains("Maintenance", display);
+        Assert.Contains("Empty Trash", display);
+        Assert.Contains("mail-settings.js", display);
         Assert.Contains("ipopMailLayout.bind", page);
         Assert.Contains("MailListDensity", page);
         Assert.Contains("<MailListRow", page);

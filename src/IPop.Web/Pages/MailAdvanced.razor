@@ -1,8 +1,7 @@
 @page "/mail/advanced"
 @inject NavigationManager Nav
 
-@* Legacy route. Mail settings now live in modals opened from the Mail page's
-   "Mail settings" popover; old links land on the matching modal. *@
+@* Legacy route. Mail settings are a panel at /mail/settings/<part>; old links land on the matching part. *@
 
 @code {
     [SupplyParameterFromQuery(Name = "tab")] public string? Tab { get; set; }
@@ -13,10 +12,10 @@
         {
             "rules" => "rules",
             "templates" => "templates",
-            "autoreply" or "ooo" => "ooo",
+            "autoreply" or "ooo" => "out-of-office",
             "signature" => "signature",
-            _ => "labels"
+            _ => "labels-tags"
         };
-        Nav.NavigateTo($"/mail?settings={section}", replace: true);
+        Nav.NavigateTo(IPop.Web.Services.MailSettingsSections.Href(section), replace: true);
     }
 }

@@ -13,7 +13,7 @@ public static class ReplyQuote
     {
         if (isDeleted) return "Original message was deleted";
         if (type == "sticker") return "🎨 Sticker";
-        if (content.StartsWith("[poll]", StringComparison.Ordinal)) return "📊 Poll";
+        if (PollVotes.IsPollLike(content)) return "📊 Poll";
         if (content.StartsWith("[note]", StringComparison.Ordinal)) return "📄 Note";
         if (RoomPreview.IsAttachmentPlaceholder(content))
         {

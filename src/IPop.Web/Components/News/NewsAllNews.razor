@@ -1,0 +1,197 @@
+@* A2: "All news" under the featured story. Category tabs with counts, an "Unread only" switch and one card grid that
+   loads 20 posts at a time as the reader scrolls. With no filter it shows the page's own feed (minus the posts already
+   in the hero, so nothing appears twice); with a filter it loads its own pages from /api/news (type + view=unread). *@
+@using IPop.Web.Models
+@inject AuthState Auth
+@inject IJSRuntime JS
+
+<section class="nh-all" aria-labelledby="nh-all-h">
+    <div class="nh-sec"><h3 id="nh-all-h">All news</h3><span>@Summary</span></div>
+    <div class="nh-cats" role="group" aria-label="Filter by category">
+        @foreach (var (key, label) in Tabs)
+        {
+            var k = key;
+            <button type="button" class="nm-tab @(k.Length == 0 ? "" : "cat " + NewsHome.Kind(k)) @(Cat == k ? "on" : "")" aria-pressed="@(Cat == k ? "true" : "false")" @onclick="() => SetCat(k)">
+                @if (k.Length > 0) { <i data-lucide="@NewsHome.Icon(k)"></i> }@label<span class="nm-count">@CountFor(k)</span>
+            </button>
+        }
+        <label class="nh-unonly">
+            <button type="button" class="cs-switch @(UnreadOnly ? "on" : "")" role="switch" aria-checked="@(UnreadOnly ? "true" : "false")" @onclick="ToggleUnread"></button>Unread only
+        </label>
+    </div>
+
+    @if (Error is not null)
+    {
+        <div class="note err" role="alert"><i data-lucide="alert-circle"></i><span>@Error</span> <button type="button" class="link-btn" @onclick="() => LoadOwnAsync(true)">Retry</button></div>
+    }
+    else if (Waiting)
+    {
+        <div class="nh-grid" aria-busy="true">@for (var i = 0; i < 6; i++) { <div class="nh-card skelc"><div class="skel nh-sk-pic"></div><div class="nh-sk-bd"><div class="skel" style="width:40%"></div><div class="skel" style="width:85%;height:18px"></div><div class="skel" style="width:60%"></div></div></div> }</div>
+    }
+    else if (Shown.Count == 0 && Filtered)
+    {
+        <div class="news-empty"><i data-lucide="@(UnreadOnly ? "mail-check" : NewsHome.Icon(Cat))"></i>
+            <div class="t">@(UnreadOnly ? "You're all caught up" : "No posts here yet")</div>
+            <div class="s">@(UnreadOnly ? "Nothing unread in this category." : "Try another category.")</div></div>
+    }
+    else if (Shown.Count > 0 || MoreComing)
+    {
+        <div class="nh-grid">
+            @foreach (var post in Shown)
+            {
+                var p = post;
+                var unread = NewsHome.IsUnread(p);
+                <button type="button" class="nh-card @NewsHome.Kind(p.Type) @(unread ? "unread" : "")" @onclick="() => Open(p)">
+                    <span class="nh-th">
+                        @if (p.Video is { } gv) { <NewsVideoThumb Video="@gv" CssClass="nh-media" /> }
+                        else if (NewsHome.HasCover(p)) { <NewsCoverThumb PostId="@p.Id" MediaId="@p.CoverMediaId!.Value" /> }
+                        else { <span class="nh-ill"><i data-lucide="@NewsHome.Icon(p.Type)"></i></span> }
+                    </span>
+                    <span class="nh-bd">
+                        <span class="nh-r1"><span class="nh-chip"><i data-lucide="@NewsHome.Icon(p.Type)"></i>@NewsHome.Label(p.Type)</span>@if (unread) { <span class="nh-new">Unread</span> }<span class="nh-when">@NewsHome.When(p)</span></span>
+                        <span class="nh-ctitle">@if (unread) { <span class="nh-udot" title="Unread"></span> }@p.Title</span>
+                        @if (!string.IsNullOrWhiteSpace(p.Summary)) { <span class="nh-csum">@p.Summary</span> }
+                        <span class="nh-ft">
+                            <span class="nh-by">@p.AuthorName</span>
+                            @if (p.AttachmentCount > 0) { <span class="nh-clip"><i data-lucide="paperclip"></i>@p.AttachmentCount</span> }
+                            <Meta Post="p" Compact="true" />
+                        </span>
+                    </span>
+                </button>
+            }
+            @if (LoadingMore) { @for (var i = 0; i < 3; i++) { <div class="nh-card skelc" aria-hidden="true"><div class="skel nh-sk-pic"></div><div class="nh-sk-bd"><div class="skel" style="width:40%"></div><div class="skel" style="width:85%;height:18px"></div><div class="skel" style="width:60%"></div></div></div> } }
+        </div>
+        <NewsMoreSentinel HasMore="HasMore" Loading="LoadingMore" OnNearEnd="MoreAsync" />
+    }
+
+    @if (Total > 0 && Error is null && !Waiting)
+    {
+        <div class="nh-loading" role="status">@(HasMore ? $"Showing {Loaded} of {Total} · more load as you scroll" : $"Showing all {Total} {(Total == 1 ? "post" : "posts")}")</div>
+    }
+</section>
+
+@code {
+    [Parameter] public NewsCountsDto? Counts { get; set; }
+    /// The page's own feed (no filters), also used by the hero. Shown here minus the hero's posts.
+    [Parameter, EditorRequired] public IReadOnlyList<NewsSummaryDto> Feed { get; set; } = [];
+    [Parameter] public int FeedTotal { get; set; }
+    [Parameter] public bool FeedHasMore { get; set; }
+    [Parameter] public bool FeedLoadingMore { get; set; }
+    [Parameter] public EventCallback OnFeedMore { get; set; }
+    [Parameter] public string Cat { get; set; } = "";
+    [Parameter] public EventCallback<string> CatChanged { get; set; }
+    [Parameter] public bool UnreadOnly { get; set; }
+    [Parameter] public EventCallback<bool> UnreadOnlyChanged { get; set; }
+    /// Bump when posts changed elsewhere so a filtered list is fetched again.
+    [Parameter] public int RefreshTick { get; set; }
+    [Parameter] public EventCallback<Guid> OnOpen { get; set; }
+
+    private static readonly (string Key, string Label)[] Tabs =
+        [("", "All"), ("news", "Company news"), ("memo", "Memos"), ("announcement", "Announcements"), ("condolence", "Condolences")];
+
+    private bool Filtered => Cat.Length > 0 || UnreadOnly;
+    private List<NewsSummaryDto>? own;
+    private int ownTotal, ownPage, tick = -1, gen;
+    private string ownKey = "";
+    private bool ownLoading, ownMore;
+    private string? Error;
+
+    private IReadOnlyList<NewsSummaryDto> Shown
+    {
+        get
+        {
+            if (Filtered) return own ?? [];
+            var hero = NewsHome.HeroIds(Feed);
+            return Feed.Where(p => !hero.Contains(p.Id)).ToList();
+        }
+    }
+    private int Total => Filtered ? ownTotal : FeedTotal;
+    private int Loaded => Filtered ? own?.Count ?? 0 : Feed.Count;
+    private bool HasMore => Filtered ? own is not null && own.Count < ownTotal : FeedHasMore;
+    private bool LoadingMore => Filtered ? ownMore : FeedLoadingMore;
+    private bool Waiting => Filtered && own is null && Error is null;
+    private bool MoreComing => LoadingMore || HasMore;
+
+    private string Summary => Counts is null ? "" : $"{Counts.All} {(Counts.All == 1 ? "post" : "posts")} · {Counts.Unread} unread";
+
+    private int CountFor(string key)
+    {
+        if (Counts is null) return 0;
+        if (key.Length == 0) return UnreadOnly ? Counts.Unread : Counts.All;
+        return (UnreadOnly ? Counts.UnreadByType : Counts.ByType)?.GetValueOrDefault(key) ?? 0;
+    }
+
+    protected override async Task OnParametersSetAsync()
+    {
+        var key = $"{Cat}|{UnreadOnly}";
+        if (!Filtered) { own = null; ownKey = ""; Error = null; tick = RefreshTick; return; }
+        if (key == ownKey && tick == RefreshTick) return;
+        // Same filter, posts changed elsewhere: refresh in place (keep what is on screen); otherwise start over.
+        var inPlace = key == ownKey && own is not null;
+        ownKey = key; tick = RefreshTick;
+        await LoadOwnAsync(!inPlace, inPlace ? Math.Max(1, ownPage) : 1);
+    }
+
+    private async Task SetCat(string key)
+    {
+        await CatChanged.InvokeAsync(Cat == key ? "" : key);
+    }
+
+    private Task ToggleUnread() => UnreadOnlyChanged.InvokeAsync(!UnreadOnly);
+
+    private async Task Open(NewsSummaryDto p)
+    {
+        // The reader marks it read on the server; show that here too if the reader returns to this list.
+        if (own is not null && NewsHome.IsUnread(p)) { var i = own.FindIndex(x => x.Id == p.Id); if (i >= 0) own[i] = p with { IsRead = true }; }
+        await OnOpen.InvokeAsync(p.Id);
+    }
+
+    private async Task MoreAsync()
+    {
+        if (!Filtered) { await OnFeedMore.InvokeAsync(); return; }
+        if (ownLoading || !HasMore) return;
+        ownMore = true;
+        StateHasChanged();
+        await LoadOwnAsync(false, ownPage + 1);
+    }
+
+    /// Fetch filtered posts. reset: start at page 1 (spinner); otherwise append page `upTo`, or when `upTo` is the
+    /// page already shown (live refresh) re-read pages 1..upTo and swap them in without clearing the grid.
+    private async Task LoadOwnAsync(bool reset, int upTo = 1)
+    {
+        var my = ++gen;
+        ownLoading = true; Error = null;
+        if (reset) { own = null; ownPage = 0; }
+        var refresh = !reset && upTo == ownPage;
+        var fresh = new List<NewsSummaryDto>();
+        var seen = new HashSet<Guid>();
+        var total = ownTotal;
+        for (var p = refresh ? 1 : upTo; p <= upTo; p++)
+        {
+            var res = await Auth.GetAsync<PagedNewsResult<NewsSummaryDto>>($"/api/news?page={p}&pageSize=20{Query}");
+            if (my != gen) return;   // the filter changed while this was loading
+            if (res is null)
+            {
+                ownLoading = false; ownMore = false;
+                if (!refresh) Error = "Couldn't load these posts.";
+                StateHasChanged();
+                return;
+            }
+            total = res.TotalCount;
+            fresh.AddRange(res.Items.Where(i => seen.Add(i.Id)));
+        }
+        ownTotal = total;
+        if (refresh || own is null) own = fresh;
+        else own.AddRange(fresh.Where(f => own.All(o => o.Id != f.Id)));
+        ownPage = upTo;
+        ownLoading = false; ownMore = false;
+        StateHasChanged();
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        try { await JS.InvokeVoidAsync("ipop.icons"); } catch (Exception) { /* prerender / tests */ }
+    }
+
+    private string Query => (Cat.Length > 0 ? $"&type={Uri.EscapeDataString(Cat)}" : "") + (UnreadOnly ? "&view=unread" : "");
+}

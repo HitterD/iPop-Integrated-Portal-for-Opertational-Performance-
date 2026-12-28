@@ -66,7 +66,20 @@ public class ChatAttachments
         if (!_cache.Remove(key, out var r)) return;
         _lru.Remove(key);
         _bytes -= r.Size;
-        _ = js.InvokeVoidAsync("ipop.revokeBlob", r.Url);
+        SafeJsVoid("ipop.revokeBlob", r.Url);
+        if (key.StartsWith("t:", StringComparison.Ordinal))
+            SafeJsVoid("ipopVideoGallery.evictLazyVideo", key[2..]);
+    }
+
+    private void SafeJsVoid(string identifier, params object?[] args)
+    {
+        try
+        {
+            var vt = js.InvokeVoidAsync(identifier, args);
+            if (!vt.IsCompletedSuccessfully)
+                _ = vt.AsTask().ContinueWith(static t => _ = t.Exception, TaskContinuationOptions.OnlyOnFaulted);
+        }
+        catch { }
     }
 
     /// Revokes least-recently-used blobs until the cache fits the budget. An <img> that already
@@ -126,6 +139,22 @@ public class ChatAttachments
         var task = FetchAsync(key, id, thumb);
         _inFlight[key] = task;
         return task;
+    }
+
+    /// Registers an already-created object URL (e.g. from lazy video poster extraction) in the LRU cache.
+    public void PutCached(Guid id, bool thumb, string blobUrl, string contentType, long size)
+    {
+        if (string.IsNullOrEmpty(blobUrl)) return;
+        var key = Key(id, thumb);
+        if (_cache.TryGetValue(key, out var existing))
+        {
+            if (existing.Url == blobUrl) { Touch(key); return; }
+            Drop(key);
+        }
+        _cache[key] = new BlobRef(blobUrl, contentType, Math.Max(size, 0));
+        _bytes += Math.Max(size, 0);
+        Touch(key);
+        Trim();
     }
 
     /// Clears the cached failure for an attachment so the next GetAsync refetches it.
@@ -205,14 +234,15 @@ public class ChatAttachments
     public void ReleaseAll()
     {
         foreach (var r in _cache.Values)
-            _ = js.InvokeVoidAsync("ipop.revokeBlob", r.Url);
+            SafeJsVoid("ipop.revokeBlob", r.Url);
         _cache.Clear();
         _lru.Clear();
         _bytes = 0;
         _inFlight.Clear();
+        SafeJsVoid("ipopVideoGallery.clearLazyCache");
     }
 
-    private sealed class BlobResult
+    public sealed class BlobResult
     {
         public string? Url { get; set; }
         public string? Type { get; set; }
@@ -282,6 +312,11 @@ public class ChatAttachments
             ".mov" => "video/quicktime",
             ".avi" => "video/x-msvideo",
             ".mkv" => "video/x-matroska",
+            ".wmv" => "video/x-ms-wmv",
+            ".flv" => "video/x-flv",
+            ".3gp" => "video/3gpp",
+            ".mpeg" or ".mpg" => "video/mpeg",
+            ".ogv" => "video/ogg",
             ".zip" => "application/zip",
             ".rar" => "application/vnd.rar",
             ".7z" => "application/x-7z-compressed",
@@ -326,6 +361,19 @@ public class ChatAttachments
 
     /// True when the attachment renders as a picture directly in the message bubble.
     public static bool IsImage(AttachmentDto att) => Kind(att) == AttachmentKind.Image;
+
+    /// True when the attachment is visual media (playable/viewable photo or video tile).
+    public static bool IsVisualMedia(AttachmentDto att) => Kind(att) is AttachmentKind.Image or AttachmentKind.Video;
+
+    public static string FormatDuration(double? seconds)
+    {
+        if (seconds is not { } s || !double.IsFinite(s) || s < 0) return "";
+        var total = (int)Math.Floor(s);
+        var h = total / 3600;
+        var m = (total % 3600) / 60;
+        var rem = total % 60;
+        return h > 0 ? $"{h}:{m:D2}:{rem:D2}" : $"{m}:{rem:D2}";
+    }
 
     /// True when the viewer can show the file's contents rather than only offering a download.
     public static bool CanPreview(AttachmentDto att) => Kind(att) is

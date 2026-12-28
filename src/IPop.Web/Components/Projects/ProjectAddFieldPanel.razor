@@ -1,0 +1,138 @@
+@using IPop.Application.Projects
+@inject IJSRuntime JS
+
+@* "Add column" (custom field) for the Table: a type list on the left, the details of the chosen type on the right
+   (docs: mockups/ipop-projects-monday/b-table.html, section 2). Label options carry a name and a palette colour.
+   The page owns the request; this only collects it. *@
+<div class="pv2-addcol" role="dialog" aria-label="Add column">
+    <div class="pv2-ac-types" role="listbox" aria-label="Column type">
+        <div class="pv2-ac-h">Add column</div>
+        @foreach (var t in Types)
+        {
+            <button type="button" role="option" class="pv2-ac-type @(type == t.Key ? "on" : "")" aria-selected="@(type == t.Key ? "true" : "false")" @onclick="() => Pick(t.Key)">
+                <i data-lucide="@t.Icon"></i>
+                <span><b>@t.Name@if (t.Badge is not null) { <em>@t.Badge</em> }</b><small>@t.Hint</small></span>
+            </button>
+        }
+        @foreach (var later in new[] { ("sigma", "Formula"), ("paperclip", "File") })
+        {
+            <div class="pv2-ac-type later" aria-disabled="true"><i data-lucide="@later.Item1"></i><span><b>@later.Item2</b><small>Later</small></span></div>
+        }
+    </div>
+    <div class="pv2-ac-form">
+        <div class="pv2-ac-h">@(type == "Label" ? "Label column" : TypeName + " column")</div>
+        <div class="project-field-presets">
+            <button type="button" @onclick='() => Preset("Cost", "Number")'>Cost · Rp</button>
+            <button type="button" @onclick='() => Preset("Location", "Text")'>Location · Text</button>
+            <button type="button" @onclick='() => Preset("Vendor", "Label")'>Vendor · Label</button>
+        </div>
+        <label class="pv2-ac-l" for="pv2-ac-name">Name</label>
+        <input id="pv2-ac-name" aria-label="Field name" maxlength="100" placeholder="Field name" @bind="name" @bind:event="oninput" @onkeydown="OnNameKey" />
+        @if (type == "Label")
+        {
+            <div class="pv2-ac-l">Options</div>
+            @for (var i = 0; i < options.Count; i++)
+            {
+                var at = i; var o = options[i];
+                <div class="pv2-ac-opt" draggable="true" @key="o" @ondragstart="() => dragFrom = at" @ondragover:preventDefault @ondrop="() => Drop(at)">
+                    <span class="pv2-ac-grip" aria-hidden="true"><i data-lucide="grip-vertical"></i></span>
+                    <button type="button" class="pv2-ac-sw" style="background:@o.Color" aria-label="Colour of option @(at + 1)" aria-expanded="@(paletteAt == at ? "true" : "false")" @onclick="() => paletteAt = paletteAt == at ? null : at"></button>
+                    <input aria-label="Option @(at + 1) name" maxlength="100" placeholder="Option name" value="@o.Name" @oninput="e => o.Name = e.Value?.ToString() ?? string.Empty" />
+                    <button type="button" class="pv2-ac-x" aria-label="Remove option @(at + 1)" disabled="@(options.Count <= 1)" @onclick="() => Remove(at)"><i data-lucide="x"></i></button>
+                    @if (paletteAt == at)
+                    {
+                        <div class="pv2-ac-pal" role="group" aria-label="Option colour">
+                            @foreach (var c in ProjectStatusUi.Palette)
+                            {
+                                <button type="button" style="background:@c" class="@(string.Equals(c, o.Color, StringComparison.OrdinalIgnoreCase) ? "on" : "")" aria-label="Colour @c" @onclick="() => { o.Color = c; paletteAt = null; }"></button>
+                            }
+                        </div>
+                    }
+                </div>
+            }
+            <button type="button" class="pv2-ac-add" disabled="@(options.Count >= 50)" @onclick="AddOption"><i data-lucide="plus"></i>Add option</button>
+        }
+        else if (type == "Checkbox") { <p class="pv2-ac-note">A tick box on every task. Ticked shows a check mark; empty is no.</p> }
+        else if (type == "Number") { <p class="pv2-ac-note">Numbers are summed at the bottom of each group.</p> }
+        <div class="pv2-ac-actions">
+            <button type="button" class="pv2-ac-go" disabled="@(!CanSubmit)" @onclick="Submit">Add column</button>
+            <button type="button" class="pv2-ac-cancel" @onclick="() => OnClose.InvokeAsync()">Cancel</button>
+        </div>
+    </div>
+</div>
+
+@code {
+    [Parameter] public EventCallback<CreateProjectFieldRequest> OnCreate { get; set; }
+    [Parameter] public EventCallback OnClose { get; set; }
+
+    private sealed class Opt { public string Name { get; set; } = ""; public string Color { get; set; } = ""; }
+    private sealed record FieldType(string Key, string Name, string Hint, string Icon, string? Badge = null);
+    private static readonly FieldType[] Types =
+    [
+        new("Text", "Text", "Short text", "type"), new("Number", "Number", "Sum per group", "hash"),
+        new("Label", "Label", "Coloured options", "tag"), new("Date", "Date", "A day", "calendar"),
+        new("Person", "People", "Project members", "user"), new("Checkbox", "Checkbox", "Yes / no", "square-check", "new"),
+        new("Link", "Link", "URL or file path", "link"),
+    ];
+
+    private string type = "Text";
+    private string name = "";
+    private readonly List<Opt> options = [];
+    private int? paletteAt, dragFrom;
+
+    private string TypeName => Types.FirstOrDefault(t => t.Key == type)?.Name ?? type;
+    private bool CanSubmit => name.Trim().Length > 0 && (type != "Label" || (options.Any(o => o.Name.Trim().Length > 0) && options.All(o => o.Name.Trim().Length > 0)));
+
+    protected override void OnInitialized() => Pick("Text");
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        try { await JS.InvokeVoidAsync("ipop.icons"); } catch (JSDisconnectedException) { }
+    }
+
+    private void Pick(string key)
+    {
+        type = key;
+        paletteAt = null;
+        if (key == "Label" && options.Count == 0) { AddOption(); AddOption(); }
+    }
+
+    private void Preset(string presetName, string presetType)
+    {
+        name = presetName;
+        Pick(presetType);
+    }
+
+    private void AddOption()
+    {
+        var used = options.Select(o => o.Color).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        options.Add(new Opt { Color = ProjectStatusUi.Palette.FirstOrDefault(c => !used.Contains(c)) ?? ProjectStatusUi.Palette[options.Count % ProjectStatusUi.Palette.Length] });
+    }
+
+    private void Remove(int at) { if (options.Count > 1) { options.RemoveAt(at); paletteAt = null; } }
+
+    private void Drop(int to)
+    {
+        if (dragFrom is not { } from || from == to) { dragFrom = null; return; }
+        var item = options[from];
+        options.RemoveAt(from);
+        options.Insert(to, item);
+        dragFrom = null;
+        paletteAt = null;
+    }
+
+    private async Task OnNameKey(KeyboardEventArgs e)
+    {
+        if (e.Key == "Enter" && CanSubmit) await Submit();
+        else if (e.Key == "Escape") await OnClose.InvokeAsync();
+    }
+
+    private async Task Submit()
+    {
+        if (!CanSubmit) return;
+        var label = type == "Label";
+        await OnCreate.InvokeAsync(new CreateProjectFieldRequest(name.Trim(), type,
+            label ? options.Select(o => o.Name.Trim()).ToList() : null,
+            label ? options.Select(o => o.Color).ToList() : null));
+    }
+}

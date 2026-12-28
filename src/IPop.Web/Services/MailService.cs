@@ -21,7 +21,7 @@ public sealed class MailService(AuthState Auth, HttpClient http)
     };
 
     public Task<MailPaged<MailSummary>?> GetFolderAsync(MailFolder folder, int page, int pageSize, string? q = null, bool? starredOnly = null, bool? unreadOnly = null, string? label = null,
-        DateTime? dateFrom = null, DateTime? dateTo = null, bool? hasAttachment = null, CancellationToken ct = default)
+        DateTime? dateFrom = null, DateTime? dateTo = null, bool? hasAttachment = null, string? after = null, CancellationToken ct = default, string? tag = null)
     {
         var url = $"/api/mail/folders/{F(folder)}?page={page}&pageSize={pageSize}";
         if (!string.IsNullOrWhiteSpace(q)) url += $"&q={Uri.EscapeDataString(q)}";
@@ -31,6 +31,8 @@ public sealed class MailService(AuthState Auth, HttpClient http)
         if (dateFrom is not null) url += $"&dateFrom={dateFrom.Value:yyyy-MM-dd}";
         if (dateTo is not null) url += $"&dateTo={dateTo.Value:yyyy-MM-dd}";
         if (hasAttachment == true) url += "&hasAttachment=true";
+        if (!string.IsNullOrEmpty(after)) url += $"&after={Uri.EscapeDataString(after)}";
+        if (!string.IsNullOrWhiteSpace(tag)) url += $"&tag={Uri.EscapeDataString(tag)}";
         return Auth.GetAsync<MailPaged<MailSummary>>(url, ct);
     }
 
@@ -183,7 +185,7 @@ public sealed class MailService(AuthState Auth, HttpClient http)
         catch { /* fall through to the status-based message */ }
         return (int)resp.StatusCode switch
         {
-            413 => "The upload is too large. Attach at most 5 files of 500 MB each.",
+            413 => "The upload is too large. Each file can be up to 500 MB; send fewer files at a time.",
             401 or 403 => "You don't have permission to attach files.",
             _ => $"Upload failed ({(int)resp.StatusCode}).",
         };

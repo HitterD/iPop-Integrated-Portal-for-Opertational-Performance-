@@ -215,6 +215,9 @@ public class AdminMeetingRoomsTests
                 return new(HttpStatusCode.OK) { Content = JsonContent.Create(new[] {
                     new MeetingRoomDto("arabika", "Arabika", 20, true, true,
                         Enumerable.Range(0, 6).Select(i => new MeetingRoomPerson(Guid.NewGuid(), $"Person {i}", false, false)).ToList(), null, null, null) }) };
+            // Calls clarity §4: the Seats and facilities section reads its own list (AdminRoomDetails, CallsClarityTests).
+            if (req.Method == HttpMethod.Get && path == "/api/admin/meeting-rooms/details")
+                return new(HttpStatusCode.OK) { Content = JsonContent.Create(Array.Empty<RoomDetailsDto>()) };
             Writes.Add((req.Method.Method, path, req.Content is null ? "" : await req.Content.ReadAsStringAsync(ct)));
             if (ThrowOnWrite) throw new HttpRequestException("Test network failure");
             return new(WriteStatus);

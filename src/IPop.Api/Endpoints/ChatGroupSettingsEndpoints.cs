@@ -11,7 +11,7 @@ public static class ChatGroupSettingsEndpoints
 {
     public static IEndpointRouteBuilder MapChatGroupSettings(this IEndpointRouteBuilder app)
     {
-        var g = app.MapGroup("/api/chat").RequireAuthorization().RequirePermission("chat.read");
+        var g = app.MapGroup("/api/chat").RequireAuthorization().RequirePermission("chat.read").AddEndpointFilter<ChatNikFilter>();
 
         // PUT /api/chat/rooms/{roomId}/mention-all — { "allowed": bool }, owner/admin only.
         // Whether ordinary members may use @all in this group (default on). Owners/admins always may.

@@ -38,6 +38,11 @@ public static class NotifierUpdatePolicy
         catch (System.Text.Json.JsonException) { return null; }
     }
 
+    /// The server is asked "am I in a call?" only when the answer can change what happens now (this ran every minute
+    /// for as long as a downloaded update waited). Not asked = unknown, which never asks or installs.
+    public static async Task<bool?> CallStatusIfNeededAsync(Step stepIfFree, Func<Task<bool?>> probe) =>
+        stepIfFree == Step.Wait ? null : await probe();
+
     /// Final safety gate for ALL install paths, including Update now and mandatory updates.
     /// Probe calls afresh, then check local remote activity after the awaited probe, immediately before apply.
     public static async Task<InstallResult> TryInstallAsync(Func<Task<bool?>> inCall, Func<bool> remoteBusy, Action apply)

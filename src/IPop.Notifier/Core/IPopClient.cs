@@ -22,6 +22,17 @@ public sealed class IPopClient
     private DateTime accessExpires;
 
     public SessionStore.Session? Session { get; private set; }
+    private Guid? userId;
+    /// My user id from the access token (kept across renewals; null signed out or before the first token). Popups use it,
+    /// next to the NIK, to tell my own messages from other people's: the server may stop sending NIKs.
+    public Guid? UserId
+    {
+        get
+        {
+            if (Session is null) return userId = null;
+            return TokenUser.IdOf(access) is { } id ? userId = id : userId;
+        }
+    }
     public long Generation { get; private set; }
     public Func<Task>? BeforeSessionChanged { get; set; }
     public Func<string, string?, Task<bool>>? ConfirmAccountSwitch { get; set; }

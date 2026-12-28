@@ -1,0 +1,23 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+
+  <!-- Test-only host: the REAL search and People endpoints over a seeded SQLite database, signed in as an ordinary user.
+       Browser tests (tests/chat-people-search.browser.cjs) forward /api/search/* and /api/chat/people here, so the
+       module keys, paging and JSON the Web app gets are the real ones, not a mock. Not part of the product build. -->
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <IsPackable>false</IsPackable>
+    <NoWarn>$(NoWarn);MSB3277;NU1903</NoWarn>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.EntityFrameworkCore.Sqlite" Version="10.0.12" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\IPop.Api\IPop.Api.csproj" />
+    <ProjectReference Include="..\..\src\IPop.Infrastructure\IPop.Infrastructure.csproj" />
+  </ItemGroup>
+
+</Project>

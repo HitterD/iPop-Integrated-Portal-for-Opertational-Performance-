@@ -1,0 +1,86 @@
+@using IPop.Web.Services
+
+@* The attachment chips of a composer (inline reply and full editor). A chip of a file that is attached opens the viewer
+   (image / PDF / video / text there, other types download); one that is still uploading shows its own progress; one that
+   failed shows why, with a summary and "Remove failed". *@
+@if (Failed > 0)
+{
+    <div class="mac-sum" role="alert">
+        <i data-lucide="alert-circle"></i>
+        <span>@Failed not attached · max @MailUploadBridge.MaxFiles files, 500 MB each, no folders</span>
+        <button type="button" @onclick="OnRemoveFailed">Remove failed</button>
+    </div>
+}
+@if (Forwarded.Count + Files.Count + InFlight.Count > 0)
+{
+    <div class="mac-list">
+        @foreach (var a in Forwarded)
+        {
+            var k = MailAttachmentKinds.KindOf(a);
+            <span class="mac fwd" title="From the original message">
+                <span class="mac-th" style="background:@MailAttachmentKinds.Accent(k)">@MailAttachmentKinds.Ext(a.FileName)</span>
+                <span class="mac-tx"><span class="mac-n">@a.FileName</span><span class="mac-s">@MailAttachmentKinds.HumanSize(a.FileSize) · original</span></span>
+                <button type="button" class="mac-x" title="Don't forward this file" aria-label="@($"Remove {a.FileName}")" @onclick="() => OnRemoveForwarded.InvokeAsync(a)"><i data-lucide="x"></i></button>
+            </span>
+        }
+        @for (var i = 0; i < Files.Count; i++)
+        {
+            var a = Files[i];
+            var idx = i;
+            var k = MailAttachmentKinds.KindOf(a);
+            <span class="mac @(JustAdded.Contains(a.Id) ? "mc-just-added" : "")">
+                <button type="button" class="mac-main" title="@(MailAttachmentKinds.CanPreview(k) ? $"Preview {a.FileName}" : $"Download {a.FileName}")" @onclick="() => viewer?.OpenAsync(Files, a)">
+                    <span class="mac-th" style="background:@MailAttachmentKinds.Accent(k)">@MailAttachmentKinds.Ext(a.FileName)</span>
+                    <span class="mac-tx"><span class="mac-n">@a.FileName</span><span class="mac-s">@MailAttachmentKinds.HumanSize(a.FileSize)</span></span>
+                </button>
+                @if (AllowMove && Files.Count > 1)
+                {
+                    <button type="button" class="mac-mv" title="Move earlier" aria-label="Move earlier" disabled="@(idx == 0)" @onclick="() => OnMove.InvokeAsync((a, -1))"><i data-lucide="chevron-left"></i></button>
+                    <button type="button" class="mac-mv" title="Move later" aria-label="Move later" disabled="@(idx == Files.Count - 1)" @onclick="() => OnMove.InvokeAsync((a, 1))"><i data-lucide="chevron-right"></i></button>
+                }
+                <button type="button" class="mac-x" title="Remove attachment" aria-label="@($"Remove {a.FileName}")" @onclick="() => OnRemoveFile.InvokeAsync(a)"><i data-lucide="x"></i></button>
+            </span>
+        }
+        @foreach (var u in InFlight)
+        {
+            var failed = u.State == MailUploadState.Failed;
+            <span class="mac @(failed ? "err" : "up")" title="@(failed ? $"{u.Name}: {u.Error}" : u.Name)">
+                <span class="mac-th" style="@(failed ? null : "background:#8e8e93")">@(failed ? "!" : MailAttachmentKinds.Ext(u.Name))</span>
+                <span class="mac-tx">
+                    <span class="mac-n">@u.Name</span>
+                    <span class="mac-s">@(failed ? u.Error : $"Uploading {u.Percent}% · {MailAttachmentKinds.HumanSize(u.Size)}")</span>
+                </span>
+                @if (failed)
+                {
+                    <button type="button" class="mac-x" title="Dismiss" aria-label="@($"Dismiss {u.Name}")" @onclick="() => OnRemoveItem.InvokeAsync(u)"><i data-lucide="x"></i></button>
+                }
+                else
+                {
+                    <span class="mac-bar"><i style="width:@(u.Percent)%"></i></span>
+                }
+            </span>
+        }
+    </div>
+}
+@if (Files.Count > 0) { <MailAttachmentPreview @ref="viewer" /> }
+
+@code {
+    [Parameter] public IReadOnlyList<MailAttachment> Files { get; set; } = [];
+    [Parameter] public IReadOnlyList<MailAttachment> Forwarded { get; set; } = [];
+    /// Uploading and failed files (a file that is attached is in Files).
+    [Parameter] public IReadOnlyList<MailUploadItem> InFlight { get; set; } = [];
+    [Parameter] public ISet<Guid> JustAdded { get; set; } = new HashSet<Guid>();
+    [Parameter] public bool AllowMove { get; set; }
+    [Parameter] public EventCallback<MailAttachment> OnRemoveFile { get; set; }
+    [Parameter] public EventCallback<MailAttachment> OnRemoveForwarded { get; set; }
+    [Parameter] public EventCallback<MailUploadItem> OnRemoveItem { get; set; }
+    [Parameter] public EventCallback OnRemoveFailed { get; set; }
+    [Parameter] public EventCallback<(MailAttachment File, int Delta)> OnMove { get; set; }
+
+    [Inject] private IJSRuntime JS { get; set; } = default!;
+
+    private MailAttachmentPreview? viewer;
+    private int Failed => InFlight.Count(u => u.State == MailUploadState.Failed);
+
+    protected override Task OnAfterRenderAsync(bool firstRender) => JS.InvokeVoidAsync("ipop.icons").AsTask();
+}

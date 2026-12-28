@@ -168,6 +168,21 @@
   function fmt(d) { return d.toLocaleDateString('en-US', { weekday: 'short', day: 'numeric', month: 'short' }).replace(',', ''); }
   function addDays(iso, n) { const p = iso.split('-').map(Number); return new Date(p[0], p[1] - 1, p[2] + n); }
   const q = (root, sel, id) => id ? root.querySelector(sel.replace('#', CSS.escape(id))) : null;
+  // ---- Unscheduled -> timeline (Theme C): a row of the Unscheduled section is dragged onto the grid. The ghost bar and the
+  // tooltip show the dates it would get (its span = data-days working days, weekends and holidays skipped like the server
+  // does); only the day column under the pointer goes to C# on drop. ----
+  const pad2 = n => (n < 10 ? '0' : '') + n;
+  const isoOf = d => d.getFullYear() + '-' + pad2(d.getMonth() + 1) + '-' + pad2(d.getDate());
+  const isWork = (d, H) => d.getDay() !== 0 && d.getDay() !== 6 && !H.has(isoOf(d));
+  function workSpan(day, n, H) {
+    const a = new Date(day.getFullYear(), day.getMonth(), day.getDate());
+    while (!isWork(a, H)) a.setDate(a.getDate() + 1);
+    const b = new Date(a);
+    for (let left = n - 1; left > 0;) { b.setDate(b.getDate() + 1); if (isWork(b, H)) left--; }
+    return [a, b];
+  }
+  const dayGap = (a, b) => Math.round((Date.UTC(b.getFullYear(), b.getMonth(), b.getDate()) - Date.UTC(a.getFullYear(), a.getMonth(), a.getDate())) / 864e5);
+
   function clearHl(root) {
     root.querySelectorAll('.pv2g-bar.hl-b, .pv2g-ms.hl-b').forEach(b => b.classList.remove('hl-b'));
     root.querySelectorAll('.pv2g-row.hl').forEach(r => r.classList.remove('hl'));
@@ -181,8 +196,91 @@
     const ro = () => root.dataset.ro === '1';
     const label = b => (b.getAttribute('aria-label') || '').split(',')[0];
 
+    // -- Unscheduled row drag --
+    const unGeom = e => {
+      const wrap = root.querySelector('.pv2g-wrap'), left = root.querySelector('.pv2g-left'), body = root.querySelector('.pv2g-bodyx');
+      if (!wrap || !left || !body) return null;
+      const w = wrap.getBoundingClientRect(), l = left.getBoundingClientRect(), b = body.getBoundingClientRect();
+      return { wrap, w, l, b, over: e.clientX > l.right && e.clientX < w.right && e.clientY > w.top && e.clientY < w.bottom };
+    };
+    const unEsc = e => { if (e.key === 'Escape' && s.un) { e.stopPropagation(); unEnd(); } };
+    const unEnd = () => {
+      const u = s.un; if (!u) return;
+      s.un = null;
+      document.removeEventListener('keydown', unEsc, true);
+      cancelAnimationFrame(u.raf);
+      if (u.ghost) u.ghost.remove();
+      root.classList.remove('pv2g-dragging-un', 'pv2g-drop-ok');
+      u.row.classList.remove('dragging');
+      hideTip(root);
+    };
+    const unPaint = e => {
+      const u = s.un, g = unGeom(e);
+      if (!u || !g) return;
+      u.over = g.over;
+      root.classList.toggle('pv2g-drop-ok', g.over);
+      const origin = (root.querySelector('.pv2g-wrap') || {}).dataset.origin;
+      if (!origin || !g.over) { if (u.ghost) u.ghost.style.opacity = g.over ? '' : '.35'; if (!g.over) hideTip(root); return; }
+      u.day = Math.max(0, Math.floor((e.clientX - g.b.left) / px()));
+      const [a, z] = workSpan(addDays(origin, u.day), u.days, new Set((root.dataset.hol || '').split(',').filter(Boolean)));
+      if (!u.ghost) {
+        u.ghost = document.createElement('div'); u.ghost.className = 'pv2g-ghost';
+        root.querySelector('.pv2g-bodyx').appendChild(u.ghost);
+      }
+      const od = addDays(origin, 0);
+      u.ghost.style.cssText = 'left:' + dayGap(od, a) * px() + 'px;width:' + (dayGap(a, z) + 1) * px() + 'px;top:' + (u.row.getBoundingClientRect().top - g.b.top + 8) + 'px;background:' + u.color;
+      showTip(root, null, e, '<b>' + esc(u.title) + '</b><span>' + esc(fmt(a)) + ' – ' + esc(fmt(z)) + ' · ' + u.days + ' day' + (u.days === 1 ? '' : 's') + '</span>');
+    };
+    const unScroll = () => {
+      const u = s.un; if (!u || !u.last) return;
+      const g = unGeom(u.last);
+      if (g) {
+        const edge = 40;
+        const dx = u.last.clientX > g.w.right - edge ? 14 : (u.last.clientX < g.l.right + edge && u.last.clientX > g.l.right ? -14 : 0);
+        if (dx && u.last.clientY > g.w.top && u.last.clientY < g.w.bottom) { g.wrap.scrollLeft += dx; unPaint(u.last); }
+      }
+      u.raf = requestAnimationFrame(unScroll);
+    };
+    const unDown = e => {
+      if (e.button !== 0 || ro()) return false;
+      const row = e.target.closest && e.target.closest('.pv2g-row.un.can');
+      if (!row || !root.contains(row)) return false;
+      const dot = row.querySelector('.pv2g-dot');
+      s.un = { row, id: row.dataset.un, title: row.dataset.title || '', days: parseInt(row.dataset.days, 10) || 3, x0: e.clientX, y0: e.clientY, moved: false, pid: e.pointerId, ghost: null, over: false, day: 0, last: null, raf: 0,
+        color: (dot && dot.style.background) || 'var(--accent)' };
+      return true;
+    };
+    const unMove = e => {
+      const u = s.un;
+      if (!u.moved) {
+        if (Math.abs(e.clientX - u.x0) < 4 && Math.abs(e.clientY - u.y0) < 4) return;
+        u.moved = true;
+        try { u.row.setPointerCapture(u.pid); } catch (_) { }
+        u.row.classList.add('dragging');
+        root.classList.add('pv2g-dragging-un');
+        document.addEventListener('keydown', unEsc, true);
+        u.raf = requestAnimationFrame(unScroll);
+      }
+      u.last = e;
+      unPaint(e);
+    };
+    const unUp = e => {
+      const u = s.un;
+      const ok = u.moved && u.over && e.type === 'pointerup';
+      const id = u.id, day = u.day, moved = u.moved, row = u.row;
+      unEnd();
+      if (moved) {
+        // The drop is not a click on the task name.
+        const stop = ev => { ev.stopPropagation(); ev.preventDefault(); };
+        row.addEventListener('click', stop, { capture: true, once: true });
+        setTimeout(() => row.removeEventListener('click', stop, true), 0);
+      }
+      if (ok) dotnet.invokeMethodAsync('OnUnscheduledDropped', id, day).catch(() => { });
+    };
+
     const down = e => {
       if (e.button !== 0) return;
+      if (unDown(e)) return;
       const b = e.target.closest('.pv2g-bar, .pv2g-ms');
       if (!b || !root.contains(b)) return;
       const handle = e.target.closest('.pv2g-hand'), rs = e.target.closest('.pv2g-rs');
@@ -194,6 +292,7 @@
       e.preventDefault();
     };
     const move = e => {
+      if (s.un) { unMove(e); return; }
       const d = s.drag;
       if (!d) {
         const b = e.target.closest && e.target.closest('.pv2g-bar, .pv2g-ms');
@@ -229,6 +328,7 @@
       }
     };
     const up = e => {
+      if (s.un) { unUp(e); return; }
       const d = s.drag;
       if (!d) return;
       s.drag = null;
@@ -306,6 +406,7 @@
     root.addEventListener('mouseleave', leave);
     root.addEventListener('keydown', key);
     s.off = () => {
+      unEnd();
       root.removeEventListener('pointerdown', down); root.removeEventListener('pointermove', move);
       root.removeEventListener('pointerup', up); root.removeEventListener('pointercancel', up);
       root.removeEventListener('mouseover', over); root.removeEventListener('mouseleave', leave);
@@ -317,6 +418,8 @@
   Object.assign(window.ipopPv2, {
     ganttInit(root, dotnet) { if (root) init(root, dotnet); },
     ganttDispose(root) { const s = root && st.get(root); if (s) { s.off(); st.delete(root); } },
+    // Phone Timeline (Components/Phone/Projects/TimelinePhone.razor): scroll its time grid sideways.
+    scrollToX(el, x, smooth) { if (el) el.scrollTo({ left: Math.max(0, x), behavior: smooth && !reduced() ? 'smooth' : 'auto' }); },
     ganttScrollTo(root, x, smooth) {
       const w = root && root.querySelector('.pv2g-wrap');
       if (w) w.scrollTo({ left: Math.max(0, x), behavior: smooth && !reduced() ? 'smooth' : 'auto' });
@@ -358,6 +461,7 @@
       panelHandler = e => {
         if (e.defaultPrevented || !document.getElementById('pv2-panel')) return;
         if (e.key !== 'Escape' && e.key !== 'ArrowUp' && e.key !== 'ArrowDown') return;
+        if (e.target.closest && e.target.closest('.cl-edit, .cl-menu')) return;   // a checklist item being edited or its move menu: Esc only closes that
         // Date picker and AppSelect popups own their arrow keys and Esc (Esc closes the popup, not the panel).
         if (document.querySelector(OVERLAYS) || document.querySelector('.pv2-stpop, .pv2p-deppop, .quick-assign-popover, .plist-menu, .dp-pop, .app-select-pop.on')) return;
         if (e.key !== 'Escape' && typing(e.target)) return;
@@ -377,6 +481,7 @@
       pageHandler = e => {
         if (e.defaultPrevented || !document.getElementById('tdp')) return;
         if (e.key !== 'Escape' && e.key !== 'ArrowUp' && e.key !== 'ArrowDown') return;
+        if (e.target.closest && e.target.closest('.cl-edit, .cl-menu')) return;   // a checklist item being edited or its move menu: Esc only closes that
         if (e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
         if (document.querySelector('.proj-modal, .pv2-scrim, .rep-scrim, .evidence-modal-backdrop, .confirm-center, .confirm-backdrop, .modal-backdrop, .av-backdrop, .attachment-viewer, .nas-picker'))
           return;
@@ -470,48 +575,7 @@
     },
   });
 
-  // ---- Table field-column resize: pointer capture on the handle, widths live in a CSS variable while dragging,
-  // C# only hears the final width (one call per drop), so moving the mouse never renders the table. ----
-  const colSt = new WeakMap();
-  Object.assign(window.ipopPv2, {
-    colResize(root, dotNet) {
-      if (!root) return;
-      const old = colSt.get(root); if (old) old.off();
-      let d = null;
-      const down = e => {
-        const h = e.target.closest && e.target.closest('.plist-col-resize[data-fid]');
-        if (!h || !root.contains(h) || e.button !== 0) return;
-        const head = h.closest('.pv2-field-heading');
-        d = { h, fid: h.dataset.fid, x0: e.clientX, w0: Math.round(head ? head.getBoundingClientRect().width : 140), w: null };
-        try { h.setPointerCapture(e.pointerId); } catch (_) { }
-        root.classList.add('is-resizing');
-        e.preventDefault();
-      };
-      const move = e => {
-        if (!d) return;
-        const w = Math.max(80, Math.min(480, Math.round(d.w0 + e.clientX - d.x0)));
-        if (w === d.w) return;
-        d.w = w;
-        root.style.setProperty('--pv2fw-' + d.fid, w + 'px');
-      };
-      const up = e => {
-        if (!d) return;
-        const x = d; d = null;
-        try { x.h.releasePointerCapture(e.pointerId); } catch (_) { }
-        root.classList.remove('is-resizing');
-        if (x.w == null || e.type === 'pointercancel') { root.style.removeProperty('--pv2fw-' + x.fid); return; }
-        // Keep the dragged width until .NET has rendered it inline, then drop the override.
-        dotNet.invokeMethodAsync('ColumnResized', x.fid, x.w)
-          .catch(() => { }).finally(() => root.style.removeProperty('--pv2fw-' + x.fid));
-      };
-      root.addEventListener('pointerdown', down);
-      root.addEventListener('pointermove', move);
-      root.addEventListener('pointerup', up);
-      root.addEventListener('pointercancel', up);
-      colSt.set(root, { off() { root.removeEventListener('pointerdown', down); root.removeEventListener('pointermove', move); root.removeEventListener('pointerup', up); root.removeEventListener('pointercancel', up); colSt.delete(root); } });
-    },
-    colResizeOff(root) { const s = root && colSt.get(root); if (s) s.off(); },
-  });
+  // Table column resize and move moved to js/projects-table-cols.js (theme B1).
 
   // ---- Stage 4 (web B): sliding knob for the page segmented controls (.pv2pg-seg) ----
   Object.assign(window.ipopPv2, {

@@ -34,6 +34,8 @@ public partial class BookingSheet : IDisposable
     [Parameter] public EventCallback<string> OnJoin { get; set; }
     /// Booked for later (one meeting or a series).
     [Parameter] public EventCallback<string> OnBooked { get; set; }
+    /// One room booked for later (not a series): the host shows its invitation instead of the toast.
+    [Parameter] public EventCallback<IPop.Web.Components.Calls.MeetingBookedDialog.Info> OnInvite { get; set; }
     /// Clock and zone for tests.
     [Parameter] public DateTime? Now { get; set; }
     [Parameter] public TimeZoneInfo? Zone { get; set; }
@@ -419,11 +421,12 @@ public partial class BookingSheet : IDisposable
         reminderMinutes = ReminderMinutes,
         recurrence = rule,
         overrides,
+        timeZone = Tz.Id,
     };
 
     private async Task UseNowAsync()
     {
-        var body = new { endAt = end, title = TitleOrDefault, attendeeNiks = people.Select(p => p.Key).ToList() };
+        var body = new { endAt = end, title = TitleOrDefault, attendeeNiks = people.Select(p => p.Key).ToList(), timeZone = Tz.Id };
         using var res = await SendAsync(HttpMethod.Post, $"/api/meeting-rooms/{Uri.EscapeDataString(key)}/use-now", body);
         if (res is null) { error = "The room couldn't be booked right now. Try again."; return; }
         if (res.IsSuccessStatusCode) { await OnJoin.InvokeAsync(key); return; }
@@ -449,8 +452,12 @@ public partial class BookingSheet : IDisposable
         if (res is null) { error = "The room couldn't be booked right now. Try again."; return; }
         if (res.IsSuccessStatusCode)
         {
-            Toasts.Show(RepeatRule is null ? $"{RoomName} is booked {DateLabel(start)}, {TimeText}." : $"{KeptCount} meetings booked.", ToastKind.Success);
+            // The room is booked whatever the answer says: without a meeting id there is only the toast.
+            var invite = RepeatRule is null && OnInvite.HasDelegate
+                ? await IPop.Web.Components.Calls.MeetingBookedDialog.ReadAsync(res, key, RoomName, TitleOrDefault, $"{Local(start).ToString("ddd d MMM", En)} · {TimeText}") : null;
+            if (invite is null) Toasts.Show(RepeatRule is null ? $"{RoomName} is booked {DateLabel(start)}, {TimeText}." : $"{KeptCount} meetings booked.", ToastKind.Success);
             await OnBooked.InvokeAsync(key);
+            if (invite is not null) await OnInvite.InvokeAsync(invite);
             return;
         }
         var err = await ReadErrorAsync(res);

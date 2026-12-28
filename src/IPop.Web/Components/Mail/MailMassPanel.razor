@@ -63,7 +63,7 @@ else if (rc is { } r)
                 @foreach (var p in list.Skip((pg - 1) * PageSize).Take(PageSize))
                 {
                     <div class="mm-row" role="listitem">
-                        <PersonAvatar Nik="@p.UserKey" Name="@MailReceiptView.TitleCase(p.Name)" Photo="@PhotoUrl(p.PhotoId)" Size="24" Decorative="true" />
+                        <PersonAvatar UserId="@MailReceiptView.UserId(p.UserKey)" Name="@MailReceiptView.TitleCase(p.Name)" Photo="@PhotoUrl(p.PhotoId)" Size="24" Decorative="true" />
                         <span class="nm">@MailReceiptView.TitleCase(p.Name)</span>
                         @if (p.SeenAt is { } at) { <small>Read @Stamp(at)</small> }
                         else if (!p.Delivered) { <small>Not delivered</small> }

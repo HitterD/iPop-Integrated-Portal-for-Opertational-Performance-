@@ -22,7 +22,8 @@ public sealed class NotificationGatewayService(
     ILogger<NotificationGatewayService> logger,
     INotificationRealtimeBroadcaster broadcaster,
     Push.PushQueue? push = null,
-    IPop.Application.Realtime.IRealtime? realtime = null) : INotificationGatewayService
+    IPop.Application.Realtime.IRealtime? realtime = null,
+    NotificationOptions? options = null) : INotificationGatewayService
 {
     private const int MaxAttempts = 3;
 
@@ -43,7 +44,11 @@ public sealed class NotificationGatewayService(
             client.AllowedEventTypes is null ? -1 : client.AllowedEventTypes.Split(',', StringSplitOptions.RemoveEmptyEntries).Length);
     }
 
-    public async Task<NotificationEnqueueResult> EnqueueAsync(Guid clientId, NotificationEnqueueRequest req, CancellationToken ct)
+    public Task<NotificationEnqueueResult> EnqueueAsync(Guid clientId, NotificationEnqueueRequest req, CancellationToken ct) =>
+        EnqueueAsync(clientId, req, null, ct);
+
+    /// <paramref name="meta"/> only comes from iPop's own modules: an outside client has no way to send it.
+    private async Task<NotificationEnqueueResult> EnqueueAsync(Guid clientId, NotificationEnqueueRequest req, NotificationMeta? meta, CancellationToken ct)
     {
         // ── Validation (before anything is written) ─────────────────────────────
         if (req.Priority is not ("high" or "normal" or "low"))
@@ -76,6 +81,13 @@ public sealed class NotificationGatewayService(
             return new NotificationEnqueueResult(true, null, null, existing.Id, existing.Status, count, existing.AcceptedAt);
         }
 
+        if (req.Target.All || ClassifyEventType(req.EventType) == "news")
+            recipients = await EverSignedInAsync(recipients, ct);
+
+        // An invitation is no longer open once the meeting is over.
+        if (req.EventType == "meeting.invited" && meta?.NeedsUntil is null && await MeetingEndAsync(meta?.TargetKey ?? NotificationTargetKey.Of(req.TargetUrl), ct) is { } end)
+            meta = (meta ?? new NotificationMeta()) with { NeedsUntil = end };
+
         // ── Author the request + deliveries (Accepted -> Queued -> Processing) ──
         var now = DateTime.UtcNow;
         var request = new NotificationRequest
@@ -85,11 +97,14 @@ public sealed class NotificationGatewayService(
             IdempotencyKey = req.IdempotencyKey,
             Priority = req.Priority,
             EventType = req.EventType,
-            Title = req.Title,
-            Body = req.Body,
+            // A quoted chat, mail or comment never brings a meeting link along. A passcode written for invitees stays here
+            // and is hidden on the way out (PasscodeMask).
+            Title = NotificationText.Title(MeetingLinkMask.Hide(req.Title)),
+            Body = MeetingLinkMask.Hide(req.Body),
             WebhookUrl = req.WebhookUrl,
-            TargetUrl = req.TargetUrl,
+            TargetUrl = OpenTarget.PathOrNull(req.TargetUrl),   // a click must stay inside iPop
             ActorUserId = req.ActorUserId,
+            TagMask = NotificationTags.MaskOf(meta?.Tags),
             TargetEmployeeNik = req.Target.EmployeeNik,
             TargetDepartmentId = req.Target.DepartmentId,
             TargetRole = req.Target.Role,
@@ -101,9 +116,13 @@ public sealed class NotificationGatewayService(
         };
         db.NotificationRequests.Add(request);
 
+        string? targetKey = null;
+        var notUrgent = NotificationTags.Has(request.TagMask, NotificationTag.Urgent) && req.ActorUserId is { } sender
+            ? (await db.NotificationSenderRules.AsNoTracking().Where(x => x.SenderId == sender && x.Rule == NotificationSenderRule.NotUrgent).Select(x => x.UserId).ToListAsync(ct)).ToHashSet()
+            : [];
         foreach (var userId in recipients)
         {
-            db.NotificationDeliveries.Add(new NotificationDelivery
+            var delivery = new NotificationDelivery
             {
                 Id = Guid.NewGuid(),
                 RequestId = request.Id,
@@ -112,7 +131,10 @@ public sealed class NotificationGatewayService(
                 AttemptCount = 0,
                 CreatedAt = now,
                 UpdatedAt = now,
-            });
+            };
+            NotificationFocus.Stamp(request, delivery, now, meta, notUrgent.Contains(userId));
+            targetKey = delivery.TargetKey;
+            db.NotificationDeliveries.Add(delivery);
         }
 
         try
@@ -133,11 +155,13 @@ public sealed class NotificationGatewayService(
             throw;
         }
 
+        await NotificationGroupActions.BringBackAsync(db, recipients, targetKey, request.Id, logger, ct);
+
         // ── Process in-line (v1 stub; v2 moves this to a worker) ────────────────
         request.Status = NotificationStatus.Processing;
         request.QueuedAt = now;
         request.UpdatedAt = now;
-        await ProcessDeliveriesAsync(request.Id, ct);
+        await ProcessDeliveriesAsync(request.Id, meta?.Silent == true, ct);
 
         return new NotificationEnqueueResult(
             true, null, null, request.Id, request.Status,
@@ -166,6 +190,7 @@ public sealed class NotificationGatewayService(
             .Where(d => d.UserId == userId &&
                         d.Status != NotificationStatus.Read &&
                         d.Status != NotificationStatus.Acknowledged &&
+                        d.DoneAt == null &&
                         (d.SnoozedUntil == null || d.SnoozedUntil <= now))
             .ToListAsync(ct);
         if (deliveries.Count == 0) return 0;
@@ -254,6 +279,20 @@ public sealed class NotificationGatewayService(
         CancellationToken ct = default)
         => PublishInternalCoreAsync(clientSlug, eventType, title, message, target, idempotencyKey, priority, targetUrl, actorUserId, ct);
 
+    public Task<NotificationEnqueueResult> PublishInternalAsync(
+        string clientSlug,
+        string eventType,
+        string title,
+        string message,
+        NotificationTarget target,
+        NotificationMeta meta,
+        Guid? actorUserId = null,
+        string? idempotencyKey = null,
+        string priority = "normal",
+        string? targetUrl = null,
+        CancellationToken ct = default)
+        => PublishInternalCoreAsync(clientSlug, eventType, title, message, target, idempotencyKey, priority, targetUrl, actorUserId, ct, meta);
+
     private async Task<NotificationEnqueueResult> PublishInternalCoreAsync(
         string clientSlug,
         string eventType,
@@ -264,7 +303,8 @@ public sealed class NotificationGatewayService(
         string priority,
         string? targetUrl,
         Guid? actorUserId,
-        CancellationToken ct)
+        CancellationToken ct,
+        NotificationMeta? meta = null)
     {
         var mod = string.IsNullOrWhiteSpace(clientSlug) ? "system" : clientSlug.Trim().ToLowerInvariant();
         var client = await db.NotificationGatewayClients.FirstOrDefaultAsync(c => c.ClientId == mod, ct);
@@ -274,7 +314,7 @@ public sealed class NotificationGatewayService(
             {
                 Id = Guid.NewGuid(),
                 ClientId = mod,
-                SecretHash = "internal-no-secret",
+                SecretHash = GatewayModules.InternalSecret,
                 AllowedIps = null,
                 AllowedEventTypes = "*",
                 RateLimitPerSecond = 0,
@@ -297,12 +337,21 @@ public sealed class NotificationGatewayService(
             TargetUrl: targetUrl,
             ActorUserId: actorUserId);
 
-        return await EnqueueAsync(client.Id, req, ct);
+        return await EnqueueAsync(client.Id, req, meta, ct);
     }
 
     // ── Internals ────────────────────────────────────────────────────────────────
 
-    private async Task ProcessDeliveriesAsync(Guid requestId, CancellationToken ct)
+    /// Invitations link to the meeting (Calls) or to the calendar event (Calendar).
+    private async Task<DateTime?> MeetingEndAsync(string? targetKey, CancellationToken ct) =>
+        targetKey?.Split(':', 2) is [var kind, var raw] && Guid.TryParse(raw, out var id) ? kind switch
+        {
+            "meeting" => await db.Meetings.AsNoTracking().Where(m => m.Id == id).Select(m => (DateTime?)m.EndAt).FirstOrDefaultAsync(ct),
+            "event" => await db.CalendarEvents.AsNoTracking().Where(e => e.Id == id).Select(e => (DateTime?)e.EndAt).FirstOrDefaultAsync(ct),
+            _ => null,
+        } : null;
+
+    private async Task ProcessDeliveriesAsync(Guid requestId, bool silent, CancellationToken ct)
     {
         var deliveries = await db.NotificationDeliveries.Where(d => d.RequestId == requestId).ToListAsync(ct);
         var now = DateTime.UtcNow;
@@ -321,7 +370,12 @@ public sealed class NotificationGatewayService(
             .Where(x => deliveryUsers.Contains(x.UserId) && x.LastSeenAt >= desktopSince)
             .Select(x => x.UserId).Distinct().ToListAsync(ct)).ToHashSet();
 
-        var silenced = new HashSet<Guid>(); // quiet hours / muted type: no Windows toast either
+        // No Windows toast for these either: INFO, a muted type, quiet hours, Important only…
+        var opts = options ?? NotificationOptions.Default;
+        var levels = deliveries.ToDictionary(d => d.UserId, d => d.Level);
+        var quiet = silent ? deliveryUsers.ToDictionary(u => u, _ => NotificationQuiet.Silent)
+            : await NotificationQuiet.ReasonsAsync(db, deliveryUsers, new QuietFacts(request.EventType, request.TargetUrl, request.Priority, request.TagMask, request.ActorUserId, levels.GetValueOrDefault), opts, now, ct);
+        var silenced = quiet.Keys.ToHashSet();
         foreach (var d in deliveries)
         {
             var lastSeen = userPresence.GetValueOrDefault(d.UserId);
@@ -334,39 +388,11 @@ public sealed class NotificationGatewayService(
             d.DeliveredAt = now;
             d.UpdatedAt = now;
 
-            // Fase 4: cek preferensi jam senyap & jenis yang dibisukan
-            var pref = await db.NotificationPreferences.AsNoTracking()
-                .FirstOrDefaultAsync(p => p.UserId == d.UserId, ct);
-            if (pref is not null)
+            if (quiet.TryGetValue(d.UserId, out var why))
             {
-                if (pref.QuietHoursEnabled)
-                {
-                    var user = await db.Users.AsNoTracking().FirstOrDefaultAsync(u => u.Id == d.UserId, ct);
-                    var timeZoneId = user?.TimeZoneId ?? "SE Asia Standard Time";
-                    var userTimeZone = TimeZoneInfo.FindSystemTimeZoneById(timeZoneId);
-
-                    if (IsInQuietHours(pref, now, userTimeZone))
-                    {
-                        if (request.Priority != "high" || !pref.AllowImportant)
-                        {
-                            d.Channel = NotificationChannel.Push; // deferred — not shown as toast
-                            silenced.Add(d.UserId);
-                            logger.LogDebug("Notification deferred (quiet hours): user {UserId}, request {RequestId}", d.UserId, d.RequestId);
-                        }
-                    }
-                }
-
-                if (!string.IsNullOrWhiteSpace(pref.MutedTypes))
-                {
-                    var mod = ClassifyEventType(request.EventType);
-                    var muted = pref.MutedTypes.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
-                    if (IPop.Application.Notifications.NotificationCategory.IsMuted(muted, request.EventType, request.TargetUrl, mod))
-                    {
-                        d.Channel = NotificationChannel.Push; // suppressed from realtime SignalR toast
-                        silenced.Add(d.UserId);
-                        logger.LogDebug("Notification suppressed (muted type {Type}): user {UserId}, request {RequestId}", mod, d.UserId, d.RequestId);
-                    }
-                }
+                d.Channel = NotificationChannel.Push;   // not shown as a toast; the list and the bell have it
+                d.QuietReason = why;
+                logger.LogDebug("Notification quiet ({Reason}): user {UserId}, request {RequestId}", why, d.UserId, d.RequestId);
             }
 
             // v2: enqueue a real send job here; v1 stub marks delivered + logs.
@@ -374,13 +400,15 @@ public sealed class NotificationGatewayService(
                 d.Status, d.UserId, d.Channel, d.RequestId);
         }
 
-        await db.SaveChangesAsync(ct);
+        // Someone's copy can be deleted meanwhile (removed from a private topic): the others still get theirs.
+        await TargetNotifications.SaveSkippingDeletedAsync(db, ct);
+        deliveries.RemoveAll(d => db.Entry(d).State == EntityState.Detached);
 
         // Request aggregate status mirrors delivery outcome. Success only when every
         // delivery made it; any dead-lettered delivery flips the request to Failed.
         var requestToUpdate = await db.NotificationRequests.FirstAsync(r => r.Id == requestId, ct);
         requestToUpdate.DeliveredAt = now;
-        if (deliveries.Count > 0 && deliveries.All(d => d.Status == NotificationStatus.Delivered))
+        if (deliveries.All(d => d.Status == NotificationStatus.Delivered))   // also when every copy was deleted meanwhile
         {
             requestToUpdate.Status = NotificationStatus.Delivered;
         }
@@ -394,7 +422,7 @@ public sealed class NotificationGatewayService(
         // online or not; saved with the request's final state. The worker re-checks preferences on send.
         var toast = deliveries.Select(d => d.UserId).Where(u => !silenced.Contains(u)).Distinct().ToList();
         if (push is not null && toast.Count > 0)
-            Push.PushQueue.Add(db, "notif", requestId, toast, request.EventType, request.Priority);
+            Push.PushQueue.Add(db, "notif", requestId, toast, request.EventType, NotificationEffects.PriorityOf(request.Priority, request.TagMask, null));
         await db.SaveChangesAsync(ct);
         push?.Notify();
 
@@ -404,6 +432,8 @@ public sealed class NotificationGatewayService(
             .Where(d => d.Channel == NotificationChannel.SignalR)
             .Select(d => ToState(d, request))
             .ToList();
+        if (states.Count > 0 && await NotificationQuiet.HidesContentAsync(db, states.Select(x => x.UserId).ToList(), isChat: false, opts, ct) is { Count: > 0 } hides)
+            states = states.Select(x => x with { HideContent = hides.Contains(x.UserId) }).ToList();
         if (states.Count > 0)
             await broadcaster.BroadcastAsync(states, ct);
 
@@ -528,6 +558,12 @@ public sealed class NotificationGatewayService(
         return [];
     }
 
+    /// Announcements get no row for an account that has never signed in (owner decision 2026-12-28, B104): that was most of
+    /// the table. Every sign-in writes an AuthSession and the clean-up always leaves the newest one per user
+    /// (NotificationRetentionWorker), so having any row, however old or revoked, means "has signed in once".
+    private Task<List<Guid>> EverSignedInAsync(List<Guid> userIds, CancellationToken ct) =>
+        db.Users.AsNoTracking().Where(u => userIds.Contains(u.Id) && u.Sessions.Any()).Select(u => u.Id).ToListAsync(ct);
+
     private static bool IsIpAllowed(string? allowedIps, string? remoteIp)
     {
         // v1 stub: empty allowlist = everything passes (trusted internal network);
@@ -554,13 +590,13 @@ public sealed class NotificationGatewayService(
     private static int BackoffSeconds(int attempt) => (int)Math.Pow(2, attempt - 1); // 1,2,4
 
     private static NotificationDeliveryState ToState(NotificationDelivery d, NotificationRequest? req = null) =>
-        new(d.RequestId, d.UserId, d.Status, d.Channel, d.AttemptCount, d.DeliveredAt, d.ReadAt, d.AcknowledgedAt,
+        new NotificationDeliveryState(d.RequestId, d.UserId, d.Status, d.Channel, d.AttemptCount, d.DeliveredAt, d.ReadAt, d.AcknowledgedAt,
             req?.Title ?? d.Request?.Title,
             req?.Body ?? d.Request?.Body,
             req?.EventType ?? d.Request?.EventType,
             req?.Priority ?? d.Request?.Priority,
             req?.TargetUrl ?? d.Request?.TargetUrl,
-            req?.ActorUserId ?? d.Request?.ActorUserId);
+            req?.ActorUserId ?? d.Request?.ActorUserId).WithFocus(d, req ?? d.Request);
 
     private static NotificationEnqueueResult Fail(string code, string error) =>
         new(false, error, code, Guid.Empty, "", 0, default);

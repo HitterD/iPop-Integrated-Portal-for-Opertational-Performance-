@@ -1,4 +1,6 @@
-@* Meeting scheduling v3 §5 (spec: "Schedule → Voice call (short form)"): title, date, start–end and participants in the
+@* Meeting scheduling v3 §5 (spec: "Schedule → Voice call (short form)"), renamed "Schedule a group call" by calls clarity §2
+   (the stored kind stays "voice"; the invite promise is true: CalendarFeedService lists meetings for every non-declined
+   attendee, and NotifyInvitedAsync sends the invite): title, date, start–end and participants in the
    booking sheet's look (voice indigo), saved as a kind=voice meeting; "More options…" opens the full Calendar form with the
    same values (people in memory, never in the address). *@
 @namespace IPop.Web.Components.Meetings
@@ -18,7 +20,7 @@
         @if (phone) { <div class="sh-grab" aria-hidden="true"></div> }
         <div class="sh-h">
             <span class="sw"><i data-lucide="headphones"></i></span>
-            <span><b id="vc-title">Schedule a voice call</b><small>Audio only · join from anywhere, PC or phone</small></span>
+            <span><b id="vc-title">Schedule a group call</b><small>Audio only · everyone joins from PC or phone</small></span>
             <button type="button" class="x" title="Close" aria-label="Close" @onclick="CloseAsync"><i data-lucide="x"></i></button>
         </div>
         <div class="sh-b">
@@ -30,17 +32,26 @@
                 <div class="fl"><span>End</span><AppTimePicker TValue="TimeOnly" Value="EndTime" ValueChanged="SetEnd" Pill="true" IsTimeDisabled="EndDisabled" AriaLabel="End" Class="vc-end" /></div>
                 <span class="durt">@MeetingKinds.Duration(length)</span>
             </div>
+            <div class="qcs vc-quick" role="group" aria-label="Quick times">
+                @foreach (var m in new[] { 30, 60 })
+                {
+                    var mm = m;
+                    var on = (int)length.TotalMinutes == mm;
+                    <button type="button" class="@($"qc {(on ? "on" : "")}")" aria-pressed="@(on ? "true" : "false")" @onclick="() => { length = TimeSpan.FromMinutes(mm); error = null; }">@(mm < 60 ? $"{mm}m" : "1h")</button>
+                }
+                <button type="button" class="qc vc-tomorrow" @onclick="TomorrowSameTime">Tomorrow, same time</button>
+            </div>
             <div class="ig">
                 <div class="ir"><span class="tile t-blue"><i data-lucide="user-plus"></i></span><span class="t"><b>Participants</b>
                     <InvitePicker Selected="people" SelectedChanged="v => people = v" From="StartUtc" To="EndUtc" Zone="Zone" /></span></div>
             </div>
-            <p class="note-s"><i data-lucide="headphones"></i><span>Everyone gets a <b>Join call</b> button in the invite and the reminder.</span></p>
+            <p class="note-s"><i data-lucide="calendar-check"></i><span>Everyone gets the invite in their <b>Calendar</b> and a <b>Join</b> button that opens 10 minutes before the start.</span></p>
             @if (error is not null) { <p class="bs-err" role="alert">@error</p> }
         </div>
         <div class="sh-f">
             @if (!phone) { <button type="button" class="link vc-more" @onclick="MoreOptions">More options…</button><span class="spacer"></span> }
             <button type="button" class="btn gray vc-cancel" @onclick="CloseAsync">Cancel</button>
-            <button type="button" class="btn filled vc-go" disabled="@(!CanSave)" @onclick="SaveAsync">@(busy ? "Scheduling…" : "Schedule")</button>
+            <button type="button" class="btn filled vc-go" disabled="@(!CanSave)" @onclick="SaveAsync">@(busy ? "Scheduling…" : "Schedule and invite")</button>
         </div>
     </section>
 </div>
@@ -96,6 +107,8 @@
     }
 
     private void SetDate(DateTime d) { date = d.Date; error = null; }
+    /// Quick time: the same start and length, one day later.
+    private void TomorrowSameTime() { date = date.AddDays(1); error = null; }
     private void SetStart(TimeOnly t) { if (!StartDisabled(t)) { startTime = t; error = null; } }
 
     private void SetEnd(TimeOnly t)
@@ -126,7 +139,7 @@
                 if (!res.IsSuccessStatusCode) { error = await MessageAsync(res) ?? "The call couldn't be scheduled right now. Try again."; return; }
             }
             var when = date == TodayLocal ? "today" : date == TodayLocal.AddDays(1) ? "tomorrow" : "on " + date.ToString("ddd d MMM", En);
-            Toasts.Show($"Voice call scheduled {when}, {StartLocal:HH\\:mm}–{EndLocal:HH\\:mm}.", ToastKind.Success);
+            Toasts.Show($"Group call scheduled {when}, {StartLocal:HH\\:mm}–{EndLocal:HH\\:mm}.", ToastKind.Success);
             await OnSaved.InvokeAsync();
         }
         finally

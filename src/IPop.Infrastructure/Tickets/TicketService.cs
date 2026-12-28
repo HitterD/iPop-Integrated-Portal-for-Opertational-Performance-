@@ -5,6 +5,7 @@ using IPop.Application.Notifications;
 using IPop.Application.Realtime;
 using IPop.Application.Tickets;
 using IPop.Core.Entities;
+using IPop.Infrastructure.Notifications;
 using IPop.Infrastructure.Persistence;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
@@ -24,7 +25,8 @@ public sealed partial class TicketService(
     IRealtime realtime,
     ILogger<TicketService>? logger = null,
     IdeskCalendarSync? calendar = null,
-    IPop.Infrastructure.Notifications.Push.IDesktopToastSink? desktop = null) : ITicketService
+    IPop.Infrastructure.Notifications.Push.IDesktopToastSink? desktop = null,
+    INotificationNeeds? needs = null) : ITicketService
 {
     public const string Provider = "idesk";
     public const string OriginIpop = "IPOP";
@@ -102,7 +104,8 @@ public sealed partial class TicketService(
 
     // ── Sync / reconcile (silent: realtime only, no notifications) ──────
 
-    public async Task<TicketListDto> SyncAsync(Guid userId, bool openOnly, CancellationToken ct = default)
+    public async Task<TicketListDto> SyncAsync(Guid userId, bool openOnly, CancellationToken ct = default,
+        Action<IReadOnlyList<Guid>>? refreshLater = null)
     {
         var nik = await db.Users.AsNoTracking().Where(u => u.Id == userId).Select(u => u.Nik).FirstOrDefaultAsync(ct);
         if (nik is null) return await ListAsync(userId, openOnly, ct);
@@ -116,10 +119,12 @@ public sealed partial class TicketService(
         await Task.WhenAll(warm, list);
         var r = await list;
         var changed = false;
+        var unlisted = new List<Guid>();
+        var moved = new List<(Ticket Row, string? Was)>();
         switch (r.Outcome)
         {
             case IdeskOutcome.Ok:
-                changed = await MergeListAsync(userId, r.Value!, ct);
+                changed = await MergeListAsync(userId, r.Value!, unlisted, moved, ct);
                 state.SyncedAt = DateTime.UtcNow; state.Offline = false; state.NotRegistered = false;
                 break;
             case IdeskOutcome.NotRegistered:
@@ -129,14 +134,22 @@ public sealed partial class TicketService(
                 state.Offline = true;
                 break;
         }
-        await db.SaveChangesAsync(ct);
+        await TargetNotifications.SaveSkippingDeletedAsync(db, ct);
+        foreach (var (row, was) in moved) await SettleNeedsAsync(row, was);
         if (changed) await ChangedAsync(userId, nik, null, ct);
-        return await ListAsync(userId, openOnly, ct);
+        // Only "no such ticket" removes one of these; an error leaves it as it is.
+        if (refreshLater is null)
+            foreach (var id in unlisted) await RefreshAsync(id, ct);
+        var result = await ListAsync(userId, openOnly, ct);
+        if (unlisted.Count > 0) refreshLater?.Invoke(unlisted);   // last: this context is done with the database
+        return result;
     }
 
     /// Upserts the full ?state=all answer and soft-deletes what iDesk no longer has. iDesk caps the
     /// list at 100 newest, so with a full page only tickets inside the returned window can be judged.
-    private async Task<bool> MergeListAsync(Guid userId, IReadOnlyList<IdeskTicket> remote, CancellationToken ct)
+    /// <paramref name="unlisted"/>: filled with tickets whose absence from the list proves nothing.
+    private async Task<bool> MergeListAsync(Guid userId, IReadOnlyList<IdeskTicket> remote, List<Guid> unlisted,
+        List<(Ticket Row, string? Was)> moved, CancellationToken ct)
     {
         var mine = await db.Tickets.Where(t => t.UserId == userId).ToListAsync(ct);
         var ids = remote.Select(x => x.TicketId).ToList();
@@ -153,6 +166,7 @@ public sealed partial class TicketService(
             if (others.Any(o => o.IdeskTicketId == it.TicketId || (it.ExternalRef != null && o.ExternalRef == it.ExternalRef))) continue;
             var row = mine.FirstOrDefault(t => t.IdeskTicketId == it.TicketId)
                       ?? (it.ExternalRef is null ? null : mine.FirstOrDefault(t => t.ExternalRef == it.ExternalRef));
+            var was = row?.Status;
             if (row is null)
             {
                 row = NewMirror(userId, it);
@@ -164,6 +178,7 @@ public sealed partial class TicketService(
                 Land(row, it); changed = true;
             }
             else changed |= Apply(row, it);
+            if (was is not null && was != row.Status) moved.Add((row, was));
             seen.Add(row.Id);
             if (calendar is not null) await calendar.SyncVisitAsync(row, ct);
         }
@@ -172,7 +187,11 @@ public sealed partial class TicketService(
         foreach (var gone in mine.Where(t => t.RemovedAt == null && t.IdeskTicketId != null && !IsPending(t.Status)
                      && !seen.Contains(t.Id) && t.CreatedAt >= windowStart))
         {
+            // iDesk's list leaves out installation tickets, also the ones filed here, whatever their category is by
+            // now: ask for the ticket itself. A finished one is history and is not read again.
+            if (gone.Origin == OriginIpop) { if (TicketStatus.IsOpen(gone.Status)) unlisted.Add(gone.Id); continue; }
             gone.RemovedAt = DateTime.UtcNow; changed = true;
+            moved.Add((gone, gone.Status));
             if (calendar is not null) await calendar.SyncVisitAsync(gone, ct);
         }
         return changed;
@@ -190,12 +209,14 @@ public sealed partial class TicketService(
 
         var r = await idesk.GetTicketAsync(row.TicketNumber, ct);
         var changed = false;
+        var was = row.Status;
         if (r.Ok) changed = Apply(row, r.Value!);
         else if (r.Outcome == IdeskOutcome.NotFound) { row.RemovedAt = now; changed = true; }
         else return false;   // unreachable: try again next time
         row.RefreshedAt = now;
         var visitMoved = calendar is not null && await calendar.SyncVisitAsync(row, ct);
-        await db.SaveChangesAsync(ct);
+        await TargetNotifications.SaveSkippingDeletedAsync(db, ct);
+        await SettleNeedsAsync(row, was);
         if (visitMoved) await CalendarChangedAsync(row.UserId, null, ct);
         if (changed) await ChangedAsync(row.UserId, null, row.Id, ct);
         return changed;
@@ -214,6 +235,7 @@ public sealed partial class TicketService(
         var changed = 0;
         foreach (var id in ids)
             if (await RefreshAsync(id, TimeSpan.Zero, ct)) changed++;
+        await SweepOverNeedsAsync();
         return changed;
     }
 
@@ -266,7 +288,7 @@ public sealed partial class TicketService(
                 AddEvent(row, "created", null, row.Status, row.AssigneeName, now);
                 await SetRegisteredAsync(userId, ct);
                 if (calendar is not null) await calendar.SyncVisitAsync(row, ct);
-                await db.SaveChangesAsync(ct);
+                await TargetNotifications.SaveSkippingDeletedAsync(db, ct);
                 await ChangedAsync(userId, user.Nik, row.Id, ct);
                 return new(TicketCreateKind.Created, await ToDetailAsync(row, ct));
 
@@ -276,7 +298,7 @@ public sealed partial class TicketService(
                 if (calendar is not null) await calendar.SyncVisitAsync(row, ct);
                 db.Tickets.Remove(row);
                 if (r.Outcome == IdeskOutcome.NotRegistered) await MarkNotRegisteredAsync(userId, ct);
-                await db.SaveChangesAsync(ct);
+                await TargetNotifications.SaveSkippingDeletedAsync(db, ct);
                 return r.Outcome == IdeskOutcome.NotRegistered
                     ? new(TicketCreateKind.NotRegistered, Message: NotRegisteredMessage)
                     : new(TicketCreateKind.Rejected, Message: r.Message ?? "iDesk rejected the ticket.");
@@ -344,7 +366,7 @@ public sealed partial class TicketService(
         row.RemovedAt = DateTime.UtcNow;
         if (calendar is not null) await calendar.SyncVisitAsync(row, ct);
         db.Tickets.Remove(row);   // never reached iDesk as far as we know; nothing worth keeping
-        await db.SaveChangesAsync(ct);
+        await TargetNotifications.SaveSkippingDeletedAsync(db, ct);
         await ChangedAsync(userId, null, id, ct);
         return TicketDiscardKind.Discarded;
     }
@@ -497,11 +519,13 @@ public sealed partial class TicketService(
             if (agents.Count > 0 && await ClaimAndRunAsync("agent:" + eventId, async () =>
                 {
                     foreach (var agentNik in agents) await NotifyAgentReplyAsync(agentNik, it, message, eventId, ct);
+                    if (message.FromRequester) await AnsweredInIdeskAsync(it, message);
                 }, ct)) { /* delivered */ }
             else if (agents.Count > 0 && !forRequester) return TicketWebhookKind.Duplicate;
             if (!forRequester) return TicketWebhookKind.Applied;
         }
         var kind = evt.StartsWith("ticket.", StringComparison.Ordinal) ? evt["ticket.".Length..] : evt;
+        await SettleTechnicianAsync(eventId, kind, it, message, facts.PreviousAssignee?.Nik, ct);
         // The assigned technician (assignee.nik, newer iDesk only): assigned / reopened / confirmed / visit moved,
         // never their own change. They have no mirror, so the receipt table dedupes it like the agent chat.
         if (kind is "assigned" or "status_changed" or "closed" or "visit_changed" && it.AssigneeNik is not null
@@ -511,6 +535,7 @@ public sealed partial class TicketService(
         var row = (it.ExternalRef is null ? null : await db.Tickets.FirstOrDefaultAsync(x => x.ExternalRef == it.ExternalRef, ct))
                   ?? await db.Tickets.FirstOrDefaultAsync(x => x.IdeskTicketId == it.TicketId, ct);
         string? nik = null;
+        var was = row?.Status;
         var notifyQueuedLanding = false;
         if (row is null)
         {
@@ -557,7 +582,7 @@ public sealed partial class TicketService(
             FromStatus = kind is "assigned" or "message_created" or "visit_changed" ? null : previousStatus, ToStatus = it.Status,
             Assignee = kind == "message_created" ? message?.Sender : it.AssigneeName, OccurredAt = occurredAt, WebhookEventId = eventId,
         });
-        try { await db.SaveChangesAsync(ct); }
+        try { await TargetNotifications.SaveSkippingDeletedAsync(db, ct); }
         catch (DbUpdateException e) when (IsUniqueViolation(e))
         {
             // A concurrent delivery of the same event won the unique index. Any OTHER database error is thrown on:
@@ -566,6 +591,7 @@ public sealed partial class TicketService(
             return TicketWebhookKind.Duplicate;
         }
 
+        await SettleNeedsAsync(row, was);
         if (notifyQueuedLanding) await NotifyAsync(row, "ticket.sent", SentSentence, ct);
         if (visitMoved) await CalendarChangedAsync(row.UserId, nik, ct);
         if (kind == "message_created")
@@ -615,7 +641,7 @@ public sealed partial class TicketService(
     private bool Apply(Ticket row, IdeskTicket it)
     {
         var before = (row.Status, row.AssigneeName, row.TicketNumber, row.Title, row.Priority, row.Category, row.SlaTarget,
-            row.ResolvedAt, row.ClosedAt, row.Url, row.IdeskTicketId, row.RemovedAt, row.VisitStart, row.VisitEnd);
+            row.ResolvedAt, row.ClosedAt, row.Url, row.IdeskTicketId, row.RemovedAt, row.VisitStart, row.VisitEnd, row.ScheduledDate);
         row.IdeskTicketId = it.TicketId;
         row.TicketNumber = it.TicketNumber ?? row.TicketNumber;
         row.Status = it.Status;
@@ -626,6 +652,8 @@ public sealed partial class TicketService(
         row.AssigneeName = it.AssigneeName;
         row.SlaTarget = it.SlaTarget;
         if (it.Visit is { } visit) { row.VisitStart = visit.Start; row.VisitEnd = visit.End; }
+        // No slot at all: the one picked on the form is gone too, or it would show up again as the fallback.
+        else if (it.NoVisit) { row.VisitStart = null; row.VisitEnd = null; row.ScheduledDate = null; row.ScheduledTime = null; }
         else if (it.Origin == OriginIdesk || row.VisitStart is not null) { row.VisitStart = null; row.VisitEnd = null; }
         row.ResolvedAt = it.ResolvedAt;
         row.ClosedAt = it.ClosedAt;
@@ -633,7 +661,7 @@ public sealed partial class TicketService(
         row.UpdatedAt = it.UpdatedAt > row.UpdatedAt ? it.UpdatedAt : row.UpdatedAt;
         row.RemovedAt = null;
         return before != (row.Status, row.AssigneeName, row.TicketNumber, row.Title, row.Priority, row.Category, row.SlaTarget,
-            row.ResolvedAt, row.ClosedAt, row.Url, row.IdeskTicketId, row.RemovedAt, row.VisitStart, row.VisitEnd);
+            row.ResolvedAt, row.ClosedAt, row.Url, row.IdeskTicketId, row.RemovedAt, row.VisitStart, row.VisitEnd, row.ScheduledDate);
     }
 
     private void AddEvent(Ticket row, string kind, string? from, string? to, string? assignee, DateTime at) =>
@@ -929,9 +957,9 @@ public sealed partial class TicketService(
         catch (Exception ex) { _log.LogDebug(ex, "Clearing ticket chat notifications failed (non-fatal)"); }
     }
 
-    /// Text reply typed in the iPop Notifier, posted to iDesk as this user. The requester replies on their own
+    /// Text reply (web or iPop Notifier), posted to iDesk as this user. The requester replies on their own
     /// ticket (mirror id); the assigned agent on an iDesk ticket id. iDesk enforces who may reply.
-    public async Task<TicketReplyOutcome> ReplyAsync(Guid userId, string ticketRef, string content, CancellationToken ct = default)
+    public async Task<TicketReplyOutcome> ReplyAsync(Guid userId, string ticketRef, string content, Guid? clientRequestId = null, CancellationToken ct = default)
     {
         var text = (content ?? "").Trim();
         if (text.Length == 0) return new(TicketReplyKind.Invalid, "Type a message first.");
@@ -939,23 +967,32 @@ public sealed partial class TicketService(
         var nik = await db.Users.AsNoTracking().Where(u => u.Id == userId).Select(u => u.Nik).FirstOrDefaultAsync(ct);
         if (nik is null) return new(TicketReplyKind.NotFound, null);
 
-        string? remote = null; Guid? mirrorId = null; string? ideskId = null;
+        string? remote = null; Guid? mirrorId = null; string? ideskId = null; string? mirrorStatus = null;
         if (Guid.TryParse(ticketRef, out var mid) && await db.Tickets.AsNoTracking()
                 .Where(x => x.Id == mid && x.UserId == userId && x.RemovedAt == null)
                 .Select(x => new { x.Id, x.TicketNumber, x.IdeskTicketId, x.Status }).FirstOrDefaultAsync(ct) is { } mine)
         {
             if (mine.TicketNumber is null || IsPending(mine.Status)) return new(TicketReplyKind.NotSent, "This ticket hasn't reached iDesk yet.");
-            remote = mine.TicketNumber; mirrorId = mine.Id; ideskId = mine.IdeskTicketId;
+            remote = mine.TicketNumber; mirrorId = mine.Id; ideskId = mine.IdeskTicketId; mirrorStatus = mine.Status;
         }
         else if (Guid.TryParse(ticketRef, out _))
         {
             remote = ticketRef; ideskId = ticketRef;   // an iDesk ticket id (agent side)
         }
         if (remote is null) return new(TicketReplyKind.NotFound, null);
+        // Closed and Cancelled are final in iDesk, so any copy of this ticket that says so is enough.
+        var finished = await db.Tickets.AsNoTracking()
+            .Where(x => (x.Id == mirrorId || x.IdeskTicketId == ideskId && ideskId != null)
+                && (x.Status == TicketStatus.Closed || x.Status == TicketStatus.Cancelled))
+            .Select(x => x.Status).FirstOrDefaultAsync(ct);
+        if (finished is not null)
+            return new(TicketReplyKind.Rejected, finished == TicketStatus.Closed ? "This ticket is closed." : "This ticket was cancelled.");
 
-        var r = await idesk.ReplyAsync(remote, nik, text, ct);
+        // An all-zero id is no key: iDesk would answer every later message that sent it with the first one.
+        var r = await idesk.ReplyAsync(remote, nik, text, clientRequestId == Guid.Empty ? null : clientRequestId, ct);
         if (r.Ok)
         {
+            await RepliedAsync(userId, mirrorId, mirrorStatus, ideskId);
             // Answering means the earlier messages were read: the next reply starts a fresh count.
             if (mirrorId is { } m) await ResetUnreadAsync(m, userId, nik, ct);
             await ClearChatNotificationsAsync(userId, nik, ideskId, mirrorId, ct);

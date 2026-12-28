@@ -306,9 +306,13 @@ public static class GanttScheduler
         if (newDue.HasValue) extra.Add(newDue.Value);
         var m = Build(seeded, links, holidays, skipWeekends, extra);
 
-        DateTime? Finish() => m.Nodes.Count == 0 ? null : m.Cal.DateOf(m.Nodes.Values.Max(n => n.F));
+        static DateTime? FinishOf(Model x) => x.Nodes.Count == 0 ? null : x.Cal.DateOf(x.Nodes.Values.Max(n => n.F));
+        DateTime? Finish() => FinishOf(m);
         var node = m.Nodes[taskId];
-        var oldFinish = wasUnscheduled ? Finish() : Finish();
+        // An unscheduled task is not part of the plan yet, so "before" is the finish without it.
+        var oldFinish = wasUnscheduled
+            ? FinishOf(Build(taskList, links, holidays, skipWeekends))
+            : Finish();
         var oldS = node.S; var oldD = node.D;
 
         var ns = m.Cal.StartOrdinal(newStart);

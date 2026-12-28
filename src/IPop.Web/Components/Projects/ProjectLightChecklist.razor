@@ -1,0 +1,258 @@
+@using IPop.Application.Projects
+@using Microsoft.AspNetCore.Components.Web
+@implements IDisposable
+@inject IPop.Web.Services.AuthState Auth
+@inject IJSRuntime JS
+@* The light "Checklist" of a task (theme B2): ticks with a line of text, no owner, status or due date, and no effect
+   on the task's progress (that still comes from the Subtasks). It loads and saves through its own API, so the three
+   task surfaces only place it: Variant = panel (side quick view) | page (full task page) | drawer (phone).
+   "Make subtask" turns an item into a real subtask in one call; the host then reloads its Subtasks. The rows are the
+   shared ProjectChecklist (edit in place, delete, drag, Move up/down). A Viewer sees the items and no controls. *@
+@if (Variant == "panel")
+{
+    <div class="pv2p-sec cll" data-sec="checklist">
+        <h4>Checklist <em class="pv2-num" id="cll-count">@Done/@items.Count</em></h4>
+        @Rows
+        @if (!ReadOnly) { <label class="pv2p-add"><i data-lucide="plus"></i>@AddInput("Add a checklist item")</label> }
+        @Notes
+    </div>
+}
+else if (Variant == "page")
+{
+    <div class="tp-sec tp-card tp-rv cll" style="--d:5">
+        <div class="tp-sec-h"><h3><span class="tp-ic c-green"><i data-lucide="list-checks"></i></span>Checklist</h3><small class="pv2-num">@Done of @items.Count</small></div>
+        <div class="tp-cl">
+            @Rows
+            @if (!ReadOnly) { <label class="tp-li add"><i data-lucide="plus"></i>@AddInput("Add an item and press Enter")</label> }
+            @Notes
+        </div>
+    </div>
+}
+else
+{
+    <div class="cll cll-drawer">
+        <div class="td-section-head td-sub-head"><span>Checklist</span><span>@Done of @items.Count</span></div>
+        @Rows
+        @if (!ReadOnly)
+        {
+            <div class="td-sub-add"><i data-lucide="plus"></i>@AddInput("Add a checklist item and press Enter")<button type="button" aria-label="Add checklist item" disabled="@busy" @onclick="Add"><i data-lucide="arrow-up"></i></button></div>
+        }
+        @Notes
+    </div>
+}
+
+@code {
+    [Parameter, EditorRequired] public Guid TaskId { get; set; }
+    [Parameter, EditorRequired] public Guid ProjectId { get; set; }
+    /// panel | page | drawer
+    [Parameter] public string Variant { get; set; } = "page";
+    [Parameter] public bool ReadOnly { get; set; }
+    /// A subtask was made from an item: the host reloads its Subtasks, board and list.
+    [Parameter] public EventCallback OnSubtaskMade { get; set; }
+
+    private List<ChecklistItemDto> items = [];
+    private IReadOnlyList<ProjectTaskDto> rows = [];
+    private bool loaded, loadFailed, busy, iconsDue;
+    private string newText = "";
+    private string? error;
+    private Guid loadedFor;
+    private IDisposable? liveSub;
+    private CancellationTokenSource? liveCts;
+    private int lastCount = -1;
+    private bool disposed;
+
+    private int Done => items.Count(i => i.IsDone);
+
+    private RenderFragment Rows => @<div class="cll-rows">
+        @if (loadFailed)
+        {
+            <div class="pv2-err" role="alert">Couldn't load the checklist. <button type="button" class="pv2-btn sm" @onclick="() => Load()">Try again</button></div>
+        }
+        else
+        {
+            <ProjectChecklist Variant="@Variant" Items="rows" ReadOnly="ReadOnly" MaxLength="IProjectChecklistItems.MaxTextLength"
+                              OnToggle="Toggle" OnDelete="Delete" OnRename="Rename" OnReorder="Reorder" OnMakeSubtask="@(ReadOnly ? default : EventCallback.Factory.Create<Guid>(this, MakeSubtask))" />
+        }
+    </div>;
+
+    private RenderFragment Notes => @<text>
+        @if (ReadOnly && loaded && !loadFailed && items.Count == 0) { <div class="@(Variant == "page" ? "tp-muted" : "pv2p-muted")">No checklist items.</div> }
+        @if (error is not null) { <div class="pv2-err" role="alert">@error</div> }
+    </text>;
+
+    private RenderFragment AddInput(string placeholder) => @<input type="text" class="cll-add" maxlength="@IProjectChecklistItems.MaxTextLength" placeholder="@placeholder"
+                                                                  aria-label="Add a checklist item" @bind="newText" @bind:event="oninput" @onkeydown="AddKey" />;
+
+    protected override async Task OnParametersSetAsync()
+    {
+        if (liveSub is null)
+            liveSub = Auth.On<Guid>(IPop.Application.Realtime.RealtimeEvents.ProjectChanged, id => { if (id == ProjectId) QueueLive(); });
+        if (TaskId == loadedFor) return;
+        loadedFor = TaskId;
+        items = []; rows = []; loaded = loadFailed = false; error = null; newText = "";
+        await Load();
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (items.Count != lastCount || iconsDue)
+        {
+            lastCount = items.Count;
+            iconsDue = false;
+            try { await JS.InvokeVoidAsync("ipop.icons"); } catch { }
+        }
+    }
+
+    private async Task Load(bool quiet = false)
+    {
+        var id = TaskId;
+        var res = await Auth.GetResultAsync<List<ChecklistItemDto>>($"/api/projects/tasks/{id}/checklist");
+        if (disposed || id != TaskId) return;
+        if (res.IsOk || res.Status == GetStatus.Empty) { items = res.Value ?? []; loadFailed = false; loaded = true; Sync(); }
+        else if (!quiet) loadFailed = true;
+        StateHasChanged();
+    }
+
+    // The rows are the subtask rows: an item is "done" = ticked. The ids are the item ids, never task ids.
+    private void Sync() => rows = items.Select(i => new ProjectTaskDto(i.Id, ProjectId, TaskId, i.Text, null, i.IsDone ? "done" : "todo",
+        null, null, null, null, null, i.SortOrder, null, false, null, false, null, Guid.Empty, "", [], 0, 0, DateTime.UtcNow, DateTime.UtcNow)).ToList();
+
+    // Another person's change (projectChanged) refreshes the list quietly, coalescing a burst into one load.
+    private void QueueLive()
+    {
+        liveCts?.Cancel(); liveCts?.Dispose();
+        var cts = liveCts = new CancellationTokenSource();
+        _ = InvokeAsync(async () =>
+        {
+            try { await Task.Delay(400, cts.Token); } catch (OperationCanceledException) { return; }
+            if (!disposed && !busy) await Load(quiet: true);
+        });
+    }
+
+    private async Task AddKey(KeyboardEventArgs e) { if (e.Key == "Enter") await Add(); }
+
+    private async Task Add()
+    {
+        var text = newText.Trim();
+        if (ReadOnly || busy || text.Length == 0) return;
+        busy = true; error = null;
+        try
+        {
+            using var res = await Auth.SendAsync(HttpMethod.Post, $"/api/projects/tasks/{TaskId}/checklist", new AddChecklistItemRequest(text));
+            if (!res.IsSuccessStatusCode) { error = await Explain(res, "add the item"); return; }
+            newText = "";
+            var item = await res.Content.ReadFromJsonAsync<ChecklistItemDto>();
+            if (item is not null && items.All(i => i.Id != item.Id)) items.Add(item);
+            Sync();
+        }
+        finally { busy = false; }
+    }
+
+    private async Task Toggle(ProjectTaskDto row)
+    {
+        var item = items.FirstOrDefault(i => i.Id == row.Id);
+        if (ReadOnly || item is null) return;
+        var done = !item.IsDone;
+        Replace(item with { IsDone = done });
+        await Save(row.Id, new UpdateChecklistItemRequest(null, done), "tick the item", item);
+    }
+
+    private async Task Rename((Guid Id, string Title) arg)
+    {
+        var item = items.FirstOrDefault(i => i.Id == arg.Id);
+        if (ReadOnly || item is null) return;
+        Replace(item with { Text = arg.Title });
+        await Save(arg.Id, new UpdateChecklistItemRequest(arg.Title, null), "rename the item", item);
+    }
+
+    // Optimistic: the row shows the change at once; a refusal puts the old value back and says why.
+    private async Task Save(Guid id, UpdateChecklistItemRequest body, string what, ChecklistItemDto before)
+    {
+        error = null;
+        using var res = await Auth.SendAsync(HttpMethod.Put, $"/api/projects/tasks/{TaskId}/checklist/{id}", body);
+        if (res.IsSuccessStatusCode) return;
+        Replace(before);
+        error = await Explain(res, what);
+        if (res.StatusCode == System.Net.HttpStatusCode.NotFound) await Load(quiet: true);
+    }
+
+    private async Task Delete(Guid id)
+    {
+        if (ReadOnly || busy) return;
+        busy = true; error = null;
+        try
+        {
+            using var res = await Auth.SendAsync(HttpMethod.Delete, $"/api/projects/tasks/{TaskId}/checklist/{id}");
+            if (res.IsSuccessStatusCode || res.StatusCode == System.Net.HttpStatusCode.NotFound) { items.RemoveAll(i => i.Id == id); Sync(); }
+            else error = await Explain(res, "delete the item");
+        }
+        finally { busy = false; }
+    }
+
+    private async Task Reorder(IReadOnlyList<Guid> ids)
+    {
+        if (ReadOnly) return;
+        error = null;
+        using var res = await Auth.SendAsync(HttpMethod.Put, $"/api/projects/tasks/{TaskId}/checklist/order", new ReorderChecklistRequest(ids));
+        if (res.IsSuccessStatusCode)
+        {
+            var byId = items.ToDictionary(i => i.Id);
+            items = ids.Where(byId.ContainsKey).Select((id, n) => byId[id] with { SortOrder = (n + 1) * 100 }).ToList();
+            Sync();
+            return;
+        }
+        error = res.StatusCode == (System.Net.HttpStatusCode)422 ? "The checklist changed while you were moving. It was reloaded." : await Explain(res, "reorder the checklist");
+        await Load(quiet: true);
+    }
+
+    private async Task MakeSubtask(Guid id)
+    {
+        if (ReadOnly || busy) return;
+        busy = true; error = null;
+        try
+        {
+            using var res = await Auth.SendAsync(HttpMethod.Post, $"/api/projects/tasks/{TaskId}/checklist/{id}/make-subtask");
+            if (res.IsSuccessStatusCode)
+            {
+                items.RemoveAll(i => i.Id == id);
+                Sync();
+                await OnSubtaskMade.InvokeAsync();
+            }
+            else
+            {
+                error = await Explain(res, "make a subtask");
+                await Load(quiet: true);   // the item stays: show what the server really has
+            }
+        }
+        finally { busy = false; }
+    }
+
+    private void Replace(ChecklistItemDto item)
+    {
+        var at = items.FindIndex(i => i.Id == item.Id);
+        if (at >= 0) items[at] = item;
+        Sync();
+    }
+
+    private static async Task<string> Explain(HttpResponseMessage res, string what)
+    {
+        string? code = null;
+        try { code = (await res.Content.ReadFromJsonAsync<System.Text.Json.JsonElement>()).GetProperty("code").GetString(); } catch { }
+        return code switch
+        {
+            "forbidden" => "You can read this checklist but not change it.",
+            "too_many_items" => $"A checklist holds up to {IProjectChecklistItems.MaxItems} items. Delete one or make it a subtask.",
+            "invalid_text" => "Type some text first (up to 300 characters).",
+            "item_not_found" or "task_not_found" => "That item is already gone. The checklist was reloaded.",
+            _ => $"Couldn't {what}. Try again."
+        };
+    }
+
+    public void Dispose()
+    {
+        disposed = true;
+        liveSub?.Dispose();
+        liveCts?.Cancel();
+        liveCts?.Dispose();
+    }
+}

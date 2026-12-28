@@ -263,7 +263,9 @@
           row.classList.toggle('sw-left', side === 'left');
           row.classList.toggle('sw-right', side === 'right');
           // A swipe can end in a synthetic click on the row (mouse/pen emulation): ignore one within 350 ms.
-          if (side) { row._swJust = true; setTimeout(() => { row._swJust = false; }, 350); }
+          // Keep our own reference: `row` is null (or another row) by the time the timer fires.
+          const swiped = row;
+          if (side) { swiped._swJust = true; setTimeout(() => { swiped._swJust = false; }, 350); }
         }
         row = null;
       };

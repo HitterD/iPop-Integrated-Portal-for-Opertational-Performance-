@@ -10,6 +10,8 @@ public static class PortfolioEndpoints
     public static IEndpointRouteBuilder MapProjectPortfolio(this IEndpointRouteBuilder app)
     {
         var group = app.MapGroup("/api/projects/portfolio").RequireAuthorization().RequirePermission("projects.read");
+        // NIK and position are admin-only: every response here is masked for everyone else.
+        group.AddEndpointFilter(ProjectNikPrivacy.Filter);
         group.MapGet("", async (int? page, int? pageSize, DateTime? localToday, HttpContext http, IPortfolioService service, IPopDbContext db, CancellationToken ct) =>
         {
             var userId = await UserIdAsync(http, db, ct);

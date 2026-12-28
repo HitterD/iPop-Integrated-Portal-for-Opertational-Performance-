@@ -1,0 +1,33 @@
+@using IPop.Web.Services
+
+@* The bar above the composer while a message is edited: what is edited, the original, cancel, and a failed save. *@
+<div class="reply-bar edit-bar">
+    <i data-lucide="pencil" class="reply-bar-ic"></i>
+    <button type="button" class="rq eb-go" aria-label="Go to the message you are editing" @onclick="OnGo">
+        <span class="rq-name">@Session.Title</span><span class="rq-text">@Quote</span>
+    </button>
+    <button type="button" class="close-reply" title="Cancel editing" aria-label="Cancel editing" @onclick="OnCancel"><i data-lucide="x"></i></button>
+</div>
+@if (Session.Failure != ChatEditFailure.None)
+{
+    <div class="upload-error edit-err" role="alert">
+        <i data-lucide="circle-alert"></i>
+        @if (Session.Failure == ChatEditFailure.Retry)
+        {
+            <span>Couldn't save your edit. Your text is still here.</span>
+            <button type="button" class="upload-retry" @onclick="OnRetry"><i data-lucide="rotate-ccw"></i> Try again</button>
+        }
+        else
+        {
+            <span>You can no longer edit this message. Your text is still here.</span>
+        }
+    </div>
+}
+
+@code {
+    [Parameter, EditorRequired] public ChatEditSession Session { get; set; } = default!;
+    [Parameter] public string Quote { get; set; } = "";
+    [Parameter] public EventCallback OnGo { get; set; }
+    [Parameter] public EventCallback OnCancel { get; set; }
+    [Parameter] public EventCallback OnRetry { get; set; }
+}

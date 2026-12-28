@@ -17,7 +17,8 @@ namespace IPop.Web.Pages;
 
 public partial class Files
 {
-    private bool isSheetPreview => previewItem is not null && IsSheetPreviewable(previewItem.Name);
+    // .xls joins the sheet viewer once the API has converted it to .xlsx (previewSheetBytes set); otherwise it stays on SheetJS.
+    private bool isSheetPreview => previewItem is not null && (IsSheetPreviewable(previewItem.Name) || (GetFileExt(previewItem.Name) == ".xls" && previewSheetBytes is not null));
 
     private async Task Preview(SynoItemDto it)
     {
@@ -35,12 +36,7 @@ public partial class Files
             try { await fx.InvokeVoidAsync("zoomPreview", server + ":" + it.Path); } catch (JSException) { }
         mRef ??= DotNetObjectReference.Create(this);
         try { mPreviewPushed = await JS.InvokeAsync<bool>("ipop.mobile.pushDetail", mRef, nameof(CloseMobilePreview)); } catch (JSException) { }
-        // Phone Office previews use the existing permission-checked ONLYOFFICE editor route.
-        if (Phone.IsPhone && IsCoAuthorable(it.Name))
-        {
-            previewLoading = false;
-            return;
-        }
+        // Phone (U-7): a glance is the same quick server render as Quick Look; "Open full view" opens ONLYOFFICE in the app.
         if (IsVideoPreviewable(it.Name))
         {
             // Streamed: the player seeks with Range; Download stays in the toolbar. The NAS file is copied to the
@@ -60,7 +56,10 @@ public partial class Files
         {
             try
             {
-                var res2 = await Auth.SendAsync(HttpMethod.Get, $"/api/files/download?server={server}&path={Uri.EscapeDataString(it.Path)}");
+                // Radzen parses the workbook in WASM, so these bytes must come here (no base64 hop). mtime + size give the
+                // browser an ETag to revalidate with: reopening an unchanged sheet is a 304, not a second download (F-7).
+                if (it.Size > MaxSheetPreviewBytes) { previewError = "This spreadsheet is too large to preview here. Download it to open on your computer."; return; }
+                var res2 = await Auth.SendAsync(HttpMethod.Get, $"/api/files/download?server={server}&path={Uri.EscapeDataString(it.Path)}&mtime={it.Mtime}&size={it.Size}");
                 if (!res2.IsSuccessStatusCode) { previewError = "Could not load preview."; return; }
                 previewSheetBytes = await res2.Content.ReadAsByteArrayAsync();
                 previewLoading = false;
@@ -73,17 +72,26 @@ public partial class Files
         }
         if (GetFileExt(it.Name) == ".xls")
         {
-            // Legacy binary Excel - rendered client-side by SheetJS (ipop.renderOffice).
+            // Legacy binary Excel: the API converts it to .xlsx so the fixed spreadsheet viewer shows it
+            // (cached values, hidden sheets, images). If that fails, fall back to the text-only SheetJS table.
             try
             {
-                var res2 = await Auth.SendAsync(HttpMethod.Get, $"/api/files/download?server={server}&path={Uri.EscapeDataString(it.Path)}");
-                if (!res2.IsSuccessStatusCode) { previewError = "Could not load preview."; return; }
-                var bytes2 = await res2.Content.ReadAsByteArrayAsync();
-                var b642 = Convert.ToBase64String(bytes2);
+                var conv = await Auth.SendAsync(HttpMethod.Get, $"/api/files/preview?server={server}&path={Uri.EscapeDataString(it.Path)}");
+                if (previewItem != it) return;
+                if (conv.IsSuccessStatusCode)
+                {
+                    previewSheetBytes = await conv.Content.ReadAsByteArrayAsync();
+                    previewLoading = false;
+                    StateHasChanged(); await JS.InvokeVoidAsync("ipop.icons");
+                    return;
+                }
+                // SheetJS fetches the file itself from a signed URL: the bytes never enter the WASM heap.
+                var link = await FileLinks.GetAsync(Auth, Http, server, it.Path, FileLinks.Download, it.Size, it.Mtime);
+                if (link.Url is null) { previewError = link.Message ?? "Could not load preview."; return; }
                 previewLoading = false;
                 StateHasChanged();
                 await Task.Delay(50);
-                var ok = await JS.InvokeAsync<bool>("ipop.renderOffice", b642, "xls");
+                var ok = await JS.InvokeAsync<bool>("ipop.renderOffice", link.Url, "xls");
                 if (!ok) previewError = "Preview not available - use Download.";
                 await JS.InvokeVoidAsync("ipop.icons");
                 return;
@@ -92,26 +100,22 @@ public partial class Files
             finally { previewLoading = false; StateHasChanged(); await JS.InvokeVoidAsync("ipop.icons"); }
             return;
         }
+        if (GetFileExt(it.Name) == ".ppt")
+        {
+            // DevExpress cannot read the binary PowerPoint format: send people to the full view instead of a blank card.
+            previewError = "Older PowerPoint (.ppt) files can't be previewed here. Use Open full view to read it, or Download.";
+            previewLoading = false;
+            return;
+        }
         if (IsOfficePreviewable(it.Name))
         {
+            // Converted to PDF once on the server (cached by file version); the viewer reads it from a signed URL.
             try
             {
-                var res2 = await Auth.SendAsync(HttpMethod.Get, $"/api/files/preview?server={server}&path={Uri.EscapeDataString(it.Path)}");
-                if (!res2.IsSuccessStatusCode)
-                {
-                    var errText = "Document preview is unavailable.";
-                    try
-                    {
-                        var errJson = await res2.Content.ReadFromJsonAsync<System.Text.Json.JsonElement>();
-                        if (errJson.TryGetProperty("message", out var m) && !string.IsNullOrWhiteSpace(m.GetString()))
-                            errText = m.GetString()!;
-                    }
-                    catch { }
-                    previewError = errText;
-                    return;
-                }
-                var bytes2 = await res2.Content.ReadAsByteArrayAsync();
-                previewUrl = await JS.InvokeAsync<string>("ipop.preview", Convert.ToBase64String(bytes2), "application/pdf", it.Name);
+                var link = await FileLinks.GetAsync(Auth, Http, server, it.Path, FileLinks.Preview, it.Size, it.Mtime);
+                if (link.Url is null) { previewError = link.Message ?? "Document preview is unavailable."; return; }
+                if (previewItem != it) return;
+                previewUrl = link.Url;
                 previewMime = "application/pdf";
             }
             catch (Exception ex) { previewError = $"Failed to load preview: {ex.Message}"; }
@@ -127,11 +131,14 @@ public partial class Files
                 previewUrl = named;
                 return;
             }
-            var res = await Auth.SendAsync(HttpMethod.Get, $"/api/files/download?server={server}&path={Uri.EscapeDataString(it.Path)}");
-            if (!res.IsSuccessStatusCode) { previewError = "Could not load preview."; return; }
-            var bytes = await res.Content.ReadAsByteArrayAsync();
-            var b64 = Convert.ToBase64String(bytes);
-            previewUrl = await JS.InvokeAsync<string>("ipop.preview", b64, previewMime, it.Name);
+            var link = await FileLinks.GetAsync(Auth, Http, server, it.Path, FileLinks.Inline, it.Size, it.Mtime);
+            if (link.Url is null)
+            {
+                previewError = link.Status == 415 ? "There is no preview for this kind of file. Download it to open on your computer." : link.Message ?? "Could not load preview.";
+                return;
+            }
+            if (previewItem != it) return;
+            previewUrl = link.Url;
         }
         catch { previewError = "Preview failed."; }
         finally { previewLoading = false; StateHasChanged(); await JS.InvokeVoidAsync("ipop.icons"); }
@@ -178,6 +185,9 @@ public partial class Files
     }
 
     private static bool IsCoAuthorable(string name) => GetFileExt(name) is ".docx" or ".doc" or ".xlsx" or ".xls" or ".pptx" or ".ppt" or ".rtf";
+    /// Office files ONLYOFFICE can show read-only ("Open full view").
+    private static bool IsFullViewable(string name) => GetFileExt(name) is ".docx" or ".doc" or ".xlsx" or ".xls" or ".pptx" or ".ppt";
+    private string GetFullViewUrl(SynoItemDto it) => GetEditorUrl(it) + "&mode=view";
     private string GetEditorUrl(SynoItemDto it) => $"/files/editor?server={server}&path={Uri.EscapeDataString(it.Path)}";
 
     private async Task PrintPreview()
@@ -186,13 +196,16 @@ public partial class Files
         await JS.InvokeVoidAsync("ipop.printUrl", previewUrl);
     }
 
+    /// Files up to this size preview as a spreadsheet; Radzen reads them into WASM memory, so bigger ones are downloaded instead.
+    private const long MaxSheetPreviewBytes = 30L * 1024 * 1024;
+
+    /// The browser downloads straight from a signed URL (audit item 62, B-6): no byte[] and no base64 string in the tab.
     private async Task Download(SynoItemDto it)
     {
-        var res = await Auth.SendAsync(HttpMethod.Get, $"/api/files/download?server={server}&path={Uri.EscapeDataString(it.Path)}");
-        if (!res.IsSuccessStatusCode) { loadError = "Download failed."; return; }
-        var bytes = await res.Content.ReadAsByteArrayAsync();
-        var b64 = Convert.ToBase64String(bytes);
-        await JS.InvokeVoidAsync("ipop.download", b64, it.Name);
+        var link = await FileLinks.GetAsync(Auth, Http, server, it.Path, FileLinks.Download, it.Size, it.Mtime);
+        if (link.Url is null) { loadError = link.Message ?? "Download failed."; return; }
+        try { await FileLinks.SaveAsync(JS, link.Url, it.Name); }
+        catch (JSException) { loadError = "Download failed."; }
     }
 
 }

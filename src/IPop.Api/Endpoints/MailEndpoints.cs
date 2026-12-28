@@ -1,8 +1,11 @@
 using IPop.Api.Rbac;
+using IPop.Infrastructure.Chat;
 using IPop.Application.Files;
 using IPop.Application.Mail;
 using IPop.Application.Realtime;
 using IPop.Core.Entities;
+using IPop.Infrastructure.Mail;
+using IPop.Infrastructure.Notifications;
 using IPop.Infrastructure.Persistence;
 using Microsoft.AspNetCore.Http.Features;
 using Microsoft.EntityFrameworkCore;
@@ -13,7 +16,8 @@ public static class MailEndpoints
 {
     public static IEndpointRouteBuilder MapMail(this IEndpointRouteBuilder app)
     {
-        var g = app.MapGroup("/api/mail").RequireAuthorization().RequirePermission("mail.read");
+        var g = app.MapGroup("/api/mail").RequireAuthorization().RequirePermission("mail.read")
+            .AddEndpointFilter<MailNikFilter>().AddEndpointFilter<IPop.Api.Notifications.OutsideMailFilter>();
 
         // ──────────────────────────────────────────────────────────────────────
         // Folder queries
@@ -21,7 +25,7 @@ public static class MailEndpoints
 
         // GET /api/mail/folders/{folder}?page=1&pageSize=20&q=&starredOnly=&unreadOnly=&senderNik=
         g.MapGet("/folders/{folder}", async (string folder, int? page, int? pageSize, string? q, bool? starredOnly, bool? unreadOnly, string? senderNik, string? label,
-            DateTime? dateFrom, DateTime? dateTo, bool? hasAttachment, string? importance,
+            DateTime? dateFrom, DateTime? dateTo, bool? hasAttachment, string? importance, string? after, string? tag,
             HttpContext http, IMailService svc, IPopDbContext db, CancellationToken ct) =>
         {
             var userId = await GetUserIdAsync(http, db);
@@ -38,7 +42,8 @@ public static class MailEndpoints
                 "scheduled" => MailFolder.Scheduled,
                 _ => MailFolder.Inbox
             };
-            var search = new MailSearchRequest(q, starredOnly, unreadOnly, senderNik, label, dateFrom, dateTo, hasAttachment, importance);
+            var search = new MailSearchRequest(q, starredOnly, unreadOnly, senderNik, label, dateFrom, dateTo, hasAttachment, importance, after, tag,
+                IncludeNik: http.User.IsInRole("Admin"));
             var result = await svc.GetFolderAsync(userId.Value, parsed, Math.Max(1, page ?? 1), Math.Clamp(pageSize ?? 20, 1, 100), search, ct);
             return Results.Ok(result);
         });
@@ -650,8 +655,8 @@ public static class MailEndpoints
                 var combined = Path.GetFullPath(Path.Combine(env.ContentRootPath, attachment.SynologyPath));
                 if (!combined.StartsWith(root + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase) || !File.Exists(combined))
                     return Results.NotFound();
-                var stream = File.OpenRead(combined);
-                return ServeAttachment(http, stream, attachment, inline);
+                try { return ServeAttachment(http, File.OpenRead(combined), attachment, inline); }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return DiskUnreadable(http, ex, id); }
             }
             try
             {
@@ -732,6 +737,7 @@ public static class MailEndpoints
             }
             catch (FileNotFoundException) { return Results.NotFound(); }
             catch (InvalidDataException) { return Results.NotFound(); }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return DiskUnreadable(http, ex, id); }
             catch (SynoException ex) when (ex.IsAuthFailure)
             {
                 return Results.Json(new { code = "synology_credential_required", message = ex.Message }, statusCode: 401);
@@ -986,7 +992,9 @@ public static class MailEndpoints
             db.MailRecipients.RemoveRange(mail.Recipients.Where(r => r.RecipientType != "from" && r.UserId != mail.SenderId));
             mail.Status = "recalled";
             mail.UpdatedAt = now;
-            await db.SaveChangesAsync(ct);
+            await MailRecallNotifications.StageAsync(db, mail.Id, now, ct);
+            await TargetNotifications.SaveSkippingDeletedAsync(db, ct);
+            http.RequestServices.GetService<MailNotifySignal>()?.Notify();
 
             // Recalled mail leaves the recipients' inboxes: resync their lists + badges, and the
             // sender's other tabs. Best-effort — a hub failure never fails the recall.
@@ -1082,13 +1090,14 @@ public static class MailEndpoints
         return app;
     }
 
-    /// Up to 5 files of 500 MB each per request, plus multipart framing.
-    internal const int MaxUploadFiles = 5;
+    /// Up to 20 files of 500 MB each per upload. The browser sends one file per request, so a single request is bounded
+    /// by 5 files' worth of bytes (plus multipart framing), not by the file count.
+    internal const int MaxUploadFiles = 20;
     internal const long MaxUploadFileBytes = 500L * 1024 * 1024;
-    internal const long MaxUploadRequestBytes = MaxUploadFiles * MaxUploadFileBytes + 1024 * 1024;
+    internal const long MaxUploadRequestBytes = 5 * MaxUploadFileBytes + 1024 * 1024;
     /// Send/draft/forward bodies carry pasted images as data: URIs until the server moves them to the NAS.
     internal const long MaxComposeRequestBytes = 128L * 1024 * 1024;
-    private const string UploadTooLargeMessage = "The upload is too large. Attach at most 5 files of 500 MB each.";
+    private const string UploadTooLargeMessage = "The upload is too large. Each file can be up to 500 MB; send fewer files at a time.";
     private static string FileTooLargeMessage(string? name) => $"File '{name}' exceeds the 500 MB limit.";
 
     public record NasAttachRequest(string? Server, IReadOnlyList<string>? Paths);
@@ -1135,19 +1144,31 @@ public static class MailEndpoints
             catch (Exception ex) when (!ct.IsCancellationRequested)
             {
                 var logger = http.RequestServices.GetService<ILoggerFactory>()?.CreateLogger("MailEndpoints");
-                logger?.LogWarning(ex, "Shared Synology mail upload failed at {Server}:{Path}, falling back to local storage",
-                    serviceServer, $"{mailPath}/{uniqueName}");
+                logger?.LogWarning("Shared Synology mail upload of stored file {FileId} (.{Extension}) failed at {Server} ({Error}), falling back to local storage",
+                    ChatLogText.FileId(uniqueName), ChatLogText.Extension(safeName), serviceServer, ChatLogText.Failure(ex));
             }
         }
 
         if (!uploadedToSynology)
         {
             var dir = Path.Combine(env.ContentRootPath, "mail-files", userId.ToString("N"));
-            Directory.CreateDirectory(dir);
-            var full = Path.Combine(dir, uniqueName);
-            src.Position = start;
-            await using (var fs = File.Create(full))
-                await src.CopyToAsync(fs, ct);
+            try
+            {
+                Directory.CreateDirectory(dir);
+                var full = Path.Combine(dir, uniqueName);
+                src.Position = start;
+                await using (var fs = File.Create(full))
+                    await src.CopyToAsync(fs, ct);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                // A disk error quotes the path, which ends in the file's name, and the unhandled-exception handler logs what it gets:
+                // log the id here and pass on an exception that says nothing. Still a 500, as before.
+                http.RequestServices.GetService<ILoggerFactory>()?.CreateLogger("MailEndpoints")
+                    .LogError("Mail upload: stored file {FileId} (.{Extension}) could not be written to the local disk ({Error})\n{Stack}",
+                        ChatLogText.FileId(uniqueName), ChatLogText.Extension(safeName), ChatLogText.Failure(ex), ex.StackTrace);
+                throw new IOException("The mail upload could not be written to the local disk.");
+            }
             server = "local";
             storedPath = Path.Combine("mail-files", userId.ToString("N"), uniqueName).Replace('\\', '/');
             if (isRaster) thumbnailPath = storedPath;
@@ -1258,6 +1279,8 @@ public static class MailEndpoints
         "group_not_found" => "One of the groups no longer exists. Remove it and try again.",
         "reply_all_blocked" => "This mail went to many people. Your reply can only go to the sender.",
         "no_recipients" => "Add at least one recipient.",
+        "invalid_official_tag" => "One of the official tags is no longer available. Remove it from the subject and send again.",
+        "too_many_tags" => $"Up to {MailSubjectTags.MaxChips} tags per subject.",
         "subject_required" => "Add a subject.",
         "subject_too_long" => "The subject is too long.",
         "body_required" => "Write a message.",
@@ -1272,6 +1295,14 @@ public static class MailEndpoints
         http.RequestServices.GetService<ILoggerFactory>()?.CreateLogger("MailEndpoints")
             .LogWarning(ex, "Mail attachment {AttachmentId}: file storage error", attachmentId);
         return Results.Json(new { code = "synology_error", message = "File storage is unavailable. Try again shortly." }, statusCode: 502);
+    }
+
+    /// The answer the unhandled-exception handler gave, without its log line: the exception quotes the path, which ends in the file's name.
+    private static IResult DiskUnreadable(HttpContext http, Exception ex, Guid attachmentId)
+    {
+        http.RequestServices.GetService<ILoggerFactory>()?.CreateLogger("MailEndpoints")
+            .LogError("Mail attachment {AttachmentId}: local file could not be read ({Error})", attachmentId, ChatLogText.Failure(ex));
+        return Results.Json(new { code = "server_error" }, statusCode: 500);
     }
 
     private static IResult ResultOrError(SendMailResult result)
@@ -1420,7 +1451,7 @@ public static class MailEndpoints
             m.Body ?? "",
             m.IsHtml,
             m.Sender?.Name ?? "Unknown",
-            m.Sender?.Nik ?? "",
+            "",   // the renderers print names only; a NIK never goes into an export
             string.Join("; ", PdfVisibleRecipients(m, userId).Select(r => r.User?.Name ?? "Unknown")),
             m.Signature,
             m.Importance,

@@ -58,10 +58,6 @@ public class ProjectsFilesLiveRefreshTests
     [InlineData("Post", "/rename")]
     [InlineData("Post", "/folder")]
     [InlineData("Post", "/delete")]
-    [InlineData("Post", "/move")]
-    [InlineData("Post", "/copy")]
-    [InlineData("Post", "/recycle/restore")]
-    [InlineData("Post", "/recycle/empty")]
     [InlineData("Post", "/sharing")]
     [InlineData("Delete", "/sharing")]
     public void MutatingFileRoute_PushesFilesChanged(string verb, string route)
@@ -69,5 +65,20 @@ public class ProjectsFilesLiveRefreshTests
         var src = RepoFile("src/IPop.Api/Endpoints/FileEndpoints.cs");
         var r = Routes(src).Single(x => x.Verb == verb && x.Route == route);
         Assert.Contains("FilesRealtime.PushAsync(", r.Body);
+    }
+
+    /// Move, copy, restore and empty-bin live in FilePlacementEndpoints (audit item 62): the three that share
+    /// the Place helper push from there, empty-bin pushes itself.
+    [Theory]
+    [InlineData("/move")]
+    [InlineData("/copy")]
+    [InlineData("/recycle/restore")]
+    [InlineData("/recycle/empty")]
+    public void MutatingPlacementRoute_PushesFilesChanged(string route)
+    {
+        var src = RepoFile("src/IPop.Api/Endpoints/FilePlacementEndpoints.cs");
+        var r = Routes(src).Single(x => x.Verb == "Post" && x.Route == route);
+        Assert.True(r.Body.Contains("FilesRealtime.PushAsync(") || (r.Body.Contains("Place(") && src.Contains("await FilesRealtime.PushAsync(realtime, server")),
+            $"{route} must push filesChanged");
     }
 }

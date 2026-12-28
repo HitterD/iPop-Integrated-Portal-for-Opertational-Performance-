@@ -1,6 +1,7 @@
 using System.Collections.Concurrent;
 using System.Security.Cryptography;
 using System.Text;
+using IPop.Api.Chat;
 using IPop.Application.Attachments;
 using IPop.Application.Files;
 using IPop.Core.Entities;
@@ -74,7 +75,7 @@ public static class MediaStreamEndpoints
             if (local is { Path: { } path })
             {
                 http.Response.Headers.CacheControl = "private, max-age=600";
-                return Results.File(path, media.Mime, enableRangeProcessing: true);
+                return new LocalFileResult(Results.File(path, media.Mime, enableRangeProcessing: true), path);
             }
 
             // NAS: serve the cached copy, or start the copy and ask the player to come back shortly.
@@ -147,7 +148,7 @@ public static class MediaStreamEndpoints
             // Ranges only for video/audio: a PDF viewer asking for later chunks after the 5-minute ticket expired
             // would break mid-document, so documents and pictures are sent whole while the ticket is valid.
             var ranges = IsStreamable(media.Mime);
-            if (local is { Path: { } path }) { Named(); return Results.File(path, media.Mime, enableRangeProcessing: ranges); }
+            if (local is { Path: { } path }) { Named(); return new LocalFileResult(Results.File(path, media.Mime, enableRangeProcessing: ranges), path); }
             try
             {
                 var cached = await Cache(cfg).GetAsync(media.Key, c => OpenNasAsync(media, scopes, c), ct);
@@ -227,9 +228,9 @@ public static class MediaStreamEndpoints
         return new MediaRef("mail", id.ToString("N"), userId, a.FileName, ChatEndpoints.ResolveMime(a.FileName, a.MimeType));
     }
 
-    private static async Task<bool> CanReadMailAsync(IPopDbContext db, MailAttachment a, Guid userId, CancellationToken ct) =>
+    internal static async Task<bool> CanReadMailAsync(IPopDbContext db, MailAttachment a, Guid userId, CancellationToken ct) =>
         a.MailId is { } mailId
-            ? await db.MailRecipients.AnyAsync(r => r.MailId == mailId && r.UserId == userId, ct)
+            ? await db.MailRecipients.AnyAsync(r => r.MailId == mailId && r.UserId == userId && r.Folder != "pending", ct)
             : MailEndpoints.IsPendingUploadOf(a, userId);
 
     private static async Task<MediaRef?> SharedRefAsync(IPopDbContext db, IEnumerable<IAttachmentAccessPolicy> policies, Guid id, Guid userId, CancellationToken ct)
@@ -260,10 +261,10 @@ public static class MediaStreamEndpoints
         _ => ChatEndpoints.ResolveMime(name, null),
     };
 
-    private static async Task<bool> StillAllowedAsync(MediaRef m, IPopDbContext db, IEnumerable<IAttachmentAccessPolicy> policies, CancellationToken ct)
+    internal static async Task<bool> StillAllowedAsync(MediaRef m, IPopDbContext db, IEnumerable<IAttachmentAccessPolicy> policies, CancellationToken ct)
     {
         var user = await db.Users.AsNoTracking().Where(u => u.Id == m.UserId).Select(u => new { u.IsActive, u.LockedUntil }).FirstOrDefaultAsync(ct);
-        if (user is null || !user.IsActive || user.LockedUntil > DateTime.UtcNow) return false;
+        if (user is null || !IPop.Infrastructure.Auth.AccessTokenGuard.AccountUsable(user.IsActive, user.LockedUntil, DateTime.UtcNow)) return false;
         return m.Source switch
         {
             "chat" => Guid.TryParseExact(m.Key, "N", out var id) && await db.ChatAttachments.AsNoTracking().FirstOrDefaultAsync(x => x.Id == id, ct) is { } a

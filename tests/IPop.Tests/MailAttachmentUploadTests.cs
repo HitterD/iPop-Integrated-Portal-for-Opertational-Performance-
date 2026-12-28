@@ -55,7 +55,8 @@ public sealed class MailAttachmentUploadTests
         Assert.Equal(500L * 1024 * 1024, MailEndpoints.MaxUploadFileBytes);
         Assert.Equal(MailEndpoints.MaxUploadFileBytes, IPop.Web.Services.MailUploadBridge.MaxFileBytes);
         Assert.Equal(MailEndpoints.MaxUploadFiles, IPop.Web.Services.MailUploadBridge.MaxFiles);
-        Assert.True(MailEndpoints.MaxUploadRequestBytes >= MailEndpoints.MaxUploadFiles * MailEndpoints.MaxUploadFileBytes);
+        Assert.Equal(20, MailEndpoints.MaxUploadFiles);
+        Assert.True(MailEndpoints.MaxUploadRequestBytes >= MailEndpoints.MaxUploadFileBytes); // one file per request from the browser
         Assert.Equal(10 * 1024 * 1024, IPop.Infrastructure.Mail.MailHtml.MaxImageBytes);
         // A 10 MB picture as a data: URI must fit the compose request the body travels in.
         Assert.True(MailEndpoints.MaxComposeRequestBytes > IPop.Infrastructure.Mail.MailHtml.MaxDataImageChars);

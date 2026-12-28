@@ -83,6 +83,7 @@ public sealed class HttpIdeskClient : IIdeskClient
     private readonly ILogger<HttpIdeskClient> _logger;
     private readonly ResiliencePipeline<HttpResponseMessage> _reads;
     private readonly ResiliencePipeline<HttpResponseMessage> _writes;
+    private readonly ResiliencePipeline<HttpResponseMessage> _once;   // no retry at all
 
     public HttpIdeskClient(HttpClient http, IdeskOptions options, ILogger<HttpIdeskClient> logger)
     {
@@ -100,6 +101,7 @@ public sealed class HttpIdeskClient : IIdeskClient
             .Handle<HttpRequestException>().Handle<TimeoutRejectedException>()
             .HandleResult(r => r.StatusCode is HttpStatusCode.BadGateway or HttpStatusCode.GatewayTimeout));
         _writes = Pipeline(1, new PredicateBuilder<HttpResponseMessage>().Handle<HttpRequestException>());
+        _once = new ResiliencePipelineBuilder<HttpResponseMessage>().AddTimeout(CallTimeout).Build();
     }
 
     private static ResiliencePipeline<HttpResponseMessage> Pipeline(int retries, PredicateBuilder<HttpResponseMessage> handle) =>
@@ -129,7 +131,10 @@ public sealed class HttpIdeskClient : IIdeskClient
                 Strings(m, "categories"),
                 Str(m, "defaultCategory"),
                 Strings(m, "priorities"),
-                m.TryGetProperty("supportsHardwareInstallation", out var h) && h.ValueKind == JsonValueKind.True))
+                m.TryGetProperty("supportsHardwareInstallation", out var h) && h.ValueKind == JsonValueKind.True,
+                m.TryGetProperty("categoryDescriptions", out var d) && d.ValueKind == JsonValueKind.Object
+                    ? d.EnumerateObject().Where(p => p.Value.ValueKind == JsonValueKind.String).ToDictionary(p => p.Name, p => p.Value.GetString()!)
+                    : null))
                 .Where(m => m.Slug.Length > 0).ToList();
             return new(IdeskOutcome.Ok, list);
         }
@@ -195,11 +200,33 @@ public sealed class HttpIdeskClient : IIdeskClient
         }
     }
 
-    public async Task<IdeskResult<bool>> ReplyAsync(string ticketRef, string nik, string content, CancellationToken ct = default)
+    public async Task<IdeskResult<bool>> ReplyAsync(string ticketRef, string nik, string content, Guid? clientRequestId = null, CancellationToken ct = default)
     {
-        var body = JsonSerializer.Serialize(new { nik, content });
-        var (outcome, _, msg) = await SendAsync(HttpMethod.Post, "tickets/" + Uri.EscapeDataString(ticketRef) + "/messages", body, ct);
+        var path = "tickets/" + Uri.EscapeDataString(ticketRef) + "/messages";
+        // Never resent by itself: without a clientRequestId (older Notifier, older iDesk) iDesk would post it twice.
+        Task<(IdeskOutcome, string?, string?)> Post(object body) => SendAsync(HttpMethod.Post, path, JsonSerializer.Serialize(body), ct, once: true);
+        var (outcome, json, msg) = await (clientRequestId is { } key ? Post(new { nik, content, clientRequestId = key }) : Post(new { nik, content }));
+        // An iDesk rolled back to before the field refuses it before storing anything, so this one resend is safe.
+        if (clientRequestId is not null && outcome == IdeskOutcome.Rejected && RefusesRequestId(json))
+        {
+            _logger.LogWarning("iDesk does not accept clientRequestId; ticket reply sent again without it");
+            (outcome, _, msg) = await Post(new { nik, content });
+        }
         return new(outcome, outcome == IdeskOutcome.Ok, msg);
+    }
+
+    /// iDesk's ValidationPipe naming the unknown field. The whole body is searched: with a second invalid field the
+    /// summary in "message" no longer names it.
+    private static bool RefusesRequestId(string? json) => json is not null && IsIdeskAnswer(json, 400)
+        && json.Contains("property clientRequestId should not exist", StringComparison.Ordinal);
+
+    public async Task<IdeskResult<IdeskTicket>> ConfirmResolutionAsync(string ideskTicketId, string nik, CancellationToken ct = default)
+    {
+        // The signature covers the body only, so the signed body names the ticket too.
+        var body = JsonSerializer.Serialize(new { nik, ticketId = ideskTicketId });
+        var (outcome, json, msg) = await SendAsync(HttpMethod.Post, "tickets/" + Uri.EscapeDataString(ideskTicketId) + "/confirm-resolution",
+            body, ct, once: true, confirming: true);
+        return outcome == IdeskOutcome.Ok ? ParseOne(json!) : new(outcome, null, msg);
     }
 
     public async Task<IdeskResult<IReadOnlyList<IdeskBooking>>> ListZoomBookingsAsync(string nik, DateOnly from, DateOnly to, CancellationToken ct = default)
@@ -220,7 +247,8 @@ public sealed class HttpIdeskClient : IIdeskClient
         }
     }
 
-    private async Task<(IdeskOutcome, string?, string?)> SendAsync(HttpMethod method, string path, string? body, CancellationToken ct)
+    private async Task<(IdeskOutcome, string?, string?)> SendAsync(HttpMethod method, string path, string? body, CancellationToken ct,
+        bool once = false, bool confirming = false)
     {
         if (!_options.IsConfigured)
         {
@@ -229,7 +257,7 @@ public sealed class HttpIdeskClient : IIdeskClient
         }
 
         var endpoint = new Uri(new Uri(_options.BaseUrl), path);
-        var pipeline = method == HttpMethod.Get ? _reads : _writes;
+        var pipeline = method == HttpMethod.Get ? _reads : once ? _once : _writes;
         HttpStatusCode status;
         string json;
         try
@@ -262,11 +290,14 @@ public sealed class HttpIdeskClient : IIdeskClient
         _logger.LogWarning("iDesk {Method} {Path} answered {Status}", method, endpoint.AbsolutePath, code);
         return code switch
         {
-            404 => (IdeskOutcome.NotFound, null, message),
+            // A proxy also answers 404 while iDesk is down: only iDesk's own answer means "no such thing".
+            404 when IsIdeskAnswer(json, 404) => (IdeskOutcome.NotFound, null, message),
+            403 when confirming && IsIdeskAnswer(json, 403) => (IdeskOutcome.Forbidden, null, message),
+            409 when confirming && IsIdeskAnswer(json, 409) => (IdeskOutcome.Conflict, null, message),
             422 => (IdeskOutcome.NotRegistered, null, message),
             // 401/403 = clock or secret mismatch, 408/429/5xx = transient: none is the user's fault.
-            401 or 403 or 408 or 429 or >= 500 => (IdeskOutcome.Unreachable, null, message ?? "iDesk could not be reached."),
-            _ => (IdeskOutcome.Rejected, null, message ?? "iDesk rejected the ticket."),
+            401 or 403 or 404 or 408 or 429 or >= 500 => (IdeskOutcome.Unreachable, null, message ?? "iDesk could not be reached."),
+            _ => (IdeskOutcome.Rejected, json, message ?? "iDesk rejected the ticket."),
         };
     }
 
@@ -314,7 +345,9 @@ public sealed class HttpIdeskClient : IIdeskClient
             PublicLink(Str(t, "url")),
             ParseVisit(t),
             assigneeEl.ValueKind == JsonValueKind.Object ? Str(assigneeEl, "nik") : null,
-            Date(t, "resolutionDeadlineAt"));
+            Date(t, "resolutionDeadlineAt"),
+            Str(t, "description"),
+            t.TryGetProperty("visit", out var v) && v.ValueKind == JsonValueKind.Null);
     }
 
     private static IdeskVisit? ParseVisit(JsonElement t)
@@ -368,6 +401,18 @@ public sealed class HttpIdeskClient : IIdeskClient
         Str(e, name) is { } s && DateTime.TryParse(s, CultureInfo.InvariantCulture,
             DateTimeStyles.AdjustToUniversal | DateTimeStyles.AssumeUniversal, out var d)
             ? DateTime.SpecifyKind(d, DateTimeKind.Utc) : null;
+
+    /// iDesk's own error body names its status; a proxy in between answers something else.
+    private static bool IsIdeskAnswer(string json, int status)
+    {
+        try
+        {
+            using var doc = JsonDocument.Parse(json);
+            return doc.RootElement.ValueKind == JsonValueKind.Object && doc.RootElement.TryGetProperty("statusCode", out var s)
+                && s.ValueKind == JsonValueKind.Number && s.TryGetInt32(out var code) && code == status;
+        }
+        catch (JsonException) { return false; }
+    }
 
     /// NestJS puts errors in "message", either a string or an array of strings.
     private static string? ExtractMessage(string json)

@@ -243,7 +243,16 @@ spec:
         - name: onlyoffice
           image: onlyoffice/documentserver:9.4.0
           env:
-            - { name: JWT_ENABLED, value: "false" }
+            # Every editor config and save callback is signed with the shared secret (audit item 62, B-2).
+            # Secret onlyoffice-jwt is created once by bootstrap/secrets.sh (docs/deploy/k3s/03-secrets.md);
+            # ipop-api reads the same key. Optional so a missing secret leaves the docserver up but refusing
+            # every editor (it then makes up a random secret) instead of failing to start.
+            - { name: JWT_ENABLED, value: "true" }
+            - name: JWT_SECRET
+              valueFrom: { secretKeyRef: { name: onlyoffice-jwt, key: secret, optional: true } }
+            - { name: JWT_HEADER, value: Authorization }
+            # Needed: the docserver downloads documents from http://ipop-api.ipop.svc (a cluster-private
+            # address). With JWT on, the conversion API no longer fetches URLs for unsigned requests.
             - { name: ALLOW_PRIVATE_IP_ADDRESS, value: "true" }
             - { name: USE_UNAUTHORIZED_STORAGE, value: "true" }
           ports: [{ containerPort: 80, name: http }]

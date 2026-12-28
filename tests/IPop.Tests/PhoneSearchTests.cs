@@ -17,7 +17,7 @@ public class PhoneSearchTests
         {
             if (r.Method == HttpMethod.Delete) Deleted.Add(r.RequestUri!.AbsolutePath);
             object payload = r.RequestUri!.AbsolutePath switch {
-                "/api/chat/rooms" => new IPop.Application.Chat.PagedResult<IPop.Application.Chat.RoomListDto>([new(Guid.NewGuid(), "direct", null, "PRIVATE-NIK", "Real Recent Person", null, DateTime.UtcNow, 0, false, false, false, "on", false, false, null)], 1, 1, 8),
+                "/api/search/frequent-contacts" => new[] { new IPop.Application.Search.FrequentContactDto(Guid.NewGuid(), "Real Recent Person", "RR", "#2e7d5b", null, "on", Guid.NewGuid().ToString()) },
                 "/api/search/history" => new[] { new CommandPalette.SearchHistoryItemDto(HistoryId, "Maintenance", DateTime.UtcNow) },
                 "/api/search/modules" => new[] { new CommandPalette.SearchModuleInfoDto("notes", "Notes", "notebook", 1) },
                 "/api/search/modules/notes" => new CommandPalette.SearchPageDto("notes", "ready", [new("n1", "notes", "Maintenance plan", null, "UPS", "/notes?id=n1", "notebook", null, "title")], 1, 1, 5, false),
@@ -36,8 +36,12 @@ public class PhoneSearchTests
         await cut.InvokeAsync(palette.Open);
         cut.WaitForAssertion(() => Assert.Single(cut.FindAll(".m-search")));
         cut.WaitForAssertion(() => Assert.True(cut.Markup.Contains("Maintenance"), cut.Markup));
-        cut.WaitForAssertion(() => Assert.Contains("Real Recent Person", cut.Markup));
-        Assert.DoesNotContain("PRIVATE-NIK", cut.Find(".m-search").TextContent);
+        // Frequently contacted (item 205) replaces the plain "Recent contacts" names; Quick actions replace "Jump to".
+        cut.WaitForAssertion(() => Assert.NotNull(cut.Find(".gs-mppl button[aria-label='Chat with Real Recent Person']")));
+        Assert.Equal("Real", cut.Find(".gs-mppl .gs-ppl-n").TextContent);
+        Assert.Contains("New note", cut.Find(".gs-mqa").TextContent);   // only modules this user may search ("notes" here)
+        Assert.DoesNotContain("New mail", cut.Find(".gs-mqa").TextContent);
+        Assert.Empty(cut.FindAll(".m-search-jumps"));
         // Deletion waits for the row's exit animation before sending DELETE. Await the event handler itself,
         // rather than racing the HTTP side effect with bUnit's render-driven assertion waiter.
         await cut.Find("button[aria-label='Remove Maintenance']").ClickAsync(new Microsoft.AspNetCore.Components.Web.MouseEventArgs());

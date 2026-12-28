@@ -12,7 +12,7 @@ public partial class ChatMessageList : IAsyncDisposable
     [Parameter] public Guid? RoomId { get; set; }
     [Parameter] public ChatRoomDto? Room { get; set; }
     [Parameter] public IReadOnlyList<MessageDto> Messages { get; set; } = Array.Empty<MessageDto>();
-    [Parameter] public string CurrentUserNik { get; set; } = "";
+    [Parameter] public Guid CurrentUserId { get; set; }
     [Parameter] public ChatLoadError RoomError { get; set; }
     [Parameter] public ChatLoadError OlderError { get; set; }
     [Parameter] public bool IsLoadingMessages { get; set; }
@@ -28,10 +28,11 @@ public partial class ChatMessageList : IAsyncDisposable
     [Parameter] public Guid? MToolsMsgId { get; set; }
     [Parameter] public Guid? ReactPickerMsgId { get; set; }
     [Parameter] public Guid? EditingMsgId { get; set; }
+    /// The message whose edit was just saved (a short outline).
+    [Parameter] public Guid? FlashMsgId { get; set; }
     [Parameter] public Guid? ExpandedThreadId { get; set; }
     [Parameter] public bool IsPhone { get; set; }
     [Parameter] public string[] ReactEmojis { get; set; } = [];
-    [Parameter] public RenderFragment<MessageDto>? EditTemplate { get; set; }
 
     [Parameter] public Func<DateTime, string> FormatDateSep { get; set; } = dt => dt.ToString("MMM d");
     [Parameter] public Func<Guid, bool> IsFresh { get; set; } = _ => false;
@@ -52,7 +53,7 @@ public partial class ChatMessageList : IAsyncDisposable
     [Parameter] public EventCallback<(Guid, string)> OnQuickReact { get; set; }
     [Parameter] public EventCallback<Guid> OnStartReply { get; set; }
     [Parameter] public EventCallback<Guid> OnPin { get; set; }
-    [Parameter] public EventCallback<string> OnOpenProfile { get; set; }
+    [Parameter] public EventCallback<Guid?> OnOpenProfile { get; set; }
     [Parameter] public EventCallback<Guid> OnOpenThread { get; set; }
     [Parameter] public EventCallback<Guid> OnOpenForward { get; set; }
     [Parameter] public EventCallback<Guid> OnOpenReply { get; set; }

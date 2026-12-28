@@ -9,7 +9,9 @@ namespace IPop.Tests;
 
 /// SQLite in-memory — a real relational engine, so ExecuteUpdateAsync works
 /// (the InMemory provider would throw on it). The connection must stay open
-/// for the database to live.
+/// for the database to live. One connection means one thread at a time: EF registers its SQLite functions on it for every
+/// new DbContext, and SQLite refuses (error 5) while another statement is active, so a test must not read or build a context
+/// from its own thread while a background worker or a parallel request is using the same TestDb.
 public sealed class TestDb : IDisposable
 {
     private readonly SqliteConnection _conn;
@@ -20,7 +22,10 @@ public sealed class TestDb : IDisposable
     {
         _conn = new SqliteConnection("Data Source=:memory:");
         _conn.Open();
-        _options = new DbContextOptionsBuilder<IPopDbContext>().UseSqlite(_conn).Options;
+        // IPOP_TEST_PG="Host=127.0.0.1;Port=...;Username=...;Password=..." runs the same tests on a throwaway Postgres, a database each.
+        _options = Environment.GetEnvironmentVariable("IPOP_TEST_PG") is { Length: > 0 } pg
+            ? new DbContextOptionsBuilder<IPopDbContext>().UseNpgsql($"{pg};Database=t_{Guid.NewGuid():N};Pooling=false").Options
+            : new DbContextOptionsBuilder<IPopDbContext>().UseSqlite(_conn).Options;
         Db = new IPopDbContext(_options);
         Db.Database.EnsureCreated();   // applies the HasData seed for HrisSyncState (Id=1)
     }
@@ -42,6 +47,17 @@ public sealed class TestDb : IDisposable
         Db.Users.Add(u);
         Db.SaveChanges();
         return u;
+    }
+
+    /// A live sign-in, as a real login leaves behind: a device gets no push without one. Returns its FamilyId.
+    public Guid SignIn(Guid userId, bool untilTabCloses = false, DateTime? at = null)
+    {
+        var family = Guid.NewGuid();
+        var created = at ?? DateTime.UtcNow;
+        Db.AuthSessions.Add(new AuthSession { Id = Guid.NewGuid(), UserId = userId, FamilyId = family, RefreshTokenHash = family.ToString("N"),
+            CreatedAt = created, ExpiresAt = created.AddDays(90), UntilTabCloses = untilTabCloses });
+        Db.SaveChanges();
+        return family;
     }
 
     // ── Helpers per design Testing Strategy ──

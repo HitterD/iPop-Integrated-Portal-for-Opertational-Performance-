@@ -346,7 +346,14 @@ else
         _ => ""
     };
 
-    protected override Task OnInitializedAsync() => Reload();
+    /// "Open in Admin" from the Directory's "Data to fix" list: /admin/users?q=name.
+    [SupplyParameterFromQuery(Name = "q")] public string? StartSearch { get; set; }
+
+    protected override Task OnInitializedAsync()
+    {
+        if (!string.IsNullOrWhiteSpace(StartSearch)) query = StartSearch;
+        return Reload();
+    }
 
     public async Task Reload()
     {
@@ -432,9 +439,7 @@ else
 
     private async Task LoadSessions(string nik)
     {
-        var refresh = await JS.InvokeAsync<string?>("localStorage.getItem", "ipop.refresh");
-        var res = await Auth.GetAsync<List<AdminSessionRowDto>>($"/api/admin/users/{Uri.EscapeDataString(nik)}/sessions"
-            + (string.IsNullOrEmpty(refresh) ? "" : $"?refreshToken={Uri.EscapeDataString(refresh)}"));
+        var res = await Auth.GetAsync<List<AdminSessionRowDto>>($"/api/admin/users/{Uri.EscapeDataString(nik)}/sessions");
         if (sel?.Nik != nik) return;
         sessions = res ?? [];
         StateHasChanged();

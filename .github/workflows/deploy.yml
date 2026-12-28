@@ -80,14 +80,49 @@ jobs:
       contents: write
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0   # the bump step compares commits, so it needs the history
       - name: Bump image tags
         env:
           TAG: ${{ needs.images.outputs.tag }}
         run: |
+          set -euo pipefail
           DIR=deploy/k8s/apps/ipop; [ "$GITHUB_REF_NAME" = staging ] && DIR=deploy/k8s/apps/ipop-staging
-          sed -i -E "s/(newTag: ).*/newTag: \"${TAG}\"/" $DIR/kustomization.yaml
+          FILE=$DIR/kustomization.yaml
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add $DIR/kustomization.yaml
-          git commit -m "deploy(${GITHUB_REF_NAME}): iPop ${TAG}" || exit 0
-          git push
+          # A merge that lands while this run builds moves the branch on, and a plain push is then
+          # rejected ("fetch first"), so the images never go live. So: take the newest branch head,
+          # re-apply the bump on it and retry.
+          # Never move the tag backwards: if the tag on the branch already belongs to a commit that is
+          # newer than the one built here, a later run got there first and this bump is skipped.
+          # api and web always get the same tag (one sed over every newTag line), so they never differ.
+          for attempt in 1 2 3 4 5; do
+            if ! { git fetch origin "$GITHUB_REF_NAME" && git reset --hard FETCH_HEAD; }; then
+              echo "Could not fetch ${GITHUB_REF_NAME} (attempt ${attempt}); retrying."
+              sleep $((attempt * 3)); continue
+            fi
+            for current in $(sed -nE 's/^[[:space:]]*newTag:[[:space:]]*"?[A-Za-z0-9._-]+-([0-9a-f]{12})"?[[:space:]]*$/\1/p' "$FILE" | sort -u); do
+              if [ "$current" != "${GITHUB_SHA::12}" ] && git cat-file -e "${current}^{commit}" 2>/dev/null \
+                 && git merge-base --is-ancestor "$GITHUB_SHA" "$current"; then
+                echo "Skipping the bump: ${FILE} already points at ${current}, which is newer than ${GITHUB_SHA::12}."
+                exit 0
+              fi
+            done
+            sed -i -E "s/(newTag: ).*/newTag: \"${TAG}\"/" "$FILE"
+            if [ "$(grep -c "newTag: \"${TAG}\"" "$FILE")" != "$(grep -c 'newTag:' "$FILE")" ]; then
+              echo "::error::${FILE}: not every newTag line was set to ${TAG}"
+              exit 1
+            fi
+            if git diff --quiet -- "$FILE"; then
+              echo "${FILE} already points at ${TAG}; nothing to bump."
+              exit 0
+            fi
+            git add "$FILE"
+            git commit -m "deploy(${GITHUB_REF_NAME}): iPop ${TAG}"
+            if git push origin "HEAD:refs/heads/${GITHUB_REF_NAME}"; then exit 0; fi
+            echo "Push rejected (attempt ${attempt}); ${GITHUB_REF_NAME} moved on, retrying on its new head."
+            sleep $((attempt * 3))
+          done
+          echo "::error::Could not push the image tag after 5 attempts"
+          exit 1

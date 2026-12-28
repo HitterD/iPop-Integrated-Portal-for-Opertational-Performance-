@@ -7,7 +7,7 @@ public interface IChatNotifier
     Task NotifyMessageDeletedAsync(Guid roomId, Guid messageId, string replacement, CancellationToken ct);
     Task NotifyReactionAsync(Guid roomId, Guid messageId, ReactionDto reaction, CancellationToken ct);
     Task NotifySeenUpdateAsync(Guid roomId, Guid messageId, SeenByDto reader, CancellationToken ct);
-    Task NotifyTypingAsync(Guid roomId, string userNik, string displayName, bool isTyping, string? excludingConnectionId, CancellationToken ct);
+    Task NotifyTypingAsync(Guid roomId, Guid userId, string userNik, string displayName, bool isTyping, string? excludingConnectionId, CancellationToken ct);
     Task NotifyMemberChangeAsync(Guid roomId, MemberChangeDto change, CancellationToken ct);
     Task NotifyPinnedChangeAsync(Guid roomId, PinnedChangeDto change, CancellationToken ct);
     Task NotifyDeliveryAsync(Guid userId, Guid messageId, CancellationToken ct);

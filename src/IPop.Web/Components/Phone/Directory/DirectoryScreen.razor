@@ -1,0 +1,21 @@
+@* The frame of the phone Directory: search and chips stay on top, only the list scrolls, the A–Z rail sits beside it
+   and the select mode's action bar below. A kit component because it uses the kit's screen and scroll classes. *@
+<section class="ph-screen dxm @Class" @ref="Root">
+    <div class="dxm-top">@Top</div>
+    <div class="dxm-wrap">
+        <div class="ph-scroll dxm-scroll">@ChildContent</div>
+        <div class="dxm-az" role="slider" tabindex="0" aria-label="Jump to letter" aria-valuemin="1" aria-valuemax="26" aria-valuenow="1" hidden></div>
+        <div class="dxm-bubble" aria-hidden="true"></div>
+    </div>
+    @Bar
+</section>
+
+@code {
+    [Parameter] public string? Class { get; set; }
+    [Parameter] public RenderFragment? Top { get; set; }
+    [Parameter] public RenderFragment? ChildContent { get; set; }
+    [Parameter] public RenderFragment? Bar { get; set; }
+
+    /// Handed to js/directory-phone.js.
+    public ElementReference Root { get; private set; }
+}

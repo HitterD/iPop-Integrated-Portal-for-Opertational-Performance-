@@ -30,8 +30,8 @@ public class VoiceCallSheetTests
         using var ctx = BookingSheetTests.Context(new BookingSheetTests.Api());
         var cut = Render(ctx);
         Assert.Contains("k-voice", cut.Find("section.sheet2").ClassList);
-        Assert.Equal("Schedule a voice call", cut.Find("#vc-title").TextContent.Trim());
-        Assert.Contains("Audio only · join from anywhere, PC or phone", cut.Find(".sh-h small").TextContent);
+        Assert.Equal("Schedule a group call", cut.Find("#vc-title").TextContent.Trim());
+        Assert.Contains("Audio only · everyone joins from PC or phone", cut.Find(".sh-h small").TextContent);
         Assert.Equal("dialog", cut.Find("section.sheet2").GetAttribute("role"));
         Assert.NotNull(cut.Find("input.vc-name"));
         // Next quarter hour after 09:50, for 30 minutes.
@@ -41,7 +41,7 @@ public class VoiceCallSheetTests
         Assert.Equal("30 min", cut.Find(".durt").TextContent.Trim());
         Assert.NotNull(cut.Find(".ip-in"));                                        // InvitePicker
         Assert.Equal("More options…", cut.Find(".vc-more").TextContent.Trim());
-        Assert.Equal("Schedule", Primary(cut));
+        Assert.Equal("Schedule and invite", Primary(cut));
         Assert.True(cut.Find(".vc-go").HasAttribute("disabled"));                  // needs a title
         Assert.Empty(cut.FindAll(".tl-track"));                                    // no room timeline
     }

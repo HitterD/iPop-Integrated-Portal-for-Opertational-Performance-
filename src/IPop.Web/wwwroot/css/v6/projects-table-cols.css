@@ -1,0 +1,123 @@
+/* Projects Table, theme B1: pinned Task column, movable/resizable/hideable columns, subtask rows, Label and Checkbox
+   cells, the "Add column" panel. Loads after projects-v2.css and builds on its .pv2-* classes (docs: mockups
+   ipop-projects-monday/b-table.html). Row widths come inline from ProjectTableColumns.Template. */
+
+/* ---------- the table scrolls sideways; Task (edge + tick + name) stays ---------- */
+.pv2-root, .pv2-root .pv2-grp, .pv2-root .pv2-gbody > div { min-width: 0; }
+.pv2-root .pv2-gbody { grid-template-columns: minmax(0, 1fr); }
+.pv2-root .pv2-tbl { overflow-x: auto; overflow-y: hidden; }
+.pv2-root .pv2-tbl > .pv2-addrow { min-width: 0; position: sticky; left: 0; width: 100%; }
+.pv2-root .pv2-row { --rowtint: transparent; }
+.pv2-root .pv2-row:hover { --rowtint: var(--surface-2, var(--tray)); }
+.pv2-root .pv2-row.sel { --rowtint: var(--info-soft); }
+.pv2-root .pv2-head, .pv2-root .pv2-sum { --rowtint: var(--surface-2, var(--tray)); }
+.pv2-root .pv2-head:hover, .pv2-root .pv2-sum:hover { --rowtint: var(--surface-2, var(--tray)); }
+.pv2-root .pv2-subrow, .pv2-root .pv2-subadd { --rowtint: var(--surface-2, var(--tray)); background: var(--surface-2, var(--tray)); }
+.pv2-root .pv2-subrow:hover { --rowtint: var(--surface-3, var(--fill)); background: var(--surface-3, var(--fill)); }
+.pv2-root .pv2-subrow.sel { --rowtint: var(--info-soft); background: var(--info-soft); }
+.pv2-stick { position: sticky; z-index: 3; background: linear-gradient(var(--rowtint, transparent), var(--rowtint, transparent)), var(--surface); }
+.pv2-row > .pv2-stick:nth-child(1) { left: 0; }
+.pv2-row > .pv2-stick:nth-child(2) { left: 6px; }
+.pv2-row > .pv2-name.pv2-stick, .pv2-row > .pv2-h-task.pv2-stick, .pv2-row > div.pv2-stick:nth-child(3) { left: 40px; }
+.pv2-row > .pv2-edge.pv2-stick { z-index: 4; }
+/* a soft edge on the pinned Task cell while columns slide under it */
+.pv2-tbl.pv2-scrolled .pv2-row > div.pv2-stick:nth-child(3) { box-shadow: 8px 0 10px -8px rgba(25, 24, 22, .28); }
+
+/* ---------- column heading: grip, label, menu, resize ---------- */
+.pv2-head > .pv2-hc { position: relative; justify-content: flex-start; gap: 2px; padding: 0 22px 0 18px; }
+.pv2-hc .nm { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: center; }
+.pv2-hc.pv2-h-task .nm, .pv2-hc.pv2-field-heading .nm { text-align: left; }
+.pv2-head > .pv2-hc.pv2-h-task { padding-left: 10px; }
+/* the pinned heading must stay sticky: the generic heading rule above is relative and would shift it by its left offset */
+.pv2-head > .pv2-hc.pv2-h-task.pv2-stick { position: sticky; }
+.pv2-col-grip { position: absolute; left: 3px; top: 50%; margin-top: -11px; width: 14px; height: 22px; display: grid; place-items: center; color: var(--ink-3); cursor: grab; opacity: 0; touch-action: none; border-radius: 4px; }
+.pv2-col-grip .lucide { width: 12px; height: 12px; }
+.pv2-col-grip:hover { background: var(--surface-3, var(--fill)); color: var(--ink); }
+.pv2-hc:hover .pv2-col-grip, .pv2-hc:focus-within .pv2-col-grip, .is-colmoving .pv2-col-grip { opacity: 1; }
+.is-colmoving, .is-colmoving * { cursor: grabbing !important; user-select: none; }
+.pv2-hc-menu { position: absolute; right: 3px; top: 50%; margin-top: -11px; width: 20px; height: 22px; display: grid; place-items: center; border: 0; background: none; color: var(--ink-3); border-radius: 5px; padding: 0; opacity: 0; cursor: pointer; }
+.pv2-hc-menu .lucide { width: 13px; height: 13px; }
+.pv2-hc:hover .pv2-hc-menu, .pv2-hc-menu:focus-visible, .pv2-hc-menu[aria-expanded="true"] { opacity: 1; }
+.pv2-hc-menu:hover { background: var(--surface-3, var(--fill)); color: var(--ink); }
+.pv2-hc .plist-col-resize { right: -5px; z-index: 5; }
+.pv2-hc:hover .plist-col-resize::after { background: var(--line-2, var(--line)); }
+.pv2-hc .plist-col-resize:hover::after, .pv2-hc .plist-col-resize:focus-visible::after { background: var(--accent); width: 2px; }
+.pv2-hc.pv2-col-moving { opacity: .45; }
+.pv2-hc.pv2-drop-before::before, .pv2-hc.pv2-drop-after::after { content: ""; position: absolute; top: 0; bottom: 0; width: 3px; background: var(--accent); border-radius: 2px; z-index: 6; }
+.pv2-hc.pv2-drop-before::before { left: -1px; }
+.pv2-hc.pv2-drop-after::after { right: -1px; }
+.pv2-col-ghost { position: fixed; left: 0; top: 0; z-index: 9000; pointer-events: none; padding: 4px 12px; border-radius: 8px; background: var(--accent); color: #fff; font-size: 12px; font-weight: 650; box-shadow: var(--sh-pop); }
+.pv2-colmenu { min-width: 170px; }
+.pv2-colmenu button[disabled] { opacity: .4; cursor: default; }
+.pf-row.locked { opacity: .6; }
+
+/* ---------- subtasks as rows ---------- */
+.pv2-twisty { flex: none; width: 18px; height: 18px; display: grid; place-items: center; border: 0; background: none; padding: 0; color: var(--ink-3); border-radius: 5px; }
+.pv2-twisty.on { cursor: pointer; }
+.pv2-twisty.on:hover { background: var(--surface-3, var(--fill)); color: var(--ink); }
+.pv2-twisty .lucide { width: 14px; height: 14px; transition: transform .2s var(--pv2-ease, ease); }
+.pv2-twisty.open .lucide { transform: rotate(90deg); }
+.pv2-subname { padding-left: 26px !important; font-size: 12.5px; }
+.pv2-subtick { flex: none; width: 12px; height: 14px; margin-top: -12px; margin-left: -4px; border-left: 1.5px solid var(--line-2, var(--line)); border-bottom: 1.5px solid var(--line-2, var(--line)); border-radius: 0 0 0 7px; }
+.pv2-subrow .pv2-tt { color: var(--ink-2); }
+.pv2-subrow.is-done .pv2-tt { color: var(--ink-3); }
+.pv2-subrow .pv2-st { min-height: 36px; }
+.pv2-subrow { min-height: 36px; }
+.pv2-subadd { min-height: 34px; }
+.pv2-subadd .pv2-addin { padding-left: 4px; flex: 1; }
+.pv2-subfill { grid-column: 4 / -1; border-left: 0 !important; }
+
+/* ---------- Label and Checkbox cells ---------- */
+.project-field-cell.pf-checkbox { justify-content: center; }
+.project-field-cell > button.pf-check { width: 18px; height: 18px; border: 1.5px solid var(--line-2, var(--line)); border-radius: 5px; background: var(--surface); display: grid; place-items: center; padding: 0; color: #fff; cursor: pointer; transition: background .15s, border-color .15s, transform .15s var(--pv2-spring, ease); }
+.project-field-cell > button.pf-check.on::after { content: ""; width: 8px; height: 4px; border: 2px solid var(--on-accent, #fff); border-top: 0; border-right: 0; transform: rotate(-45deg) translate(1px, -1px); }
+.project-field-cell > button.pf-check:hover:not(:disabled) { border-color: var(--accent); }
+.project-field-cell > button.pf-check:active:not(:disabled) { transform: scale(.9); }
+.project-field-cell > button.pf-check.on { background: var(--accent); border-color: var(--accent); }
+.project-field-cell > button.pf-check:disabled { cursor: default; }
+.project-field-cell .project-field-value.pf-pill { background: var(--c, #8b9198); color: #fff; font-weight: 600; font-size: 12px; padding: 4px 12px; border-radius: 6px; max-width: 100%; }
+.project-field-cell .project-field-value.pf-pill:hover:not(:disabled) { filter: brightness(1.08); }
+.project-field-cell.pf-number .project-field-value { margin-left: auto; text-align: right; font-variant-numeric: tabular-nums; }
+.project-field-cell.pf-person .project-field-value, .project-field-cell.pf-link .project-field-value { display: inline-flex; align-items: center; gap: 6px; max-width: 100%; }
+.project-field-cell.pf-link .project-field-value .lucide { width: 13px; height: 13px; flex: none; color: var(--ink-3); }
+
+/* ---------- Add column panel ---------- */
+.pv2-addcol { position: absolute; right: 20px; top: 46px; z-index: 60; display: flex; width: min(560px, calc(100vw - 32px)); background: var(--surface); border: 1px solid var(--line); border-radius: 14px; box-shadow: var(--sh-pop); overflow: hidden; }
+.pv2-ac-types { width: 220px; flex: none; padding: 8px; border-right: 1px solid var(--line); background: var(--surface-2, var(--tray)); max-height: 520px; overflow-y: auto; }
+.pv2-ac-form { flex: 1; min-width: 0; padding: 12px 14px 14px; display: flex; flex-direction: column; gap: 8px; max-height: 520px; overflow-y: auto; }
+.pv2-ac-h { font-size: 11px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--ink-3); padding: 4px 6px 6px; }
+.pv2-ac-form .pv2-ac-h { padding: 0; }
+.pv2-ac-l { font-size: 12px; font-weight: 600; color: var(--ink-2); }
+.pv2-ac-type { display: flex; align-items: center; gap: 10px; width: 100%; padding: 7px 8px; border: 0; border-radius: 9px; background: none; color: var(--ink); text-align: left; cursor: pointer; font: inherit; }
+.pv2-ac-type .lucide { width: 16px; height: 16px; flex: none; color: var(--ink-2); }
+.pv2-ac-type span { display: flex; flex-direction: column; min-width: 0; }
+.pv2-ac-type b { font-size: 13px; font-weight: 600; }
+.pv2-ac-type b em { font-style: normal; margin-left: 6px; font-size: 10px; font-weight: 700; padding: 1px 6px; border-radius: 6px; background: var(--accent-soft); color: var(--accent); }
+.pv2-ac-type small { font-size: 11px; color: var(--ink-3); }
+.pv2-ac-type:hover { background: var(--surface-3, var(--fill)); }
+.pv2-ac-type.on { background: var(--accent-soft); }
+.pv2-ac-type.later { opacity: .45; cursor: default; }
+.pv2-ac-type.later:hover { background: none; }
+.pv2-ac-form input:not([type]), .pv2-ac-form input[type="text"] { height: 34px; border: 1px solid var(--line-2, var(--line)); border-radius: 9px; padding: 0 10px; background: var(--surface); color: var(--ink); font: inherit; font-size: 13px; min-width: 0; }
+.pv2-ac-form input:focus { outline: 0; border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+.pv2-ac-opt { position: relative; display: flex; align-items: center; gap: 8px; }
+.pv2-ac-opt input { flex: 1; }
+.pv2-ac-grip { color: var(--ink-3); cursor: grab; display: grid; place-items: center; }
+.pv2-ac-grip .lucide { width: 14px; height: 14px; }
+.pv2-ac-sw { width: 24px; height: 24px; border-radius: 7px; border: 2px solid var(--surface); box-shadow: 0 0 0 1px var(--line-2, var(--line)); padding: 0; cursor: pointer; flex: none; }
+.pv2-ac-x { width: 24px; height: 24px; border: 0; background: none; color: var(--ink-3); border-radius: 6px; cursor: pointer; display: grid; place-items: center; padding: 0; }
+.pv2-ac-x:hover:not(:disabled) { color: var(--danger); background: var(--danger-soft); }
+.pv2-ac-x:disabled { opacity: .35; cursor: default; }
+.pv2-ac-x .lucide { width: 14px; height: 14px; }
+.pv2-ac-pal { position: absolute; left: 22px; top: 30px; z-index: 5; display: grid; grid-template-columns: repeat(5, 24px); gap: 6px; padding: 8px; background: var(--surface); border: 1px solid var(--line); border-radius: 10px; box-shadow: var(--sh-pop); }
+.pv2-ac-pal button { width: 24px; height: 24px; border-radius: 7px; border: 2px solid transparent; padding: 0; cursor: pointer; }
+.pv2-ac-pal button.on { border-color: var(--ink); }
+.pv2-ac-add { align-self: flex-start; display: inline-flex; align-items: center; gap: 6px; border: 0; background: none; color: var(--accent); font: inherit; font-size: 12.5px; font-weight: 600; cursor: pointer; padding: 4px 6px; border-radius: 7px; }
+.pv2-ac-add .lucide { width: 14px; height: 14px; }
+.pv2-ac-add:hover:not(:disabled) { background: var(--accent-soft); }
+.pv2-ac-note { margin: 0; font-size: 12px; color: var(--ink-3); }
+.pv2-ac-actions { display: flex; gap: 8px; margin-top: 4px; }
+.pv2-ac-go { height: 34px; padding: 0 16px; border: 0; border-radius: 9px; background: var(--accent); color: #fff; font: inherit; font-size: 13px; font-weight: 650; cursor: pointer; }
+.pv2-ac-go:disabled { opacity: .45; cursor: default; }
+.pv2-ac-cancel { height: 34px; padding: 0 14px; border: 1px solid var(--line-2, var(--line)); border-radius: 9px; background: var(--surface); color: var(--ink); font: inherit; font-size: 13px; cursor: pointer; }
+@media (max-width: 760px) { .pv2-addcol { right: 8px; left: 8px; width: auto; flex-direction: column; } .pv2-ac-types { width: auto; border-right: 0; border-bottom: 1px solid var(--line); max-height: 180px; } }

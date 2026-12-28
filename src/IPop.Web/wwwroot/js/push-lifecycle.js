@@ -141,6 +141,13 @@
     setBackgroundHandoff(on) { root.ipopPushBackgroundHandoff = !!on; },
     async repairDone() { await P._post({ type: "ipop-push-repair-done", v: V }, false); },
 
+    // The 08:00 / 13:00 summary shows in the page only when this device's push would not: sw.js stays silent while an iPop
+    // window is focused and visible, so that window shows it; every other window leaves it to the Windows toast.
+    pageShowsSummary() {
+      const d = root.document;
+      return !root.ipopPushBackgroundHandoff || (!!d && d.visibilityState === "visible" && d.hasFocus());
+    },
+
     // ── State / subscribe ──
     async state() {
       const secure = !!root.isSecureContext;
@@ -236,8 +243,11 @@
     isCurrent: gen => P.intent().gen === gen,
 
     // ── Wiring to .NET ──
-    start(dotnet) {
+    start(dotnet, apiBase) {
       P.stop();
+      P._apiBase = apiBase || null;
+      // A session cookie, so sw.js can tell "browser restarted" from "tab discarded to save memory".
+      if (P._tabSession()) try { root.document.cookie = "ipop-tab=1; path=/; SameSite=Strict" + (root.location.protocol === "https:" ? "; Secure" : ""); } catch { }
       P._dotnet = dotnet;
       const call = (m, ...a) => { try { P._dotnet && P._dotnet.invokeMethodAsync(m, ...a); } catch { } };
       const onIntent = () => call("OnPushIntentChanged");
@@ -275,6 +285,27 @@
       P._dotnet = null;
     },
   };
+
+  // ── "Keep me signed in" off: the sign-in ends with this tab ──
+  // Only the page knows a tab is really closing: a sleeping, frozen or discarded tab fires no pagehide. A reload fires it too;
+  // the refresh of the new page takes it back. Another iPop tab that stays open is the worker's to notice (sw.js).
+  P._tabSession = () => {
+    try {
+      if (!root.sessionStorage.getItem("ipop.refresh")) return null;
+      const token = root.iPopNativeAuth && root.iPopNativeAuth();
+      return token ? JSON.parse(root.atob(token.split(".")[1].replace(/-/g, "+").replace(/_/g, "/"))).sfam || null : null;
+    } catch { return null; }
+  };
+  P._reportTab = open => {
+    const session = P._tabSession();
+    if (!session || !P._apiBase) return;
+    try { root.navigator.sendBeacon(new URL("api/push/tab", P._apiBase).href, JSON.stringify({ session, open })); } catch { }
+    if (!open) try { root.navigator.serviceWorker?.controller?.postMessage({ type: "ipop-tab-closing", v: V, session, apiBase: P._apiBase }); } catch { }
+  };
+  if (root.addEventListener) {
+    root.addEventListener("pagehide", () => P._reportTab(false));
+    root.addEventListener("pageshow", e => { if (e.persisted) P._reportTab(true); });   // Back to a page kept in memory
+  }
 
   root.ipopPushBackgroundHandoff = false;
   root.ipopPush = P;

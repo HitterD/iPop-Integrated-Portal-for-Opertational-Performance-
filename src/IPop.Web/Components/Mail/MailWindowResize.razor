@@ -1,0 +1,9 @@
+@*
+    Resize handle (top-left corner of the docked window) and the size badge. The size is remembered per device in the
+    browser (js/mail-window.js, localStorage); the badge shows it while the handle is used and has "Reset size".
+    All behaviour is in mail-window.js, bound to the window element; this is only the markup.
+*@
+<div class="mcw-rsz-wrap">
+    <span class="mcw-badge" role="status" hidden><i data-lucide="expand"></i><span class="mcw-size"></span><button type="button" class="mcw-reset" data-act="reset">Reset size</button></span>
+    <button type="button" class="mcw-rsz" aria-label="Resize window. Drag, or use the arrow keys" title="Drag to resize" tabindex="0"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M4 10l6-6M4 16 16 4M4 4h.01"/></svg></button>
+</div>

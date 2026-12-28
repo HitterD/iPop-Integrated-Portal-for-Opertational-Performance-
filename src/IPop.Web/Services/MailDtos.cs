@@ -3,7 +3,7 @@ namespace IPop.Web.Services;
 // Mirror of IPop.Application.Mail DTOs — the Web project decodes the API surface directly.
 public enum MailFolder { Inbox, Sent, Draft, Starred, Archive, Trash, Scheduled }
 
-public record MailPaged<T>(IReadOnlyList<T> Items, int TotalCount, int Page, int PageSize);
+public record MailPaged<T>(IReadOnlyList<T> Items, int TotalCount, int Page, int PageSize, string? NextCursor = null);
 
 public record MailSummary(
     Guid Id, Guid SenderId, string SenderName, string SenderNik,
@@ -44,6 +44,8 @@ public record MailDetail(
     public IReadOnlyList<ProjectLink> LinkedProjects { get; init; } = [];
     /// The reader's own labels on this mail.
     public IReadOnlyList<Guid> LabelIds { get; init; } = [];
+    /// Official tags the sender picked from the Tag menu (still active ones, strongest first).
+    public IReadOnlyList<Guid> OfficialTagIds { get; init; } = [];
     /// Drafts only: the composer's own extras (meeting fields, forward source), stored verbatim.
     public string? DraftExtra { get; init; }
     /// People the reader may see (excluding the sender); Recipients holds at most 50 of them.
@@ -73,17 +75,19 @@ public static class MailLimits
 }
 
 public record RecipientGroupCount(string Field, string Kind, Guid Id, string Name, int Count);
-public record SkippedRecipient(string Nik, string Name);
+/// UserId is how the person is addressed; Nik is blank for a normal user (office rule: NIK is admin-only).
+public record SkippedRecipient(string Nik, string Name, Guid? UserId = null);
 public record RecipientPreview(int Total, int Individuals, int Duplicates, int Limit, bool NeedsConfirm,
     IReadOnlyList<RecipientGroupCount> Groups, IReadOnlyList<SkippedRecipient> Skipped, IReadOnlyList<string> Invalid);
 public record MailStats(int Sent, int Delivered, int Read, IReadOnlyList<SkippedRecipient> Skipped);
-public record MailReader(string Name, string Nik, DateTime? ReadAt);
+public record MailReader(string Name, string Nik, DateTime? ReadAt, Guid? UserId = null);
 
 public record MailGroupSummary(Guid Id, string Kind, string Name, int Count);
 public record ReplyAllInfo(IReadOnlyList<MailRecipient> People, IReadOnlyList<RecipientGroupCount> Groups);
 public record MailGroupList(IReadOnlyList<MailGroupSummary> Shared, IReadOnlyList<MailGroupSummary> Personal);
-public record MailGroupMember(string Nik, string Name, string? Department, string? Site, bool IsActive);
+public record MailGroupMember(string Nik, string Name, string? Department, string? Site, bool IsActive, Guid? UserId = null);
 public record MailGroupDetail(Guid Id, string Kind, string Name, int Count, IReadOnlyList<MailGroupMember> Members);
+/// Niks holds the members' user ids (Guid strings); the server also takes NIKs from older clients.
 public record SaveMailGroup(string? Name, IReadOnlyList<string>? Niks);
 
 public record MailSendRequest(
@@ -99,7 +103,9 @@ public record MailSendRequest(
     string? DraftExtra = null,
     IReadOnlyList<MailGroupRef>? Groups = null,
     bool HideRecipients = false,
-    int? ConfirmedRecipientCount = null);
+    int? ConfirmedRecipientCount = null,
+    /// Official tags picked from the Tag menu; typed text and personal tags are never in here.
+    IReadOnlyList<Guid>? OfficialTagIds = null);
 
 public record BatchIds(IReadOnlyList<Guid> MailIds);
 public record BatchMove(IReadOnlyList<Guid> MailIds, string Folder);

@@ -207,6 +207,7 @@ public class MeetingSchedulingTests
     {
         using var t = new TestDb();
         var org = t.AddUser("RW_ROOM_ORG");
+        if (hallRoom) SafeBookingTime.BookFromMidday(t, org.Id);
         var start = DateTime.UtcNow.AddMinutes(5);
         var (_, id, _) = await MeetingEndpoints.ApplyCreateAsync(t.Db, org.Id,
             Req(start, 1) with { Location = location }, default);

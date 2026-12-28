@@ -20,7 +20,7 @@ public static class TicketEndpoints
 
     public static IEndpointRouteBuilder MapTickets(this IEndpointRouteBuilder app)
     {
-        var g = app.MapGroup("/api/tickets").RequireAuthorization().RequirePermission("tickets.read");
+        var g = app.MapGroup("/api/tickets").RequireAuthorization().RequirePermission("tickets.read").AddEndpointFilter<IPop.Api.Notifications.OutsideTicketFilter>();
 
         g.MapGet("/modules", async (ITicketService svc, CancellationToken ct) =>
             await svc.GetModulesAsync(ct) is { } modules ? Results.Ok(modules) : Unreachable());
@@ -28,26 +28,17 @@ public static class TicketEndpoints
         g.MapGet("", (string? state, HttpContext http, ITicketService svc, CancellationToken ct) =>
             Run(http, async me => Results.Ok(await svc.ListAsync(me, OpenOnly(state), ct))));
 
-        g.MapPost("/sync", (string? state, HttpContext http, ITicketService svc, CancellationToken ct) =>
-            Run(http, async me => Results.Ok(await svc.SyncAsync(me, OpenOnly(state), ct))));
+        g.MapPost("/sync", (string? state, HttpContext http, ITicketService svc, IServiceScopeFactory scopes, CancellationToken ct) =>
+            Run(http, async me => Results.Ok(await svc.SyncAsync(me, OpenOnly(state), ct, ids => RefreshLater(scopes, ids)))));
 
         g.MapGet("/{id:guid}", (Guid id, HttpContext http, ITicketService svc, IServiceScopeFactory scopes, CancellationToken ct) =>
             Run(http, async me =>
             {
                 var detail = await svc.GetAsync(me, id, ct);
                 if (detail is null) return NotFound();
-                // Answer from the mirror now; a refresh that finds changes reaches the page as tickets.changed.
+                // Answer from the mirror now.
                 if (detail.TicketNumber is not null && detail.Status is not (TicketStatus.Sending or TicketStatus.Failed))
-                    _ = Task.Run(async () =>
-                    {
-                        try
-                        {
-                            await using var scope = scopes.CreateAsyncScope();
-                            if (scope.ServiceProvider.GetRequiredService<ITicketService>() is TicketService s)
-                                await s.RefreshAsync(id, TimeSpan.FromMinutes(1), CancellationToken.None);
-                        }
-                        catch { /* best effort: reconcile catches up */ }
-                    });
+                    RefreshLater(scopes, [id]);
                 return Results.Ok(detail);
             }));
 
@@ -76,11 +67,27 @@ public static class TicketEndpoints
                 };
             }));
 
-        // A text reply from the iPop Notifier toast: on my ticket (id), or as the assigned agent on an iDesk ticket id.
+        // Notifier reading pane (v5): ticket facts + latest public comment, for my ticket (iPop id) or an iDesk ticket
+        // I am the requester / assignee of or was notified about. Same rules as the preview above.
+        app.MapGet("/api/idesk/tickets/{id:guid}", (Guid id, HttpContext http, ITicketService svc, CancellationToken ct) =>
+            Run(http, async me =>
+            {
+                var r = await svc.GetIdeskDetailAsync(me, id, ct);
+                return r.Kind switch
+                {
+                    IdeskPreviewKind.Ok => Results.Ok(r.Detail),
+                    IdeskPreviewKind.NotFound => NotFound(),
+                    IdeskPreviewKind.NotConfigured => NotConfigured(),
+                    _ => Unreachable(r.Message),
+                };
+            }))
+            .RequireAuthorization().RequirePermission("tickets.read").AddEndpointFilter<IPop.Api.Notifications.OutsideTicketFilter>();
+
+        // A text reply (web and iPop Notifier): on my ticket (id), or as the assigned agent on an iDesk ticket id.
         g.MapPost("/{ticketRef}/reply", (string ticketRef, TicketReplyRequest req, HttpContext http, ITicketService svc, CancellationToken ct) =>
             Run(http, async me =>
             {
-                var r = await svc.ReplyAsync(me, ticketRef, req.Content ?? "", ct);
+                var r = await svc.ReplyAsync(me, ticketRef, req.Content ?? "", req.ClientRequestId, ct);
                 return r.Kind switch
                 {
                     TicketReplyKind.Sent => Results.Ok(new { ok = true }),
@@ -90,6 +97,25 @@ public static class TicketEndpoints
                     TicketReplyKind.Rejected => Results.Json(new { code = "rejected", message = r.Message ?? "iDesk didn't accept this reply." }, statusCode: 400),
                     TicketReplyKind.NotConfigured => NotConfigured(),
                     _ => Unreachable(r.Message),
+                };
+            }));
+
+        // The requester confirms a resolved ticket (Dashboard and ticket page). No body: who confirms is the signed-in user.
+        g.MapPost("/{id:guid}/confirm", (Guid id, HttpContext http, ITicketService svc, CancellationToken ct) =>
+            Run(http, async me =>
+            {
+                var r = await svc.ConfirmAsync(me, id, ct);
+                return r.Kind switch
+                {
+                    TicketConfirmKind.Confirmed => Results.Ok(r.Ticket),
+                    TicketConfirmKind.NotFound => NotFound(),
+                    TicketConfirmKind.NotResolved => Results.Json(new { code = "not_resolved", message = r.Message }, statusCode: 400),
+                    TicketConfirmKind.NotRequester => Results.Json(new { code = "not_requester", message = "Only the person who reported this ticket can confirm it." }, statusCode: 403),
+                    TicketConfirmKind.StillRunning => Results.Json(new { code = "still_running", message = "The request behind this ticket is still running." }, statusCode: 409),
+                    TicketConfirmKind.NotRegistered => NotRegistered("Your iDesk account isn't active."),
+                    TicketConfirmKind.Rejected => Results.Json(new { code = "rejected", message = "iDesk didn't accept the confirmation." }, statusCode: 400),
+                    TicketConfirmKind.NotConfigured => NotConfigured(),
+                    _ => Unreachable(),
                 };
             }));
 
@@ -164,6 +190,21 @@ public static class TicketEndpoints
 
     // ── Helpers ─────────────────────────────────────────────────────────────
 
+    /// Re-reads tickets from iDesk off the request, each in its own scope (the request's DbContext is gone by then);
+    /// one that finds changes reaches the page as tickets.changed.
+    private static void RefreshLater(IServiceScopeFactory scopes, IReadOnlyList<Guid> ids) =>
+        _ = Task.Run(async () =>
+        {
+            foreach (var id in ids)
+                try
+                {
+                    await using var scope = scopes.CreateAsyncScope();
+                    if (scope.ServiceProvider.GetRequiredService<ITicketService>() is TicketService s)
+                        await s.RefreshAsync(id, TimeSpan.FromMinutes(1), CancellationToken.None);
+                }
+                catch { /* best effort: reconcile catches up */ }
+        });
+
     private static bool OpenOnly(string? state) => !string.Equals(state, "all", StringComparison.OrdinalIgnoreCase);
 
     private static async Task<string?> ReadBodyAsync(HttpRequest req, CancellationToken ct)
@@ -202,4 +243,5 @@ public static class TicketEndpoints
     }
 }
 
-public sealed record TicketReplyRequest(string? Content);
+/// ClientRequestId: one per message, the same on "Try again", so iDesk stores it once. Older Notifiers send none.
+public sealed record TicketReplyRequest(string? Content, Guid? ClientRequestId = null);

@@ -1,6 +1,9 @@
+using System.Threading.RateLimiting;
 using IPop.Application.Notifications;
 using IPop.Core.Entities;
+using IPop.Infrastructure.Notifications;
 using IPop.Infrastructure.Persistence;
+using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.EntityFrameworkCore;
 
 namespace IPop.Api.Endpoints;
@@ -8,6 +11,35 @@ namespace IPop.Api.Endpoints;
 /// The recipient inbox query (GET /api/notifications/v1/inbox), split out of NotificationGatewayEndpoints.cs unchanged (file size).
 public static partial class NotificationGatewayEndpoints
 {
+    public const string ExistingRateLimitPolicy = "inbox-existing";
+    public const int ExistingMaxIds = 200, ExistingPerMinute = 120;
+
+    internal static void AddExistingRateLimit(RateLimiterOptions o) => o.AddPolicy(ExistingRateLimitPolicy, http => RateLimitPartition.GetFixedWindowLimiter(
+        http.User.FindFirst("nik")?.Value ?? http.Connection.RemoteIpAddress?.ToString() ?? "unknown",
+        _ => new FixedWindowRateLimiterOptions { PermitLimit = ExistingPerMinute, Window = TimeSpan.FromMinutes(1) }));
+
+    /// Which of these (at most 200) are still in my inbox? An open list keeps rows its filter no longer returns (read
+    /// ones in Unread); this tells it which of them were really deleted.
+    internal static void MapInboxExisting(IEndpointRouteBuilder v1) =>
+        v1.MapPost("/inbox/existing", async (BulkNotificationActionRequest req, HttpContext http, IPopDbContext db, CancellationToken ct) =>
+        {
+            if (await GetUserIdAsync(http, db, ct) is not { } userId) return Results.Unauthorized();
+            var ids = req.RequestIds ?? [];
+            return ids.Count > ExistingMaxIds ? Results.BadRequest(new { message = $"Ask about at most {ExistingMaxIds} notifications at once." })
+                : Results.Ok(await ExistingCoreAsync(db, userId, ids, ct));
+        }).RequireAuthorization().RequireRateLimiting(ExistingRateLimitPolicy);
+
+    /// The given requests that this user still has in the inbox.
+    internal static Task<List<Guid>> ExistingCoreAsync(IPopDbContext db, Guid userId, IReadOnlyList<Guid> requestIds, CancellationToken ct) =>
+        db.NotificationDeliveries.AsNoTracking().Where(d => d.UserId == userId && requestIds.Contains(d.RequestId))
+            .Select(d => d.RequestId).ToListAsync(ct);
+
+    /// The list as the Notifier may show it: no meeting passcode.
+    internal static InboxListResult WithoutPasscodes(InboxListResult r) => r with { Items = r.Items.Select(WithoutPasscodes).ToList() };
+
+    private static InboxItemRow WithoutPasscodes(InboxItemRow i) =>
+        i with { Title = PasscodeMask.Title(i.Title), Body = PasscodeMask.Body(i.Body), TargetUrl = PasscodeMask.Url(i.TargetUrl) };
+
     /// <summary>
     /// Per-user inbox query. The delivery's request carries the event metadata (title, body,
     /// priority, event type); the delivery row carries the per-user state (read/acknowledged,
@@ -17,7 +49,7 @@ public static partial class NotificationGatewayEndpoints
     internal static async Task<InboxListResult> ListInboxCore(
         IPopDbContext db, Guid userId, string? type, string? status, int page, int pageSize, CancellationToken ct,
         string? category = null, string? search = null, bool summary = true,
-        DateTime? beforeAt = null, Guid? beforeId = null)
+        DateTime? beforeAt = null, Guid? beforeId = null, string? tag = null)
     {
         var p = Math.Max(1, page);
         var size = Math.Clamp(pageSize, 1, 100);
@@ -52,7 +84,10 @@ public static partial class NotificationGatewayEndpoints
                 _ => q,
             };
         }
+        if (NotificationViews.ParseTags(tag) is { Count: > 0 } tags) q = q.Where(NotificationViews.Tagged(tags));
         var now = DateTime.UtcNow;
+        // Put away with Done: only when asked for.
+        q = status?.Trim().ToLowerInvariant() == "done" ? q.Where(d => d.DoneAt != null) : q.Where(d => d.DoneAt == null);
         if (!string.IsNullOrWhiteSpace(status))
         {
             var s = status.Trim().ToLowerInvariant();
@@ -61,6 +96,7 @@ public static partial class NotificationGatewayEndpoints
                 "snoozed" => q.Where(d => d.SnoozedUntil != null && d.SnoozedUntil > now),
                 "read" => q.Where(d => d.Status == NotificationStatus.Read || d.Status == NotificationStatus.Acknowledged),
                 "unread" => q.Where(d => d.Status != NotificationStatus.Read && d.Status != NotificationStatus.Acknowledged && (d.SnoozedUntil == null || d.SnoozedUntil <= now)),
+                "needs" => q.Where(NotificationViews.Active(now)).Where(NotificationViews.NeedsOpen(now)),
                 _ => q,
             };
         }
@@ -70,11 +106,7 @@ public static partial class NotificationGatewayEndpoints
         }
 
         var total = await q.CountAsync(ct);
-        var unread = !summary ? 0 : await db.NotificationDeliveries.AsNoTracking()
-            .CountAsync(d => d.UserId == userId &&
-                d.Status != NotificationStatus.Read &&
-                d.Status != NotificationStatus.Acknowledged &&
-                (d.SnoozedUntil == null || d.SnoozedUntil <= now), ct);
+        var unread = !summary ? 0 : await db.NotificationDeliveries.AsNoTracking().Where(d => d.UserId == userId).Badge(now).CountAsync(ct);
 
         // Keyset cursor pagination when beforeAt is supplied; otherwise page-based offset.
         // Deterministic ordering (timestamp DESC, RequestId DESC) prevents skipped/duplicated boundary ties.
@@ -95,8 +127,25 @@ public static partial class NotificationGatewayEndpoints
             .OrderByDescending(d => d.DeliveredAt ?? d.UpdatedAt)
             .ThenByDescending(d => d.RequestId);
 
-        var rows = await (beforeAt is null ? ordered.Skip((p - 1) * size) : ordered)
-            .Take(size)
+        var items = await InboxRowsAsync(db, (beforeAt is null ? ordered.Skip((p - 1) * size) : ordered).Take(size), ct);
+
+        // Unread per category (snoozed excluded) for the page's sidebar: the list itself is paged. Grouped in SQL.
+        var byCategory = !summary ? null : (await db.NotificationDeliveries.AsNoTracking()
+            .Where(d => d.UserId == userId).Badge(now)
+            .Select(NotificationCategorySql.Of).GroupBy(c => c).Select(g => new { g.Key, Count = g.Count() }).ToListAsync(ct))
+            .ToDictionary(g => g.Key, g => g.Count);
+        var snoozedCount = !summary ? 0 : await db.NotificationDeliveries.AsNoTracking()
+            .CountAsync(d => d.UserId == userId && d.DoneAt == null && d.SnoozedUntil != null && d.SnoozedUntil > now, ct);
+
+        var hasMore = remainingAfterCursor is { } rem ? rem > items.Count : total > (p - 1) * size + items.Count;
+        int? unreadGroups = !summary ? null : await NotificationGroupQuery.UnreadGroupsAsync(db, userId, now, ct);
+        return new InboxListResult(items, total, unread, p, size, byCategory, snoozedCount, hasMore, unreadGroups);
+    }
+
+    /// The rows as clients get them, in the order of the query.
+    private static async Task<List<InboxItemRow>> InboxRowsAsync(IPopDbContext db, IQueryable<NotificationDelivery> query, CancellationToken ct)
+    {
+        var rows = await query
             .Select(d => new
             {
                 d.RequestId,
@@ -111,6 +160,7 @@ public static partial class NotificationGatewayEndpoints
                 d.Status,
                 d.SnoozedUntil,
                 d.Request.ActorUserId,
+                d.Request.TagMask, d.Level, d.TargetKey, d.Needs, d.NeedsUntil, d.NeedsResolvedAt, d.DoneAt, d.QuietReason,
             })
             .ToListAsync(ct);
 
@@ -119,37 +169,37 @@ public static partial class NotificationGatewayEndpoints
         var actorNames = actorIds.Count == 0 ? new Dictionary<Guid, string>()
             : await db.Users.AsNoTracking().Where(u => actorIds.Contains(u.Id)).ToDictionaryAsync(u => u.Id, u => u.Name, ct);
 
-        // Unread per category (snoozed excluded) for the page's sidebar: the list itself is paged. Grouped in SQL.
-        var byCategory = !summary ? null : (await db.NotificationDeliveries.AsNoTracking()
-            .Where(d => d.UserId == userId && d.Status != NotificationStatus.Read && d.Status != NotificationStatus.Acknowledged
-                && (d.SnoozedUntil == null || d.SnoozedUntil <= now))
-            .Select(NotificationCategorySql.Of).GroupBy(c => c).Select(g => new { g.Key, Count = g.Count() }).ToListAsync(ct))
-            .ToDictionary(g => g.Key, g => g.Count);
-        var snoozedCount = !summary ? 0 : await db.NotificationDeliveries.AsNoTracking()
-            .CountAsync(d => d.UserId == userId && d.SnoozedUntil != null && d.SnoozedUntil > now, ct);
+        // Whether a chat row's room is a group: the text cannot say once the message is deleted.
+        static Guid? RoomOf(string? url) => NotificationTargetKey.Of(url) is { } key && key.StartsWith("chat:") ? Guid.Parse(key.AsSpan("chat:".Length)) : null;
+        var roomIds = rows.Select(r => RoomOf(r.TargetUrl)).OfType<Guid>().Distinct().ToList();
+        var roomTypes = roomIds.Count == 0 ? new Dictionary<Guid, string>()
+            : await db.ChatRooms.AsNoTracking().Where(c => roomIds.Contains(c.Id)).ToDictionaryAsync(c => c.Id, c => c.Type, ct);
 
-        var items = rows.Select(r =>
+        return rows.Select(r =>
         {
             var rawAt = r.DeliveredAt ?? r.UpdatedAt;
             var atUtc = rawAt.Kind == DateTimeKind.Local ? rawAt.ToUniversalTime() : DateTime.SpecifyKind(rawAt, DateTimeKind.Utc);
             return new InboxItemRow(
                 r.RequestId,
                 ClassifyEventType(r.EventType),
-                r.Title,
-                r.Body,
+                MeetingLinkMask.Hide(r.Title),   // rows stored before links were hidden; the Notifier shows this list
+                MeetingLinkMask.Hide(r.Body),
                 r.Source,
                 atUtc,
                 r.Status == NotificationStatus.Read || r.Status == NotificationStatus.Acknowledged,
-                r.Priority,
+                NotificationEffects.PriorityOf(r.Priority, r.TagMask, r.Level),
                 r.TargetUrl,
                 r.SnoozedUntil,
                 r.ActorUserId,
                 r.ActorUserId is { } a ? actorNames.GetValueOrDefault(a) : null,
                 r.EventType,
-                NotificationCategory.Of(r.EventType, r.TargetUrl));
+                NotificationCategory.Of(r.EventType, r.TargetUrl),
+                NotificationTags.NamesOf(r.TagMask), r.Level, r.TargetKey,
+                r.Needs, Utc(r.NeedsUntil), Utc(r.NeedsResolvedAt), Utc(r.DoneAt), NotificationEffects.SoundOf(r.TagMask, r.Level), r.QuietReason,
+                RoomType: RoomOf(r.TargetUrl) is { } room ? roomTypes.GetValueOrDefault(room) : null);
         }).ToList();
-
-        var hasMore = remainingAfterCursor is { } rem ? rem > items.Count : total > (p - 1) * size + items.Count;
-        return new InboxListResult(items, total, unread, p, size, byCategory, snoozedCount, hasMore);
     }
+
+    private static DateTime Utc(DateTime at) => DateTime.SpecifyKind(at, DateTimeKind.Utc);
+    private static DateTime? Utc(DateTime? at) => at is { } t ? Utc(t) : null;
 }

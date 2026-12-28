@@ -4,6 +4,8 @@ using IPop.Web;
 using Radzen;
 
 var builder = WebAssemblyHostBuilder.CreateDefault(args);
+// The app recognises the location of every meeting room; which ones are open is the server's answer (OpenRooms).
+IPop.Application.Hall.HallBooking.TenRoomsOpen = true;
 builder.RootComponents.Add<App>("#app");
 builder.RootComponents.Add<HeadOutlet>("head::after");
 
@@ -42,6 +44,7 @@ builder.Services.AddScoped(sp => new IPop.Web.Services.DraftStore(sp.GetRequired
 builder.Services.AddScoped<IPop.Web.Services.OverlayStack>();
 builder.Services.AddScoped<IPop.Web.Services.PhoneState>();
 builder.Services.AddScoped<IPop.Web.Services.TabPrefsState>();
+builder.Services.AddScoped<IPop.Web.Services.ChristmasPrefsState>();
 builder.Services.AddScoped<IPop.Web.Services.NotifCardState>();
 builder.Services.AddScoped<IPop.Web.Services.ConfirmService>();
 builder.Services.AddScoped<IPop.Web.Services.CommandPaletteState>();
@@ -50,6 +53,7 @@ builder.Services.AddScoped<IPop.Web.Services.BadgeState>();
 builder.Services.AddScoped<IPop.Web.Services.TimerState>();
 builder.Services.AddScoped<IPop.Web.Services.MailService>();
 builder.Services.AddScoped<IPop.Web.Services.MailSeen>();
+builder.Services.AddScoped<IPop.Web.Services.MailTagService>();
 builder.Services.AddScoped<IPop.Web.Services.MailReceiptsStore>();
 builder.Services.AddScoped<IPop.Web.Services.MailReadingPrefs>();
 builder.Services.AddScoped<IPop.Web.Services.TicketApi>();

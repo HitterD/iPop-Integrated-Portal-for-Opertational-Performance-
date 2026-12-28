@@ -487,7 +487,7 @@ public class ProjectServiceTests
         var creator = t.AddUser("CRE");
         var svc = new ProjectService(t.Verify());
 
-        var req = new CreateProjectRequest("BadNik", null, 2026, creator.Id, null, null, null, null, OwnerNik: "MISSING");
+        var req = new CreateProjectRequest("BadNik", null, 2026, Guid.Empty, null, null, null, null, OwnerNik: "MISSING");
         var result = await svc.CreateProjectAsync(creator.Id, req, default);
 
         Assert.False(result.Success);

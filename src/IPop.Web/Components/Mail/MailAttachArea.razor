@@ -1,0 +1,25 @@
+@using Microsoft.AspNetCore.Components.Forms
+@* Attachments of the New Message window: the chips (ChildContent), the drop zone / phone tiles and the hidden file inputs
+   the pickers, the tiles and the drop feed. The window owns what happens to the files. *@
+<div class="mc-attw @(IsPhone ? "phone" : "")">
+    @ChildContent
+    <MailAttachDropZone OnLocal="OnLocal" OnNas="OnNas" OnPhotos="OnPhotos" OnCamera="OnCamera" />
+    <InputFile OnChange="OnLocalChanged" class="mc-file-input" style="display:none" multiple />
+    @if (IsPhone)
+    {
+        <InputFile OnChange="OnPhotoChanged" class="m-mail-photo-input" style="display:none" accept="image/*" multiple />
+        <InputFile OnChange="OnCameraChanged" class="m-mail-camera-input" style="display:none" accept="image/*" capture="environment" />
+    }
+</div>
+
+@code {
+    [Parameter] public bool IsPhone { get; set; }
+    [Parameter] public RenderFragment? ChildContent { get; set; }
+    [Parameter] public EventCallback OnLocal { get; set; }
+    [Parameter] public EventCallback OnNas { get; set; }
+    [Parameter] public EventCallback OnPhotos { get; set; }
+    [Parameter] public EventCallback OnCamera { get; set; }
+    [Parameter] public EventCallback<InputFileChangeEventArgs> OnLocalChanged { get; set; }
+    [Parameter] public EventCallback<InputFileChangeEventArgs> OnPhotoChanged { get; set; }
+    [Parameter] public EventCallback<InputFileChangeEventArgs> OnCameraChanged { get; set; }
+}

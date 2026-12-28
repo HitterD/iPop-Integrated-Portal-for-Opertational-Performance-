@@ -39,7 +39,7 @@ public interface IWebPushTransport
 public sealed class WebPushTransport : IWebPushTransport, IDisposable
 {
     private readonly PushServiceClient client;
-    private readonly HttpClient http = new() { Timeout = TimeSpan.FromSeconds(15) };
+    private readonly HttpClient http = new(new SocketsHttpHandler { AllowAutoRedirect = false }) { Timeout = TimeSpan.FromSeconds(15) };
     private readonly ILogger<WebPushTransport> log;
 
     public WebPushTransport(PushOptions options, ILogger<WebPushTransport> log)
@@ -57,6 +57,8 @@ public sealed class WebPushTransport : IWebPushTransport, IDisposable
 
     public async Task<PushSendOutcome> SendAsync(PushSubscription sub, string json, TimeSpan ttl, bool urgent, string? topic, CancellationToken ct)
     {
+        // Rows stored before the list existed: not sent, not deleted.
+        if (!PushHosts.IsAllowed(sub.Endpoint)) return new(PushSendResult.Rejected, "host-not-allowed");
         var target = new Lib.Net.Http.WebPush.PushSubscription { Endpoint = sub.Endpoint };
         target.SetKey(PushEncryptionKeyName.P256DH, sub.P256dh);
         target.SetKey(PushEncryptionKeyName.Auth, sub.Auth);

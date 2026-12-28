@@ -11,12 +11,25 @@ HC ticketing comes later through the same page; for now there is one provider (i
 
 - One page `/tickets`, thin `ITicketProvider`-style seam; HC tab hidden until a second provider exists.
 - Requester is always the signed-in user (their NIK). Everyone sees only their own tickets, admins too.
-- Read-only detail after creation: no cancel/edit/comment (iDesk API has none). "Open in iDesk" for the rest.
+- The requester confirms a RESOLVED ticket from the Dashboard or the ticket page (`POST /api/tickets/{id}/confirm`, no body):
+  the server sends iDesk the signed-in user's own NIK. A lost answer is settled by reading the ticket, never by confirming twice.
+- No cancel/edit after creation. Text replies can be sent from the ticket (files stay in iDesk);
+  Closed and Cancelled tickets take none. "Open in iDesk" for the rest.
+- Each reply carries a `clientRequestId` (UUID): "Try again" repeats it, edited words get a new one, and iDesk stores
+  one message per ticket, person and id. iPop still never resends by itself (older Notifiers send no id). An iDesk
+  from before the field answers 400 "property clientRequestId should not exist"; iPop then sends that reply once more
+  without it. So the Tickets page still re-reads the chat before "Try again" / "Edit" sends again.
+- The detail is two columns (chat left, details right). The installation slot is labelled "Requested time":
+  iDesk's `visit` does not say whether ICT arranged it.
 - Queues come live from iDesk `GET /modules` (cache ~10 min). Defaults: `it-support`, `MEDIUM`; category =
   `defaultCategory` or required. Category codes are humanised (`HARDWARE_INSTALLATION` → "Hardware installation").
 - Local mirror: tickets + events in the iPop DB. Webhook events deduped by `id`.
 - Sync: when the user opens /tickets (`GET /tickets?nik=&state=all`) + a background job every ~15 min for open
   tickets (`GET /tickets/{ticketNumber}`). Changes discovered by sync update the mirror but do **not** push notifications.
+- Tickets filed in iPop that the `?nik=` list leaves out (installations) are read by number only while not Closed/Cancelled,
+  after `POST /sync` has answered, at most once a minute; what they find reaches the page as `tickets.changed`.
+- Zoom bookings are resynced every night at 02:00 WIB. After a start the pass runs only if none succeeded since the last
+  02:00, or iPop was down more than 2 h (iDesk redelivers webhooks for about 2.5 h).
 - `externalRef` = `IPOP-ICT-{yyyy}-{NNNNNN}`, generated and stored **before** POST (status `SENDING`).
   Timeout / 5xx / network → keep `SENDING`, background retry with the same ref (iDesk is idempotent on it) up to ~24 h,
   then `FAILED` ("Try again" / "Discard"). 400 → error back to the form, nothing stored. 422 → `not_registered`.

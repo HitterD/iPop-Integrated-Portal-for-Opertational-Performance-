@@ -14,6 +14,11 @@ public static partial class ApiBridge
         ("GET", R($"^api/tickets/{G}$")),
         ("GET", R($"^api/tickets/{G}/messages(\\?peek=1)?$")),
         ("POST", R($"^api/tickets/{G}/reply$")),
+        // v5 Inbox reading pane: ticket facts + latest comment (the server answers only people who may see it).
+        ("GET", R($"^api/idesk/tickets/{G}$")),
+        // v5 popup: Approve / Reject when the server says this approval can be decided in iPop (News only for now).
+        ("GET", R($"^api/notifier/approvals/{G}$")),
+        ("POST", R($"^api/notifier/approvals/{G}/decision$")),
         ("GET", R($"^api/meetings/{G}$")),
         ("GET", R($"^api/calendar/events/{G}$")),
         ("GET", R($"^api/news/{G}$")),
@@ -26,7 +31,15 @@ public static partial class ApiBridge
         ("GET", R($"^api/projects/{G}/tasks\\?parentId={G}$")),
         ("GET", R($"^api/chat/rooms/{G}$")),
         ("GET", R($"^api/chat/rooms/{G}/messages\\?page=1&pageSize=\\d+$")),
-        ("GET", R("^api/notifications/v1/inbox\\?[a-zA-Z0-9=&]*$")),
+        // BIGIS #162 chat popup: the room list (unread count per chat, 100 a page: direct + groups) and "Mark as read" on the chat itself.
+        ("GET", R("^api/chat/rooms\\?tab=(direct|groups)&page=1&pageSize=\\d+$")),
+        ("POST", R($"^api/chat/rooms/{G}/read$")),
+        ("POST", R($"^api/chat/rooms/{G}/mute$")), // Snooze on a chat popup: mute the room for 1 hour
+        ("GET", R("^api/notifications/v1/inbox\\?[a-zA-Z0-9=&,]*$")), // "," = tag=urgent,sign
+        // Stage 3 Inbox: Done / Undo on a whole group, and the account's tag filter.
+        ("POST", R("^api/notifications/v1/groups/actions$")),
+        ("GET", R("^api/notifications/v1/preferences/focus$")),
+        ("PUT", R("^api/notifications/v1/preferences/focus$")),
         ("GET", R("^api/notifications/v1/unread-count$")),
         ("GET", R("^api/notifier/devices(\\?q=[^&]{0,80})?$")),
         ("GET", R("^api/notifier/me$")),

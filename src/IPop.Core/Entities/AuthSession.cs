@@ -15,5 +15,10 @@ public class AuthSession
     public DateTime ExpiresAt { get; set; }
     public DateTime? RevokedAt { get; set; }
 
+    /// Signed in without "Keep me signed in": the sign-in ends with its browser tab (push rules: PushSessions).
+    public bool UntilTabCloses { get; set; }
+    /// The tab said it is closing. The next refresh (reload, reopened tab) starts a new row without it.
+    public DateTime? TabClosedAt { get; set; }
+
     public User User { get; set; } = default!;
 }

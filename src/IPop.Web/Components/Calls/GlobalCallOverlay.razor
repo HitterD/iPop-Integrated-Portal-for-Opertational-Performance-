@@ -8,7 +8,7 @@
 
 @* One call UI for the whole app (styles: css/v6/calls.css):
    incoming ring (Accept / Decline / Decline & message), outgoing ring and the in-call
-   window (timer, connection badge, level meters, mute, devices), a minimized pill,
+   window (timer, connection badge, level meters, mute, audio), a minimized pill,
    and a short "call ended" toast. The Calls page only lists history.
    The window and pill are draggable (and the window resizable) by js/call-drag.js, which
    owns their inline style: never render a style attribute on the @ref="dragEl" elements. *@
@@ -77,7 +77,7 @@ else if (CallSvc.IsInGroupCall)
     }
     else
     {
-        <div @ref="dragEl" class="callx-window callx-group-window@(Phone.IsPhone ? " m-call-full" : "")" role="dialog" aria-label="Group call @CallSvc.GroupName">
+        <div @ref="dragEl" class="callx-window callx-group-window@(Phone.IsPhone ? " m-call-full" : AudioPopOpen ? " has-audio-pop" : "")" role="dialog" aria-label="Group call @CallSvc.GroupName">
             @PhoneHeadOrDesktop(stateLabel, stateClass, CallSvc.GroupName ?? "Group call", $"Group call · {(alone ? "Calling…" : FormattedElapsed)}")
             @WaitingBanner()
             <div class="callx-body callx-group-body">
@@ -91,14 +91,14 @@ else if (CallSvc.IsInGroupCall)
                 <ul class="callx-grid" aria-label="Participants">
                     @foreach (var p in GridParticipants(room))
                     {
-                        var media = CallSvc.GroupMedia.GetValueOrDefault(p.Nik);
+                        var media = CallSvc.GroupMedia.GetValueOrDefault(IPop.Web.Services.CallState.MediaKey(p));
                         var inCall = p.Status == IPop.Application.Calls.CallParticipantStatus.Accepted;
-                        var isMe = p.Nik == Auth.Me?.Nik;
+                        var isMe = CallSvc.IsMe(p);
                         var pMuted = isMe ? muted : media?.Muted == true || p.IsMuted;
                         var speaking = inCall && media?.Speaking == true && !pMuted;
-                        <li class="callx-tile @(inCall ? "" : "pending") @(speaking ? "is-speaking" : "")" data-nik="@p.Nik">
+                        <li class="callx-tile @(inCall ? "" : "pending") @(speaking ? "is-speaking" : "")" data-uid="@p.UserId">
                             <span class="callx-tile-av">
-                                <PersonAvatar Nik="@p.Nik" Name="@p.Name" Size="48" Class="@($"callx-avatar {(speaking ? "speaking" : "")}")" Decorative="true" />
+                                <PersonAvatar UserId="@IPop.Web.Services.CallState.AvatarId(p)" Name="@p.Name" Size="48" Class="@($"callx-avatar {(speaking ? "speaking" : "")}")" Decorative="true" />
                                 @if (inCall && pMuted) { <span class="callx-muted-badge" title="Microphone off"><i data-lucide="mic-off"></i></span> }
                             </span>
                             <span class="callx-tile-name">@(isMe ? "You" : FirstName(p.Name))</span>
@@ -114,21 +114,14 @@ else if (CallSvc.IsInGroupCall)
                 {
                     <p class="callx-warn"><i data-lucide="shield-alert"></i> The microphone needs HTTPS — other members can't hear you.</p>
                 }
+                else if (CallSvc.VideoNotice is { } videoNotice)
+                {
+                    <p class="callx-warn" role="status"><i data-lucide="video-off"></i> @videoNotice</p>
+                }
             </div>
             @if (showAddPerson)
             {
                 <CallAddPerson OnClose="CloseAddPerson" />
-            }
-            @if (showDevices)
-            {
-                <div class="callx-devices">
-                    <label>Microphone
-                        <AppSelect Value="@inputId" ValueChanged="OnInputChanged" Options="InputOptions" Label="Microphone" Block="true" />
-                    </label>
-                    <label>Speaker
-                        <AppSelect Value="@outputId" ValueChanged="OnOutputChanged" Options="OutputOptions" Label="Speaker" Block="true" Disabled="@(CallSvc.Support?.OutputSelect != true)" />
-                    </label>
-                </div>
             }
             <div class="callx-controls">
                 <button type="button" class="callx-ctrl @(muted ? "on" : "")" @onclick="ToggleMute" aria-pressed="@(muted ? "true" : "false")">
@@ -138,69 +131,53 @@ else if (CallSvc.IsInGroupCall)
                 {
                     @AddPersonButton()
                 }
-                <button type="button" class="callx-ctrl @(showDevices ? "on" : "")" @onclick="ToggleDevices" aria-expanded="@(showDevices ? "true" : "false")">
-                    <span><i data-lucide="settings-2"></i></span>Devices
-                </button>
+                <CallAudioButton Open="showAudio" OnClick="ToggleAudio" />
                 <button type="button" class="callx-ctrl hangup" @onclick="EndCall">
                     <span><i data-lucide="phone-off"></i></span>Leave
                 </button>
+                <CallAudioPanel Open="showAudio" OpenChanged="SetAudioOpen" />
             </div>
         </div>
     }
 }
 else if (CallSvc.IsIncomingRing)
 {
-    var caller = CallSvc.RemotePeer?.Name ?? "Colleague";
-    var callerNik = CallSvc.RemotePeer?.Nik;
-    <div class="callx-incoming @(busy ? "" : "mi-ringing-call")" role="alertdialog" aria-live="assertive" aria-label="Incoming call from @caller">
-        <div class="callx-incoming-main">
-            <PersonAvatar Nik="@callerNik" Name="@caller" Size="52" Class="callx-avatar callx-ring" Decorative="true" />
-            <div class="callx-incoming-text">
-                <strong>@caller</strong>
-                <span><i data-lucide="phone-incoming"></i> Incoming voice call…</span>
-            </div>
-        </div>
-        @if (CallSvc.NeedsHttps)
-        {
-            <p class="callx-warn"><i data-lucide="shield-alert"></i> This page is on http — your microphone can't be used. You can only listen.</p>
-        }
-        @if (showReplies)
-        {
-            <div class="callx-replies" role="group" aria-label="Decline and send a message">
-                @foreach (var reply in QuickReplies)
-                {
-                    <button type="button" disabled="@busy" @onclick="() => DeclineWithMessage(reply)">@reply</button>
-                }
-                <form class="callx-reply-custom" @onsubmit="() => DeclineWithMessage(customReply)" @onsubmit:preventDefault="true">
-                    <input aria-label="Other message" placeholder="Write another message…" maxlength="500" @bind="customReply" @bind:event="oninput" />
-                    <button type="submit" disabled="@(busy || string.IsNullOrWhiteSpace(customReply))" aria-label="Decline and send"><i data-lucide="send"></i></button>
-                </form>
-            </div>
-        }
-        <div class="callx-incoming-actions">
-            <button type="button" class="callx-btn callx-decline" disabled="@busy" @onclick="DeclineCall"><i data-lucide="phone-off"></i> Decline</button>
-            <button type="button" class="callx-btn callx-ghost @(showReplies ? "on" : "")" aria-expanded="@(showReplies ? "true" : "false")" @onclick="() => showReplies = !showReplies"><i data-lucide="message-square-text"></i> Message</button>
-            <button type="button" class="callx-btn callx-accept" disabled="@busy" @onclick="AcceptCall"><i data-lucide="phone"></i> Accept</button>
-        </div>
-    </div>
+    <CallRingCard @key="CallSvc.Current?.Id" />
 }
 else if (CallSvc.IsOutgoingRing || CallSvc.IsActiveCall)
 {
     var isOutgoing = CallSvc.IsOutgoingRing;
     var peerName = CallSvc.RemotePeer?.Name ?? "Colleague";
-    var peerNik = CallSvc.RemotePeer?.Nik;
+    var peerId = IPop.Web.Services.CallState.AvatarId(CallSvc.RemotePeer);
     var muted = CallSvc.ActiveMe?.IsMuted == true;
     var (stateLabel, stateClass) = ConnectionBadge(isOutgoing);
 
     @if (isMinimized)
     {
         @WaitingBanner(floating: true)
+        @if (FloatShown)
+        {
+            <CallFloatWindow PeerName="@peerName" PeerId="peerId" Elapsed="@FormattedElapsed" OnRestore="() => isMinimized = false" OnLeave="EndCall" />
+        }
+        else
+        {
         <div @ref="dragEl" class="@PillClass" role="region" aria-label="Call with @peerName">
             <button type="button" class="callx-pill-open" @onclick="() => isMinimized = false" title="Open call window">
-                <PersonAvatar Nik="@peerNik" Name="@peerName" Size="34" Class="@($"callx-avatar sm avatar-remote-speaker {(isOutgoing ? "callx-ring" : "")}")" Decorative="true" />
+                @if (CallSvc.ShowVideoUi && Phone.IsPhone && (CallSvc.PeerSharing || CallSvc.PeerCameraOn))
+                {
+                    <CallPillThumb PeerName="@peerName" />
+                }
+                else if (CallSvc.ShowVideoUi && CallSvc.PeerCameraOn)
+                {
+                    <span class="vx-avwrap"><PersonAvatar UserId="@peerId" Name="@peerName" Size="34" Class="callx-avatar sm avatar-remote-speaker" Decorative="true" /><span class="vx-avb" title="Their camera is on"><i data-lucide="video"></i></span></span>
+                }
+                else
+                {
+                    <PersonAvatar UserId="@peerId" Name="@peerName" Size="34" Class="@($"callx-avatar sm avatar-remote-speaker {(isOutgoing ? "callx-ring" : "")}")" Decorative="true" />
+                }
                 <span class="callx-pill-text">
                     <strong>@peerName</strong>
-                    <small class="callx-state-text @stateClass">@(isOutgoing ? "Calling…" : FormattedElapsed)@(Phone.IsPhone ? " · tap to return" : "")</small>
+                    <small class="callx-state-text @stateClass">@(isOutgoing ? "Calling…" : FormattedElapsed)@(CallSvc.ShowVideoUi && CallSvc.PeerSharing ? " · sharing" : CallSvc.ShowVideoUi && CallSvc.PeerCameraOn ? " · video" : "")@(Phone.IsPhone ? " · tap to return" : "")</small>
                 </span>
             </button>
             @if (CallSvc.IsActiveCall)
@@ -209,15 +186,37 @@ else if (CallSvc.IsOutgoingRing || CallSvc.IsActiveCall)
             }
             <button type="button" class="callx-round hangup" @onclick="EndCall" title="@(isOutgoing ? "Cancel" : "End call")" aria-label="@(Phone.IsPhone ? (isOutgoing ? "Cancel call" : "End call") : null)"><i data-lucide="phone-off"></i></button>
         </div>
+        }
     }
     else
     {
-        <div @ref="dragEl" class="callx-window@(Phone.IsPhone ? " m-call-full" : "")" role="dialog" aria-label="Voice call with @peerName">
-            @PhoneHeadOrDesktop(stateLabel, stateClass, peerName, isOutgoing ? "Voice call · calling" : $"Voice call · {FormattedElapsed}")
+        var videoUi = CallSvc.ShowVideoUi;
+        var hasVideo = videoUi && CallSvc.HasVideo;
+        var theirScreen = hasVideo && CallSvc.PeerSharing;
+        var kind = theirScreen ? "Screen share" : hasVideo ? "Video call" : "Voice call";
+        var dark = !Phone.IsPhone && (videoUi || (isOutgoing && CallSvc.VideoFeature));
+        @if (FullShown)
+        {
+            <CallVideoScreen PeerName="@peerName" PeerId="peerId" Elapsed="@FormattedElapsed" AudioOpen="AudioPopOpen" CanEscape="!showAudio && !showAddPerson"
+                             OnMinimize="() => isMinimized = true" Notes="CallNotes(false)" Controls="Controls()" Waiting="WaitingBanner()" />
+        }
+        else
+        {
+        <div @ref="dragEl" class="@($"callx-window{(Phone.IsPhone ? " m-call-full" : AudioPopOpen ? " has-audio-pop" : "")}{(videoUi ? (Phone.IsPhone ? " vx-on" : " vx-win") : "")}{(dark ? " vx-dark" : "")}{(hasVideo ? " vx-vid" : "")}{(theirScreen ? " vx-recv" : "")}{(CallSvc.Sharing ? " vx-ban" : "")}")" role="dialog" aria-label="@(hasVideo ? "Video" : "Voice") call with @peerName">
+            @PhoneHeadOrDesktop(stateLabel, stateClass, peerName, isOutgoing ? "Voice call · calling" : $"{kind} · {FormattedElapsed}", theirScreen ? "monitor-up" : hasVideo && CallSvc.PeerCameraOn ? "video" : null)
             @WaitingBanner()
+            @if (videoUi) { <CallShareBanner Phone="Phone.IsPhone" PeerName="@peerName" /> }
 
+            @if (hasVideo)
+            {
+                @if (theirScreen) { <CallShareStage Phone="Phone.IsPhone" PeerName="@peerName" PeerId="peerId" Elapsed="@FormattedElapsed" /> }
+                else { <CallVideoStage Phone="Phone.IsPhone" PeerName="@peerName" PeerId="peerId" Elapsed="@FormattedElapsed" /> }
+                <div class="vx-notes">@CallNotes()</div>
+            }
+            else
+            {
             <div class="callx-body">
-                <PersonAvatar Nik="@peerNik" Name="@peerName" Size="96" Class="@($"callx-avatar lg avatar-remote-speaker {(isOutgoing ? "callx-ring" : "")}")" Decorative="true" />
+                <PersonAvatar UserId="@peerId" Name="@peerName" Size="96" Class="@($"callx-avatar lg avatar-remote-speaker {(isOutgoing ? "callx-ring" : "")}")" Decorative="true" />
                 <h2>@peerName</h2>
                 <div class="callx-timer" aria-live="off">
                     @if (isOutgoing) { <span>Calling… @RingCountdown</span> }
@@ -231,65 +230,13 @@ else if (CallSvc.IsOutgoingRing || CallSvc.IsActiveCall)
                         <div><i data-lucide="volume-2"></i><span class="callx-meter" data-meter="remote"><span></span></span><small>@FirstName(peerName)</small></div>
                     </div>
                 }
-
-                @if (!string.IsNullOrEmpty(CallSvc.LastError))
-                {
-                    <p class="callx-error" role="alert"><i data-lucide="alert-circle"></i> @CallSvc.LastError</p>
-                }
-                else if (CallSvc.NeedsHttps)
-                {
-                    <p class="callx-warn"><i data-lucide="shield-alert"></i> The microphone needs HTTPS — the other person can't hear you.</p>
-                }
-                else if (CallSvc.IsActiveCall && CallSvc.WebRtcState == "connected" && CallSvc.Quality is "poor" or "fair")
-                {
-                    <p class="callx-weak @(CallSvc.Quality)" role="status"><i data-lucide="@(CallSvc.Quality == "poor" ? "wifi-off" : "wifi")"></i> @(CallSvc.Quality == "poor" ? "Weak connection. The other person may sound choppy." : "Connection is a little unstable.")</p>
-                }
-                @if (!string.IsNullOrEmpty(CallSvc.DeviceNotice))
-                {
-                    <p class="callx-note" role="status"><i data-lucide="headphones"></i> @CallSvc.DeviceNotice</p>
-                }
-                @if (CallSvc.IsActiveCall && CallSvc.WebRtcState == "failed")
-                {
-                    <button type="button" class="callx-reconnect" disabled="@busy" @onclick="ReconnectAudio"><i data-lucide="refresh-cw"></i> Reconnect audio</button>
-                }
+                @CallNotes()
             </div>
-
-            @if (showAddPerson && CanAddPerson)
-            {
-                <CallAddPerson OnClose="CloseAddPerson" />
-            }
-            @if (showDevices)
-            {
-                <div class="callx-devices">
-                    <label>Microphone
-                        <AppSelect Value="@inputId" ValueChanged="OnInputChanged" Options="InputOptions" Label="Microphone" Block="true" />
-                    </label>
-                    <label>Speaker
-                        <AppSelect Value="@outputId" ValueChanged="OnOutputChanged" Options="OutputOptions" Label="Speaker" Block="true" Disabled="@(CallSvc.Support?.OutputSelect != true)" />
-                    </label>
-                    @if (CallSvc.Support?.OutputSelect != true) { <small>This browser uses the system default speaker.</small> }
-                </div>
             }
 
-            <div class="callx-controls">
-                @if (CallSvc.IsActiveCall)
-                {
-                    <button type="button" class="callx-ctrl @(muted ? "on" : "")" @onclick="ToggleMute" aria-pressed="@(muted ? "true" : "false")">
-                        <span><i data-lucide="@(muted ? "mic-off" : "mic")"></i></span>@(muted ? "Unmute" : "Mute")
-                    </button>
-                }
-                @if (CanAddPerson)
-                {
-                    @AddPersonButton()
-                }
-                <button type="button" class="callx-ctrl @(showDevices ? "on" : "")" @onclick="ToggleDevices" aria-expanded="@(showDevices ? "true" : "false")">
-                    <span><i data-lucide="settings-2"></i></span>Devices
-                </button>
-                <button type="button" class="callx-ctrl hangup" @onclick="EndCall">
-                    <span><i data-lucide="phone-off"></i></span>@(isOutgoing ? "Cancel" : "End")
-                </button>
-            </div>
+            @Controls()
         </div>
+        }
     }
 }
 else if (!string.IsNullOrEmpty(CallSvc.LastEndReason))
@@ -302,25 +249,68 @@ else if (!string.IsNullOrEmpty(CallSvc.LastEndReason))
 }
 
 @code {
-    private static readonly string[] QuickReplies =
-    [
-        "In a meeting, I'll call you back.",
-        "I'll call you shortly.",
-        "Can we chat instead?",
-    ];
-
     private bool isMinimized;
 
     private string PillClass => Phone.IsPhone ? "callx-pill m-call-pill" : "callx-pill";
 
     /// Desktop: the draggable header + resize grip. Phone (C1): ⤡ minimise · name + state · status badge.
-    private RenderFragment PhoneHeadOrDesktop(string stateLabel, string stateClass, string title, string sub) => __builder =>
+    /// The 1:1 call's error / HTTPS / weak-connection line and Reconnect: under the avatar, or under the video stage.
+    private RenderFragment CallNotes(bool reconnect = true) => __builder =>
+    {
+        @if (!string.IsNullOrEmpty(CallSvc.LastError))
+        {
+            <p class="callx-error" role="alert"><i data-lucide="alert-circle"></i> @CallSvc.LastError</p>
+        }
+        else if (CallSvc.NeedsHttps)
+        {
+            <p class="callx-warn"><i data-lucide="shield-alert"></i> The microphone needs HTTPS — the other person can't hear you.</p>
+        }
+        else if (CallSvc.IsActiveCall && CallSvc.WebRtcState == "connected" && CallSvc.Quality is "poor" or "fair")
+        {
+            <p class="callx-weak @(CallSvc.Quality)" role="status"><i data-lucide="@(CallSvc.Quality == "poor" ? "wifi-off" : "wifi")"></i> @(CallSvc.VideoPaused ? "Weak connection. Video is paused so you can still hear each other." : CallSvc.Quality == "poor" ? "Weak connection. The other person may sound choppy." : "Connection is a little unstable.")</p>
+        }
+        @if (reconnect && CallSvc.IsActiveCall && CallSvc.WebRtcState == "failed")
+        {
+            <button type="button" class="callx-reconnect" disabled="@busy" @onclick="ReconnectAudio"><i data-lucide="refresh-cw"></i> Reconnect audio</button>
+        }
+    };
+
+    /// "Low data" (mockup 11 B1): only on mobile data / Data Saver, a quiet chip, never a dialog or a switch.
+    private RenderFragment LowDataChip() => __builder =>
+    {
+        if (CallSvc.LowData)
+        {
+            <span class="vx-low" role="status" title="On mobile data: video is sent at a lower quality"><i data-lucide="signal-low"></i>Low data</span>
+        }
+    };
+
+    /// The 1:1 button row (+ Add person panel, Audio menu) of the small card and of the full video screen.
+    private RenderFragment Controls() => __builder =>
+    {
+        <CallControls ShowAudio="showAudio" ShowAddPerson="showAddPerson" CanAddPerson="CanAddPerson" OnToggleAudio="ToggleAudio"
+                      OnAudioOpenChanged="SetAudioOpen" OnToggleAddPerson="ToggleAddPerson" OnCloseAddPerson="CloseAddPerson" OnEnd="EndCall" />
+    };
+
+    /// Computer, 1:1 video on, any picture (either camera, their shared screen, or mine): the full video screen; the
+    /// screen share is a stage inside it (CallShareStage), so starting / stopping a share never swaps the screen.
+    /// When the last picture goes it stays 1.5 s (VideoGrace) before the small card comes back (no jump on a flicker).
+    private bool FullShown => !Phone.IsPhone && !isMinimized && CallSvc.ShowVideoUi && (AnyPicture || DateTime.UtcNow - lastVideoAt < VideoGrace);
+    private bool AnyPicture => CallSvc.CameraOn || CallSvc.PeerCameraOn || CallSvc.PeerSharing || CallSvc.Sharing;
+    internal static readonly TimeSpan VideoGrace = TimeSpan.FromSeconds(1.5);
+    private DateTime lastVideoAt = DateTime.MinValue;
+
+    /// 1:1 call minimized on a computer with video or a shared screen: the floating window (meeting-float.js) replaces the pill.
+    private bool FloatShown => isMinimized && !Phone.IsPhone && CallSvc.ShowVideoUi && (CallSvc.HasVideo || CallSvc.Sharing);   // my share alone too (Stop share + green frame)
+
+    /// ind: a small Lucide icon after the subtitle (their camera "video" / their screen "monitor-up"), null = none.
+    private RenderFragment PhoneHeadOrDesktop(string stateLabel, string stateClass, string title, string sub, string? ind = null) => __builder =>
     {
         if (Phone.IsPhone)
         {
             <div class="m-call-top">
                 <button type="button" class="callx-icon" @onclick="() => isMinimized = true" aria-label="Minimise call"><i data-lucide="minimize-2"></i></button>
-                <span class="m-call-tt"><b>@title</b><small>@sub</small></span>
+                <span class="m-call-tt"><b>@title</b><small>@sub@if (ind is not null) { <span class="vx-ind" title="@(ind == "video" ? "Their camera is on" : "They are sharing their screen")"><i data-lucide="@ind"></i></span> }</small></span>
+                @LowDataChip()
                 <span class="callx-badge @stateClass" title="@stateLabel"><span class="callx-dot"></span></span>
             </div>
         }
@@ -328,19 +318,15 @@ else if (!string.IsNullOrEmpty(CallSvc.LastEndReason))
         {
             <span class="callx-resize" aria-hidden="true" title="Drag to resize"></span>
             <div class="callx-head callx-drag-handle" title="Drag to move">
-                <span class="callx-badge @stateClass"><span class="callx-dot"></span>@stateLabel</span>
+                @if (CallSvc.LowData) { <span class="vx-hl"><span class="callx-badge @stateClass"><span class="callx-dot"></span>@stateLabel</span>@LowDataChip()</span> }
+                else { <span class="callx-badge @stateClass"><span class="callx-dot"></span>@stateLabel</span> }
                 <button type="button" class="callx-icon" @onclick="() => isMinimized = true" title="Minimize" aria-label="Minimize call window"><i data-lucide="minimize-2"></i></button>
             </div>
         }
     };
-    private bool showReplies;
-    private bool showDevices;
+    private bool showAudio;
     private bool showAddPerson;
     private bool busy;
-    private string customReply = "";
-    private AudioDevices devices = new([], []);
-    private string inputId = "";
-    private string outputId = "";
     private System.Threading.Timer? ticker;
     private System.Threading.CancellationTokenSource? endReasonCts;
     private Guid? lastCallId;
@@ -358,13 +344,14 @@ else if (!string.IsNullOrEmpty(CallSvc.LastEndReason))
         : CallSvc.IsIncomingRing && CallSvc.IsGroup ? null
         : CallSvc.IsInGroupCall ? (isMinimized ? "pill" : "window")
         : CallSvc.IsIncomingRing ? null
-        : CallSvc.IsOutgoingRing || CallSvc.IsActiveCall ? (isMinimized ? "pill" : "window")
+        : CallSvc.IsOutgoingRing || CallSvc.IsActiveCall ? (isMinimized ? (FloatShown ? null : "pill") : FullShown ? null : "window")   // the floating window drags itself (meeting-float.js)
         : null;
 
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
         try
         {
+            if (firstRender) await CallSvc.WatchDeviceSwitchesAsync();
             if (renderedDragKind is null)
             {
                 if (attachedDragId is null) return;
@@ -419,6 +406,7 @@ else if (!string.IsNullOrEmpty(CallSvc.LastEndReason))
     protected override void OnInitialized()
     {
         CallSvc.StateChanged += OnStateChanged;
+        CallSvc.DeviceSwitched += OnDeviceSwitched;
         Phone.Changed += OnPhoneChanged;
     }
 
@@ -432,13 +420,13 @@ else if (!string.IsNullOrEmpty(CallSvc.LastEndReason))
             // A new call starts expanded with its panels closed.
             lastCallId = id;
             isMinimized = false;
-            showReplies = false;
-            showDevices = false;
+            videoOn = false;
+            lastVideoAt = DateTime.MinValue;
+            showAudio = false;
             showAddPerson = false;
-            customReply = "";
         }
         UpdateTicker();
-
+        TrackVideo();
         if (!string.IsNullOrEmpty(CallSvc.LastEndReason) && !CallSvc.HasLiveCall)
         {
             endReasonCts?.Cancel();
@@ -454,6 +442,18 @@ else if (!string.IsNullOrEmpty(CallSvc.LastEndReason))
         StateHasChanged();
         await JS.InvokeVoidAsync("ipop.icons");
     });
+
+    /// Remembers when a camera was last on in this call; when the last one goes off, one repaint after the grace.
+    private void TrackVideo()
+    {
+        var on = CallSvc.ShowVideoUi && AnyPicture;
+        if (on) { videoOn = true; return; }
+        if (!videoOn) return;
+        videoOn = false;
+        lastVideoAt = CallSvc.HasLiveCall ? DateTime.UtcNow : DateTime.MinValue;
+        _ = Task.Delay(VideoGrace + TimeSpan.FromMilliseconds(50)).ContinueWith(_ => InvokeAsync(StateHasChanged), TaskScheduler.Default);
+    }
+    private bool videoOn;
 
     /// One-second repaint while a call rings or runs; the text is derived from the
     /// server timestamps, so a missed tick never drifts the clock.
@@ -488,19 +488,6 @@ else if (!string.IsNullOrEmpty(CallSvc.LastEndReason))
         finally { busy = false; }
     }
 
-    private async Task DeclineWithMessage(string text)
-    {
-        if (string.IsNullOrWhiteSpace(text)) return;
-        busy = true;
-        try
-        {
-            var sent = await CallSvc.DeclineWithMessageAsync(text);
-            Toasts.Show(sent ? "Call declined, message sent." : "Call declined, but the message couldn't be sent.",
-                sent ? ToastKind.Success : ToastKind.Error);
-        }
-        finally { busy = false; }
-    }
-
     private async Task ReconnectAudio()
     {
         busy = true;
@@ -516,7 +503,7 @@ else if (!string.IsNullOrEmpty(CallSvc.LastEndReason))
         var caller = w.Participants.FirstOrDefault(p => p.UserId == w.CreatorId);
         var name = caller?.Name ?? "Someone";
         <div class="callx-waiting @(floating ? "floating" : "")" role="alertdialog" aria-live="assertive" aria-label="@name is calling">
-            <PersonAvatar Nik="@caller?.Nik" Name="@name" Size="34" Class="callx-avatar sm callx-ring" Decorative="true" />
+            <PersonAvatar UserId="@IPop.Web.Services.CallState.AvatarId(caller)" Name="@name" Size="34" Class="callx-avatar sm callx-ring" Decorative="true" />
             <span class="callx-waiting-text"><strong>@name</strong><small>is calling you</small></span>
             <button type="button" class="callx-btn callx-decline sm" disabled="@busy" @onclick="DeclineWaiting" title="Decline: @FirstName(name) will see you're on another call"><i data-lucide="phone-off"></i> Decline</button>
             <button type="button" class="callx-btn callx-accept sm" disabled="@busy" @onclick="EndAndAnswer" title="End this call and answer"><i data-lucide="phone"></i> End &amp; answer</button>
@@ -558,7 +545,7 @@ else if (!string.IsNullOrEmpty(CallSvc.LastEndReason))
     {
         if (!inCall)
             return CallSvc.IsRinging(p) ? "Calling…" : "Not joined yet";
-        if (p.Nik == Auth.Me?.Nik) return CallSvc.WebRtcState == "connected" ? "Connected" : "Connecting…";
+        if (CallSvc.IsMe(p)) return CallSvc.WebRtcState == "connected" ? "Connected" : "Connecting…";
         return media is null ? "Connecting…" : media.Speaking && !media.Muted ? "Speaking" : "Connected";
     }
 
@@ -571,7 +558,7 @@ else if (!string.IsNullOrEmpty(CallSvc.LastEndReason))
     private RenderFragment AddPersonButton() => __builder =>
     {
         <button type="button" class="callx-ctrl callx-add-person @(showAddPerson ? "on" : "")" @onclick="ToggleAddPerson"
-                aria-expanded="@(showAddPerson ? "true" : "false")" title="Add person to the call">
+                aria-expanded="@(showAddPerson ? "true" : "false")" title="Add person to the call" data-tip="Add person">
             <span><i data-lucide="user-plus"></i></span>Add person
         </button>
     };
@@ -579,7 +566,7 @@ else if (!string.IsNullOrEmpty(CallSvc.LastEndReason))
     private void ToggleAddPerson()
     {
         showAddPerson = !showAddPerson;
-        if (showAddPerson) showDevices = false;
+        if (showAddPerson) showAudio = false;
     }
 
     private void CloseAddPerson() => showAddPerson = false;
@@ -593,7 +580,7 @@ else if (!string.IsNullOrEmpty(CallSvc.LastEndReason))
                 ? room.Participants.FirstOrDefault(p => p.UserId == id) : null;
             if (by is not null)
             {
-                <PersonAvatar Nik="@by.Nik" Name="@by.Name" Size="52" Class="@($"callx-avatar {extra}")" Decorative="true" />
+                <PersonAvatar UserId="@IPop.Web.Services.CallState.AvatarId(by)" Name="@by.Name" Size="52" Class="@($"callx-avatar {extra}")" Decorative="true" />
             }
             else
             {
@@ -623,31 +610,28 @@ else if (!string.IsNullOrEmpty(CallSvc.LastEndReason))
 
     private Task ToggleMute() => CallSvc.ToggleMuteAudioAsync();
 
-    private async Task ToggleDevices()
+    /// The sheet (phone) or dropdown (desktop) is open; only the dropdown needs the window to let it spill out.
+    private bool AudioPopOpen => showAudio && !Phone.IsPhone;
+
+    private void ToggleAudio() => SetAudioOpen(!showAudio);
+
+    private void SetAudioOpen(bool open)
     {
-        showDevices = !showDevices;
-        if (showDevices) showAddPerson = false;
-        if (showDevices) devices = await CallSvc.ListDevicesAsync();
+        showAudio = open;
+        if (open) showAddPerson = false;
     }
 
-    private List<AppOption> InputOptions => devices.Inputs.Count == 0
-        ? [new AppOption("", "No microphone")]
-        : devices.Inputs.Select(d => new AppOption(d.Id, d.Label)).ToList();
-
-    private List<AppOption> OutputOptions => devices.Outputs.Count == 0
-        ? [new AppOption("", "System default")]
-        : devices.Outputs.Select(d => new AppOption(d.Id, d.Label)).ToList();
-
-    private async Task OnInputChanged(string? v)
+    /// "Switched to X" (headset plugged/pulled): a normal toast, with Undo while the old device is still there.
+    private void OnDeviceSwitched(string message, bool canUndo) => _ = InvokeAsync(() =>
     {
-        inputId = v ?? "";
-        if (!await CallSvc.SetInputDeviceAsync(inputId)) Toasts.Show("That microphone can't be used.", ToastKind.Error);
-    }
+        var icon = AudioPanel.ToastIcon(message);
+        if (canUndo) Toasts.ShowUndo(message, UndoDeviceSwitch, "Undo", 8000, icon);
+        else Toasts.ShowDetailed(null, message, ToastKind.Info, icon);
+    });
 
-    private async Task OnOutputChanged(string? v)
+    private async Task UndoDeviceSwitch()
     {
-        outputId = v ?? "";
-        await CallSvc.SetOutputDeviceAsync(outputId);
+        if (!await CallSvc.UndoDeviceSwitchAsync()) Toasts.Show("Couldn't switch back to the previous device.", ToastKind.Error);
     }
 
     private static string Initials(string name) =>
@@ -669,6 +653,7 @@ else if (!string.IsNullOrEmpty(CallSvc.LastEndReason))
     public void Dispose()
     {
         CallSvc.StateChanged -= OnStateChanged;
+        CallSvc.DeviceSwitched -= OnDeviceSwitched;
         Phone.Changed -= OnPhoneChanged;
         if (attachedDragId is not null)
         {

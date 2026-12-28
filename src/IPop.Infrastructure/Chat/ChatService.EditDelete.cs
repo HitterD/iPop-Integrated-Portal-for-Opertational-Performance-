@@ -9,11 +9,14 @@ public sealed partial class ChatService
 {
     public async Task<MessageResultDto> EditMessageAsync(Guid userId, Guid messageId, string newContent, CancellationToken ct)
     {
-        if (string.IsNullOrWhiteSpace(newContent))
+        if (newContent is null)
             return new MessageResultDto(false, null, "content_required");
 
         if (newContent.Length > 4000)
             return new MessageResultDto(false, null, "content_too_long");
+        // A message can never BECOME a poll: its voter list would be whatever the editor typed (see PollVotes.IsValidNew).
+        if (PollVotes.IsPoll(newContent))
+            return new MessageResultDto(false, null, "not_editable");
 
         // Same graph as the send/history paths: without ReplyTo and Room.Members the edited
         // DTO loses its quote and a group message is mapped as a DM (wrong read status).
@@ -35,19 +38,25 @@ public sealed partial class ChatService
 
         if (message.SenderId != userId)
             return new MessageResultDto(false, null, "forbidden");
-        // Only plain text is editable: system lines ("X removed Y"), stickers, polls and note
-        // cards must not be rewritten into arbitrary text by their sender.
-        if (message.Type != "text"
-            || message.Content.StartsWith("[poll]", StringComparison.Ordinal)
-            || message.Content.StartsWith("[note]", StringComparison.Ordinal))
+        // Only typed text and captions are editable: system lines ("X removed Y"), stickers, polls,
+        // note cards, voice notes and bare files must not be rewritten into arbitrary text.
+        if (!ChatEditRules.IsEditable(message.Type, message.Content, message.Attachments.Count > 0, message.EditedAt))
             return new MessageResultDto(false, null, "not_editable");
         // Someone who left (or was removed from) the room no longer changes what its members read.
         if (!await db.ChatRoomMembers.AsNoTracking().AnyAsync(m => m.RoomId == message.RoomId && m.UserId == userId && m.LeftAt == null, ct))
             return new MessageResultDto(false, null, "forbidden");
 
         var now = DateTime.UtcNow;
-        if ((now - message.CreatedAt).TotalHours >= 24)
+        if (now - message.CreatedAt >= ChatEditRules.Window)
             return new MessageResultDto(false, null, "edit_window_expired");
+
+        // A caption may be emptied; a text message still needs text.
+        if (string.IsNullOrWhiteSpace(newContent))
+        {
+            if (message.Attachments.Count == 0)
+                return new MessageResultDto(false, null, "content_required");
+            newContent = "";
+        }
 
         // Save edit history
         db.ChatMessageEdits.Add(new ChatMessageEdit
@@ -98,8 +107,9 @@ public sealed partial class ChatService
         message.DeletedByType = (isAdmin && message.SenderId != userId) ? "admin" : "self";
         message.DeletedAt = DateTime.UtcNow;
 
-        await db.SaveChangesAsync(ct);
+        await IPop.Infrastructure.Notifications.ChatNotificationCleanup.StageMessageDeletedAsync(db, message, ct);
+        await IPop.Infrastructure.Notifications.TargetNotifications.SaveSkippingDeletedAsync(db, ct);
 
-        return new MessageResultDto(true, MapToMessageDto(message, userId), null);
+        return new MessageResultDto(true, await MapOneAsync(message, userId, ct), null);
     }
 }

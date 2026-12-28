@@ -11,7 +11,7 @@ public static class NewsEndpoints
 {
     public static IEndpointRouteBuilder MapNews(this IEndpointRouteBuilder app)
     {
-        var g = app.MapGroup("/api/news").RequireAuthorization();
+        var g = app.MapGroup("/api/news").RequireAuthorization().AddEndpointFilter(IPop.Api.Notifications.OutsideNewsFilter.Filter);
 
         // ── Create (draft) ──────────────────────────────────────────────
         g.MapPost("", async (CreateNewsRequest req, HttpContext http, INewsService svc, CancellationToken ct) =>

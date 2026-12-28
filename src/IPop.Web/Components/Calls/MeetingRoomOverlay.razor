@@ -1,4 +1,4 @@
-@* Meeting Rooms: the FaceTime-style in-room view and its minimized pill. Mounted once in MainLayout so a
+@* Meeting Rooms: the FaceTime-style in-room view and, minimized, its floating window (MeetingFloatWindow). Mounted once in MainLayout so a
    meeting keeps running while the user moves between modules. js/meeting-rooms.js owns #mr-stage's video
    and every tile inside #mr-strip; Blazor never renders children into #mr-strip and keeps #mr-stage's class
    constant, so the JS-set "sharing"/"grid" classes survive re-renders. *@
@@ -19,15 +19,24 @@
         {
             <header class="m-meet-top">
                 <button type="button" aria-label="Minimize meeting" @onclick="Minimize"><i data-lucide="chevron-down"></i></button>
-                <b>@room.Name</b>
+                <div class="m-meet-name">
+                    <b>@room.Name</b>
+                    @if (Rooms.Locked) { <span class="m-meet-locked" role="status"><i data-lucide="lock"></i>Locked</span> }
+                </div>
                 @if (Recording) { <span class="m-meet-rec" role="status">REC</span> }
+                <button type="button" class="mx-gear" aria-label="Meeting settings" aria-haspopup="dialog" aria-expanded="@(audioOpen ? "true" : "false")" @onclick="OpenSettings"><i data-lucide="settings"></i></button>
+                @if (CanInvite) { <button type="button" class="m-meet-invite" aria-label="Invite people" aria-haspopup="dialog" aria-expanded="@(inviteOpen ? "true" : "false")" @onclick="ToggleInvite"><i data-lucide="user-plus"></i></button> }
                 <button type="button" aria-label="Participants" @onclick="TogglePeople"><i data-lucide="users"></i></button>
             </header>
         }
         <header class="mr-top">
             <div class="mr-room">
-                <span class="mr-sw" aria-hidden="true"></span>
+                <IPop.Web.Components.Meetings.RoomArt Key="@room.Key" Class="mr-sw" />
                 <div><b>@room.Name</b><small class="mr-sub">@Subtitle</small></div>
+                @if (Rooms.Locked)
+                {
+                    <span class="mr-locked" role="status" title="Nobody new can join"><i data-lucide="lock"></i>Locked</span>
+                }
             </div>
             @if (Rooms.RecordingServer is { } srv)
             {
@@ -42,7 +51,16 @@
                 {
                     <span class="mr-timechip" role="timer" aria-live="off"><i data-lucide="timer"></i>Ends in @Countdown(left)</span>
                 }
-                <button type="button" class="mr-gbtn mr-copy" @onclick="CopyLinkAsync"><i data-lucide="link"></i>Copy link</button>
+                <button type="button" id="@CallAudioPanel.ButtonId(true, true)" class="mr-gbtn mx-ib @(audioOpen && audioFromTop ? "on" : "")" aria-label="Meeting settings" title="Meeting settings"
+                        aria-haspopup="dialog" aria-expanded="@(audioOpen && audioFromTop ? "true" : "false")" @onclick="OpenSettings"><i data-lucide="settings"></i></button>
+                @if (CanInvite)
+                {
+                    <button type="button" class="mr-gbtn mr-invite @(inviteOpen ? "on" : "")" aria-haspopup="dialog" aria-expanded="@(inviteOpen ? "true" : "false")" @onclick="ToggleInvite"><i data-lucide="user-plus"></i>Invite</button>
+                }
+                else
+                {
+                    <button type="button" class="mr-gbtn mr-copy" @onclick="CopyLinkAsync"><i data-lucide="link"></i>Copy link</button>
+                }
                 <button type="button" class="mr-gbtn mr-minimize" @onclick="Minimize"><i data-lucide="minimize-2"></i>Minimize</button>
             </div>
         </header>
@@ -73,6 +91,20 @@
             <div class="mr-toast" role="status" aria-live="polite"><i data-lucide="@toastIcon"></i><span>@toast</span></div>
         }
 
+        @* "You're muted": the local check (js/meeting-audio.js) heard a voice while the mic is off. The live region is always
+           there, so a screen reader announces the prompt when it appears. *@
+        <div class="mx-muted-live" role="status" aria-live="polite">
+            @if (Rooms.MutedPrompt)
+            {
+                <div class="mx-muted">
+                    <span class="ic"><i data-lucide="mic-off"></i></span>
+                    <div class="t"><b>You're muted<span class="mx-wave" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span></b><small>Looks like you are talking.@(Phone.IsPhone ? "" : " Others cannot hear you.")</small></div>
+                    <button type="button" class="mx-un" @onclick="Rooms.ToggleMicAsync"><i data-lucide="mic"></i>Unmute</button>
+                    <button type="button" class="x" aria-label="Dismiss" @onclick="Rooms.DismissMutedPromptAsync"><i data-lucide="x"></i></button>
+                </div>
+            }
+        </div>
+
         <section id="mr-stage" class="mr-stage grid">
             <video class="mr-share" autoplay playsinline muted></video>
             @if (Sharer is { } sh)
@@ -94,6 +126,24 @@
             else { @MeetingChat }
         }
 
+        @if (inviteOpen && CanInvite && Rooms.Booking is { } inviteTo)
+        {
+            @if (Phone.IsPhone)
+            {
+                <BottomSheet Open="true" OpenChanged="_ => inviteOpen = false" Title="Invite people" Size="SheetSize.Tall" Class="m-meet-invite-sheet">
+                    <Trailing><button type="button" class="ph-txt" @onclick="ToggleInvite">Done</button></Trailing>
+                    <ChildContent><MeetingInvitePanel MeetingId="inviteTo.MeetingId" Stamp="@Rooms.RoomPassword" OnLeave="LeaveForMail" /></ChildContent>
+                </BottomSheet>
+            }
+            else
+            {
+                <div class="mr-invpop" role="dialog" aria-label="Invite people" tabindex="-1" @ref="inviteRef" @onkeydown="InviteKey">
+                    <div class="mr-invpop-h"><b>Invite people</b><button type="button" aria-label="Close" title="Close" @onclick="ToggleInvite"><i data-lucide="x"></i></button></div>
+                    <MeetingInvitePanel MeetingId="inviteTo.MeetingId" Stamp="@Rooms.RoomPassword" OnLeave="LeaveForMail" />
+                </div>
+            }
+        }
+
         @if (peopleOpen)
         {
             @if (Phone.IsPhone)
@@ -112,7 +162,7 @@
         }
 
         <nav class="mr-dock mr-controls" aria-label="Meeting controls">
-            <button type="button" class="mr-ctl mr-mic @(Rooms.MicOn ? "" : "muted")" @onclick="Rooms.ToggleMicAsync"
+            <button type="button" class="mr-ctl mr-mic @(Rooms.MicOn ? "" : "muted") @(Rooms.MutedPrompt ? "mx-nudge" : "")" @onclick="Rooms.ToggleMicAsync"
                     aria-pressed="@(Rooms.MicOn ? "false" : "true")">
                 <span class="mr-ci"><i data-lucide="@(Rooms.MicOn ? "mic" : "mic-off")"></i></span>@(Rooms.MicOn ? "Mute" : "Unmute")
             </button>
@@ -128,6 +178,7 @@
                     <span class="mr-ci"><i data-lucide="switch-camera"></i></span>Flip
                 </button>
             }
+            <CallAudioButton Meeting="true" Open="audioOpen && !audioFromTop" OnClick="ToggleAudio" />
             <button type="button" class="mr-ctl mr-share-btn @(Rooms.Sharing ? "on" : "")" @onclick="() => ShareAsync(false)"
                     aria-pressed="@(Rooms.Sharing ? "true" : "false")">
                 <span class="mr-ci"><i data-lucide="monitor-up"></i></span>@(Rooms.Sharing ? "Stop share" : "Share")
@@ -157,7 +208,23 @@
                 <span class="mr-ci"><i data-lucide="phone-off"></i></span>Leave
             </button>
         </nav>
+        <CallAudioPanel Meeting="true" FromTop="audioFromTop" Open="audioOpen" OpenChanged="SetAudioOpen" />
+        <MeetingWatchHold Minimized="Rooms.Minimized" />
 
+        @if (serverFullAlert)
+        {
+            <div class="mr-scrim">
+                <div class="mr-alert mr-full" role="alertdialog" aria-modal="true" aria-labelledby="mr-full-t" aria-describedby="mr-full-d">
+                    <div class="mr-appicon amber"><i data-lucide="server"></i></div>
+                    <h3 id="mr-full-t">Server recording is full</h3>
+                    <p id="mr-full-d">Other meetings are using every server recorder, so this one isn’t being recorded. <b>Your meeting continues.</b> Record to this PC, or try the server again in a few minutes.</p>
+                    <div class="mr-row">
+                        <button type="button" @onclick="() => serverFullAlert = false">Not now</button>
+                        <button type="button" class="mr-def" @onclick="RecordPcAsync">Record to this PC</button>
+                    </div>
+                </div>
+            </div>
+        }
         @if (takeoverName is not null)
         {
             <div class="mr-scrim">
@@ -175,13 +242,7 @@
     </div>
     @if (Rooms.Minimized)
     {
-        <button type="button" class="mr-pill mr-r-@room.Key" @onclick="Restore" aria-label="Back to @room.Name">
-            <span class="mr-sw" aria-hidden="true"></span>
-            <span class="mr-pill-t"><b>@room.Name</b><small>@PeopleCount(Rooms.People.Count)</small></span>
-            @if (Rooms.RecordingPc || Rooms.RecordingServer is not null || Rooms.People.Any(p => p.RecPc)) { <span class="mr-pill-rec">REC</span> }
-            @if (Rooms.Unread > 0) { <span class="mr-badge mr-pill-badge" aria-label="@Rooms.Unread unread">@(Rooms.Unread > 99 ? "99+" : Rooms.Unread.ToString())</span> }
-            <i data-lucide="maximize-2"></i>
-        </button>
+        <MeetingFloatWindow OnRestore="Restore" OnLeave="LeaveAsync" FocusOnOpen="minimizedByUser" />
     }
 }
 
@@ -201,9 +262,10 @@
                         }
                         else
                         {
-                            <button type="button" class="mr-opt" role="menuitem" @onclick="RecordServerAsync">
+                            <button type="button" class="mr-opt mr-opt-srv @(serverFull ? "full" : "")" role="menuitem" disabled="@serverFull" @onclick="RecordServerAsync">
                                 <span class="mr-ico mr-ico-srv"><i data-lucide="server"></i></span>
-                                <span><b>Record to server</b><span>Saved for @Rooms.RetentionDays @(Rooms.RetentionDays == 1 ? "day" : "days"). Everyone in the room can watch it later in Recordings.</span></span>
+                                @if (serverFull) { <span><b>Record to server</b><span>Full right now: other meetings are using every server recorder. Try again in a few minutes.</span></span> }
+                                else { <span><b>Record to server</b><span>Saved for @Rooms.RetentionDays @(Rooms.RetentionDays == 1 ? "day" : "days"). Everyone in the room can watch it later in Recordings.</span></span> }
                             </button>
                         }
                         <div class="mr-pop-note"><i data-lucide="eye"></i>Everyone here will see that you're recording.</div>
@@ -260,13 +322,9 @@
             </aside>;
     private RenderFragment MeetingPeople => @<aside class="mr-people" aria-label="People in this room">
                 <h4>In this room <span>@Rooms.People.Count of 20</span></h4>
-                @if (Rooms.RoomPassword is { } roomPw)
+                @if (Rooms.IsOrganizer && Rooms.Booking is not null)
                 {
-                    @* Organizer and invitees only (the API gives nobody else the password): share it with a guest. *@
-                    <div class="mr-pw-row">
-                        <i data-lucide="key-round"></i><span>Room password <b>@IPop.Application.Hall.RoomPasswords.Format(roomPw)</b></span>
-                        <button type="button" class="mr-pw-copy" @onclick="CopyPasswordAsync">Copy</button>
-                    </div>
+                    <MeetingHostControls Locked="Rooms.Locked" Passcode="@Rooms.RoomPassword" OnLock="SetLockAsync" OnChangePasscode="ChangePasscodeAsync" />
                 }
                 @foreach (var p in Rooms.People)
                 {
@@ -288,52 +346,6 @@
     private void OnPhoneChanged() => _ = InvokeAsync(StateHasChanged);
 
     private sealed record Island(string Icon, string Title, string Text);
-
-    /// Chat text as plain-text runs and links. Only absolute http(s) URLs with a host become links (no javascript:,
-    /// no relative paths); trailing punctuation stays text. Rendered by Razor, so nothing is ever parsed as HTML.
-    public sealed record Segment(string Text, string? Href);
-
-    /// Link runs per chat message id: split once, so the 1 s countdown tick does not re-run the URL regex over the
-    /// whole history (up to 500 lines). Cleared when the room changes; message ids never repeat.
-    private readonly Dictionary<Guid, IReadOnlyList<Segment>> segmentCache = [];
-    private string? segmentRoom;
-    /// How many times a message was split (tests: re-renders must not add to it).
-    internal int SegmentRuns { get; private set; }
-
-    private IReadOnlyList<Segment> SegmentsOf(MeetingRoomState.ChatLine line)
-    {
-        if (segmentRoom != Rooms.Room?.Key) { segmentCache.Clear(); segmentRoom = Rooms.Room?.Key; }
-        if (segmentCache.TryGetValue(line.Id, out var cached)) return cached;
-        SegmentRuns++;
-        return segmentCache[line.Id] = Segments(line.Text);
-    }
-
-    private static readonly System.Text.RegularExpressions.Regex UrlRx =
-        new(@"https?://[^\s<>""']+", System.Text.RegularExpressions.RegexOptions.CultureInvariant);
-
-    public static IReadOnlyList<Segment> Segments(string text)
-    {
-        var list = new List<Segment>();
-        var pending = new System.Text.StringBuilder();
-        var at = 0;
-        foreach (System.Text.RegularExpressions.Match m in UrlRx.Matches(text))
-        {
-            if (m.Index < at) continue;
-            var raw = m.Value.TrimEnd('.', ',', ';', ':', '!', '?', '\'', '"', ']', '}', '>');
-            while (raw.EndsWith(')') && raw.Count(c => c == ')') > raw.Count(c => c == '(')) raw = raw[..^1];
-            if (Uri.TryCreate(raw, UriKind.Absolute, out var uri) && (uri.Scheme == Uri.UriSchemeHttp || uri.Scheme == Uri.UriSchemeHttps)
-                && !string.IsNullOrEmpty(uri.Host))
-            {
-                pending.Append(text, at, m.Index - at);
-                if (pending.Length > 0) { list.Add(new(pending.ToString(), null)); pending.Clear(); }
-                list.Add(new(raw, uri.AbsoluteUri));
-                at = m.Index + raw.Length;
-            }
-        }
-        pending.Append(text, at, text.Length - at);
-        if (pending.Length > 0) list.Add(new(pending.ToString(), null));
-        return list;
-    }
 
     private static readonly string[] Tints = ["#c47b45", "#5562b8", "#3f7d5a", "#8a5a3c", "#b0412d", "#6b5bb5", "#2f7d8c", "#9a6849"];
     private static string Tint(Guid id) => Tints[id.ToByteArray().Aggregate(0, (h, b) => (h * 31 + b) & 0xffff) % Tints.Length];
@@ -358,59 +370,62 @@
         return $"{s / 60}:{s % 60:00}";
     }
 
+    private void ToggleAudio() { audioFromTop = false; SetAudioOpen(!audioOpen); }
+
+    /// The header gear: the same panel as the Audio button (Meeting settings), hanging below the gear on desktop.
+    private void OpenSettings() { audioFromTop = true; SetAudioOpen(!audioOpen); }
+
+    private void SetAudioOpen(bool open)
+    {
+        audioOpen = open;
+        if (!open) return;
+        menuOpen = inviteOpen = false;
+        // On a phone the chat / people sheets and this one would stack: one at a time.
+        if (Phone.IsPhone) { peopleOpen = false; CloseChat(); }
+    }
+
     private void ToggleChat()
     {
-        peopleOpen = false; menuOpen = false;
+        peopleOpen = menuOpen = audioOpen = inviteOpen = false;
         Rooms.SetChatOpen(!Rooms.ChatOpen);
         if (!Rooms.ChatOpen) emojiOpen = false;
     }
 
-    private async Task CopyPasswordAsync()
+    /// The organizer and invitees have the meeting's passcode; a guest who joined with it does not share it on.
+    private bool CanInvite => Rooms is { MeetingCode: not null, RoomPassword: not null, Booking.MeetingId: var id } && id != Guid.Empty;
+
+    private void ToggleInvite()
     {
-        if (Rooms.RoomPassword is not { } pw) return;
-        bool ok;
-        try { ok = await JS.InvokeAsync<bool>("ipopLinks.copy", pw); }
-        catch (Exception e) when (e is JSException or InvalidOperationException or TaskCanceledException) { ok = false; }
-        ShowToast(ok ? "Password copied." : $"Couldn't copy. The password is {IPop.Application.Hall.RoomPasswords.Format(pw)}.", "key-round");
+        inviteOpen = !inviteOpen;
+        if (!inviteOpen) return;
+        focusInvite = !Phone.IsPhone;
+        peopleOpen = menuOpen = audioOpen = false;
+        if (Rooms.ChatOpen) CloseChat();
+    }
+
+    private void InviteKey(KeyboardEventArgs e) { if (e.Key == "Escape") inviteOpen = false; }
+
+    /// The mail draft opens over the app, so the meeting goes to its floating window.
+    private void LeaveForMail() { inviteOpen = false; Minimize(); }
+
+    private async Task SetLockAsync(bool locked)
+    {
+        var error = await Rooms.SetLockAsync(locked);
+        if (error is null) ShowToast(locked ? "Room locked. Nobody new can join." : "Room unlocked.", locked ? "lock" : "lock-open");
+        else ShowToast(error == "not_running" ? "You can lock the room only while the meeting is on." : "The room lock couldn't be changed. Try again.", "lock");
+    }
+
+    private async Task ChangePasscodeAsync()
+    {
+        var error = await Rooms.ChangePasscodeAsync();
+        ShowToast(error is null ? "New passcode made. The old link no longer works." : "The passcode couldn't be changed. Try again.", "key-round");
     }
 
     private void TogglePeople()
     {
         peopleOpen = !peopleOpen;
+        if (peopleOpen) audioOpen = inviteOpen = false;
         if (peopleOpen && Rooms.ChatOpen) { Rooms.SetChatOpen(false); emojiOpen = false; }
-    }
-
-    private async Task ComposerKeyAsync(KeyboardEventArgs e)
-    {
-        if (e.Key == "Enter" && !e.ShiftKey && !e.IsComposing) await SendAsync();
-    }
-
-    private void PickEmoji(string emoji)
-    {
-        if (draft.Length + emoji.Length <= MeetingRoomState.ChatMaxLength) draft += emoji;
-        emojiOpen = false;
-    }
-
-    private async Task SendAsync()
-    {
-        if (sending || string.IsNullOrWhiteSpace(draft)) return;
-        sending = true;
-        var text = draft;
-        try
-        {
-            var err = await Rooms.SendChatAsync(text);
-            if (err is null) { if (draft == text) draft = ""; return; }
-            ShowToast(err switch
-            {
-                "rate_limited" => "Slow down — you're sending messages too fast.",
-                "too_long" => $"Messages can be at most {MeetingRoomState.ChatMaxLength} characters.",
-                "no_booking" => "This booking has ended, so the chat is closed.",
-                "not_in_room" or "forbidden" => "You can't send messages in this room right now.",
-                "empty" => "Type a message first.",
-                _ => "Could not send the message. Try again.",
-            }, "message-circle-warning");
-        }
-        finally { sending = false; }
     }
 
     private async Task ExtendAsync()
@@ -454,7 +469,9 @@
     }
 
     private bool menuOpen;
-    private bool peopleOpen;
+    private bool peopleOpen, inviteOpen, focusInvite;
+    private ElementReference inviteRef;
+    private bool audioOpen, audioFromTop;
     private string? takeoverName;
     private Island? island;
     private CancellationTokenSource? islandCts;
@@ -485,7 +502,7 @@
 
     private static DateTime ToUtc(DateTime d) => d.Kind == DateTimeKind.Unspecified ? DateTime.SpecifyKind(d, DateTimeKind.Utc) : d.ToUniversalTime();
 
-    private static string FirstName(string name) => name.Split(' ', StringSplitOptions.RemoveEmptyEntries).FirstOrDefault() ?? name;
+    private static string FirstName(string name) => IPop.Application.PersonName.First(name);
 
     private static string Initials(string name) =>
         string.Concat(name.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries).Take(2).Select(s => char.ToUpperInvariant(s[0])));
@@ -498,7 +515,7 @@
         Phone.Changed += OnPhoneChanged;
         Rooms.Changed += OnChanged;
         Rooms.Notice += OnNotice;
-        tick = new(_ => { if (Rooms.Room is not null && !Rooms.Minimized) _ = InvokeAsync(StateHasChanged); }, null, 1000, 1000);
+        tick = new(_ => { if (Rooms.Room is not null && !Rooms.Minimized) _ = InvokeAsync(TickAsync); }, null, 1000, 1000);
     }
 
     protected override async Task OnAfterRenderAsync(bool firstRender)
@@ -515,6 +532,12 @@
             catch (TaskCanceledException) { }
         }
         else if (!Rooms.ChatOpen) renderedChat = 0;
+        if (focusInvite && inviteOpen)
+        {
+            focusInvite = false;
+            try { await inviteRef.FocusAsync(true); }      // Escape closes it from here
+            catch (Exception e) when (e is JSException or InvalidOperationException or TaskCanceledException or JSDisconnectedException) { }
+        }
         try { await JS.InvokeVoidAsync("ipop.icons"); }
         catch (JSException) { }
         catch (JSDisconnectedException) { }
@@ -523,7 +546,7 @@
 
     private void OnChanged()
     {
-        if (Rooms.Room is null) { menuOpen = peopleOpen = emojiOpen = false; takeoverName = null; draft = ""; toast = null; bannerDismissedFor = null; }
+        if (Rooms.Room is null) { menuOpen = peopleOpen = emojiOpen = audioOpen = inviteOpen = false; serverFullAlert = false; takeoverName = null; draft = ""; toast = null; bannerDismissedFor = null; }
         _ = InvokeAsync(StateHasChanged);
     }
 
@@ -539,6 +562,17 @@
             "next_booking" => new("timer", $"The next booking starts at {name} — you'll be moved out in 1 minute.", "People invited to the next booking can stay."),
             _ => null,
         };
+        if (code is "room_locked" or "room_unlocked")
+        {
+            var text = code == "room_locked" ? "Room locked. Nobody new can join." : "Room unlocked.";
+            if (Rooms.Minimized) Toasts.Show(text, ToastKind.Info); else ShowToast(text, code == "room_locked" ? "lock" : "lock-open");
+            return;
+        }
+        if (code == "flip_failed")
+        {
+            ShowToast("Could not switch the camera.", "switch-camera");
+            return;
+        }
         if (code == "share_no_audio")
         {
             ShowToast("This window shares no sound. To share audio, choose a Tab or Entire screen.", "volume-x");
@@ -571,12 +605,13 @@
         old.Dispose();
     }
 
-    private void Minimize() { menuOpen = emojiOpen = false; Rooms.Minimized = true; }
-    private void Restore() => Rooms.Minimized = false;
+    private void Minimize() { menuOpen = emojiOpen = audioOpen = inviteOpen = false; minimizedByUser = true; Rooms.Minimized = true; }
+    private void Restore() { minimizedByUser = false; Rooms.Minimized = false; }
+    private bool minimizedByUser;
 
     private async Task LeaveAsync()
     {
-        menuOpen = peopleOpen = emojiOpen = false;
+        menuOpen = peopleOpen = emojiOpen = audioOpen = inviteOpen = false;
         takeoverName = null;
         if (Rooms.RecordingPc) await Rooms.StopPcRecordingAsync();
         await Rooms.LeaveAsync();
@@ -585,6 +620,7 @@
     private async Task CopyLinkAsync()
     {
         if (Rooms.Room is not { } room) return;
+        // Only for someone without the passcode (CanInvite shows the Invite panel to the others): the room's address.
         var link = new Uri(new Uri(Nav.BaseUri), $"calls?tab=rooms&join={Uri.EscapeDataString(room.Key)}").ToString();
         try
         {
@@ -600,43 +636,6 @@
         var r = await Rooms.ToggleShareAsync(takeover);
         if (r == "busy") takeoverName = Rooms.People.FirstOrDefault(p => p.Sharing && !p.IsLocal) is { } other ? FirstName(other.Name) : "Someone";
         else if (r == "denied") Toasts.Show("Screen sharing was blocked or cancelled.", ToastKind.Warning);
-    }
-
-    /// Your own PC recording: one click stops it. Anything else opens the menu, so a server recording someone
-    /// else started is never stopped by a single click on Record.
-    private async Task RecordClick()
-    {
-        if (Rooms.RecordingPc) { await Rooms.StopPcRecordingAsync(); return; }
-        menuOpen = !menuOpen;
-    }
-
-    private async Task StopServerAsync()
-    {
-        menuOpen = false;
-        if (!await Confirm.AskAsync("Stop the server recording for everyone?",
-                $"{Rooms.RecordingServer?.By ?? "Someone"} started it. Everyone in the room stops being recorded.", "Stop recording")) return;
-        // The banner follows the room metadata; only a failed request needs telling.
-        if (await Rooms.StopServerRecordingAsync() is not null) Toasts.Show("Could not stop the recording. Try again.", ToastKind.Error);
-    }
-
-    private async Task RecordPcAsync()
-    {
-        menuOpen = false;
-        await Rooms.StartPcRecordingAsync();
-        if (!Rooms.RecordingPc) Toasts.Show("Recording to this PC isn't available in this browser.", ToastKind.Error);
-    }
-
-    private async Task RecordServerAsync()
-    {
-        menuOpen = false;
-        var err = await Rooms.StartServerRecordingAsync();
-        if (err is not null)
-            Toasts.Show(err switch
-            {
-                "already_recording" => "This room is already being recorded to the server.",
-                "egress_unavailable" => "Server recording is not available right now. Try Record to this PC.",
-                _ => "Could not start the recording.",
-            }, ToastKind.Error);
     }
 
     public void Dispose()

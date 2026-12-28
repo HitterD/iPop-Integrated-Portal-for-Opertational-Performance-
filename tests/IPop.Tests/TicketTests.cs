@@ -63,11 +63,21 @@ public partial class TicketTests
         public Task<IdeskResult<IdeskMessages>> GetMessagesAsync(string ticketNumber, CancellationToken ct = default) =>
             Task.FromResult(MessagesResult);
 
+        public List<(string Id, string Nik)> Confirms { get; } = [];
+        public Func<string, IdeskResult<IdeskTicket>> Confirm { get; set; } = _ => new(IdeskOutcome.Unreachable);
+        public Task<IdeskResult<IdeskTicket>> ConfirmResolutionAsync(string ideskTicketId, string nik, CancellationToken ct = default)
+        {
+            Confirms.Add((ideskTicketId, nik));
+            return Task.FromResult(Confirm(ideskTicketId));
+        }
+
         public List<(string Ref, string Nik, string Content)> Replies { get; } = [];
         public IdeskOutcome ReplyOutcome { get; set; } = IdeskOutcome.Ok;
-        public Task<IdeskResult<bool>> ReplyAsync(string ticketRef, string nik, string content, CancellationToken ct = default)
+        public List<Guid?> ReplyKeys { get; } = [];
+        public Task<IdeskResult<bool>> ReplyAsync(string ticketRef, string nik, string content, Guid? clientRequestId = null, CancellationToken ct = default)
         {
             Replies.Add((ticketRef, nik, content));
+            ReplyKeys.Add(clientRequestId);
             return Task.FromResult(new IdeskResult<bool>(ReplyOutcome, ReplyOutcome == IdeskOutcome.Ok, ReplyOutcome == IdeskOutcome.Ok ? null : "refused"));
         }
 
@@ -138,10 +148,11 @@ public partial class TicketTests
         new(module, category, priority, title, "Tidak bisa konek sejak pagi.", criticalReason, "Laptop", null, hardwareType, date, time, attachments);
 
     private static string Webhook(string id, string evt, IdeskTicket t, string? previousStatus = null, object? message = null,
-        object? visit = null, string[]? recipients = null, string? reader = null) =>
+        object? visit = null, string[]? recipients = null, string? reader = null, string? previousAssigneeNik = null) =>
         JsonSerializer.Serialize(new
         {
-            id, @event = evt, occurredAt = DateTime.UtcNow.ToString("O"), previousStatus, message,
+            id, @event = evt, occurredAt = DateTime.UtcNow.ToString("O"), previousStatus, message, previousAssigneeNik,
+            previousAssignee = previousAssigneeNik is null ? null : "Somebody",
             recipients = recipients?.Select(n => new { nik = n }).ToArray(),
             reader = reader is null ? null : new { nik = reader },
             ticket = new
@@ -149,7 +160,7 @@ public partial class TicketTests
                 ticketId = t.TicketId, ticketNumber = t.TicketNumber, externalRef = t.ExternalRef, origin = t.Origin,
                 requester = new { nik = t.RequesterNik, name = t.RequesterName }, status = t.Status, priority = t.Priority,
                 module = t.Module, category = t.Category, title = t.Title,
-                assignee = t.AssigneeName is null ? null : new { name = t.AssigneeName },
+                assignee = t.AssigneeName is null ? null : new { name = t.AssigneeName, nik = t.AssigneeNik },
                 slaTarget = (string?)null, createdAt = t.CreatedAt.ToString("O"), updatedAt = t.UpdatedAt.ToString("O"),
                 resolvedAt = (string?)null, closedAt = (string?)null, url = t.Url, visit,
             },
@@ -230,7 +241,7 @@ public partial class TicketTests
     [InlineData(HttpStatusCode.Unauthorized, IdeskOutcome.Unreachable)]
     public async Task Client_maps_status_codes(HttpStatusCode status, IdeskOutcome expected)
     {
-        var (c, _) = Client(status, "{\"message\":[\"title must be longer\"]}");
+        var (c, _) = Client(status, $"{{\"statusCode\":{(int)status},\"message\":[\"title must be longer\"]}}");
         var r = await c.CreateTicketAsync("{}");
         Assert.Equal(expected, r.Outcome);
         if (expected == IdeskOutcome.Rejected) Assert.Equal("title must be longer", r.Message);
@@ -818,7 +829,7 @@ public partial class TicketTests
         await x.Svc.ApplyWebhookAsync(Webhook("v2", "ticket.visit_changed", remote with { UpdatedAt = DateTime.UtcNow }, visit: moved));
         ev = await x.T.Verify().CalendarEvents.SingleAsync();
         Assert.Equal(new DateTime(2026, 10, 14, 7, 0, 0, DateTimeKind.Utc), ev.StartAt);
-        Assert.Contains(x.Gw.Sent, n => n.Message.Contains("\nICT visit moved to Wed 14 Oct, 14:00.\n"));
+        Assert.Contains(x.Gw.Sent, n => n.Message.Contains("\nRequested time changed to Wed 14 Oct, 14:00.\n"));
 
         await x.Svc.ApplyWebhookAsync(Webhook("v3", "ticket.status_changed",
             remote with { Status = TicketStatus.Cancelled, UpdatedAt = DateTime.UtcNow.AddSeconds(1) }, visit: moved));

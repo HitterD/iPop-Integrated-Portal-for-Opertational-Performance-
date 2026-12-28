@@ -10,7 +10,14 @@ public sealed class LocalState
     public List<Guid> Shown { get; set; } = [];
     /// Held during a meeting/full screen/Focus or while popups were off: the Inbox marks these "missed".
     public List<Guid> Held { get; set; } = [];
+    /// Action Center toasts still up, so they can be taken down when dealt with elsewhere.
+    public List<ToastRecord> Toasts { get; set; } = [];
     public string? SettingsJson { get; set; }
+    /// The person's per-module sound picks (iPop ui-prefs "sounds"), cached for an offline start.
+    public string? SoundsJson { get; set; }
+    /// The account's "Hide content" (GET preferences/focus), cached for a catch-up and an offline start. null = never
+    /// learned (the read failed): a catch-up then shows no content.
+    public bool? HideContent { get; set; }
 
     /// "Start with Windows" for THIS PC (review M1): null = never chosen here (on, the installer default). Not part of
     /// the roaming settings, so turning it off on one PC never removes it on another, and a server load can't undo

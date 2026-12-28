@@ -29,7 +29,7 @@
                 }
                 else
                 {
-                    <PersonAvatar Nik="@item.Member!.Nik" Name="@item.Member.Name" Size="30" Class="avatar mention-avatar" Decorative="true" />
+                    <PersonAvatar UserId="@item.Member!.UserId" Name="@item.Member.Name" Size="30" Class="avatar mention-avatar" Decorative="true" />
                     <div class="mi-text"><div class="name">@item.Member.Name</div><div class="role">@RoleLabel(item.Member)</div></div>
                 }
             </div>
@@ -46,7 +46,7 @@
     [Parameter] public bool IsOpen { get; set; }
     [Parameter] public string Query { get; set; } = "";
     [Parameter] public IReadOnlyList<MemberDto> Candidates { get; set; } = [];
-    [Parameter] public string CurrentUserNik { get; set; } = "";
+    [Parameter] public Guid CurrentUserId { get; set; }
     [Parameter] public bool ShowAll { get; set; }
     [Parameter] public int AllCount { get; set; }
     /// @all is listed but greyed: an admin switched it off for ordinary members.
@@ -89,7 +89,7 @@
     {
         displayItems = [];
         if (ShowAll && IsAllQuery) displayItems.Add(new PopupItem { IsAll = true, AllCount = AllCount, Label = "@all" });
-        var filtered = ComposerMentionModel.Filter(Candidates.Where(c => c.Nik != CurrentUserNik).ToList(), Query, 10);
+        var filtered = ComposerMentionModel.Filter(Candidates.Where(c => c.UserId != CurrentUserId).ToList(), Query, 10);
         foreach (var m in filtered) displayItems.Add(new PopupItem { Member = m, Label = m.Name });
     }
 

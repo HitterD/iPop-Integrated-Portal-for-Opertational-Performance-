@@ -1,7 +1,9 @@
 using IPop.Api.Calls;
 using IPop.Api.Rbac;
 using IPop.Application.Calls;
+using IPop.Application.Notifications;
 using IPop.Application.Realtime;
+using IPop.Infrastructure.Calls;
 using IPop.Infrastructure.Notifications.Push;
 using IPop.Infrastructure.Persistence;
 using Microsoft.AspNetCore.SignalR;
@@ -30,15 +32,15 @@ public static class CallEndpoints
             var result = await svc.CreateCallAsync(userId.Value, req, ct);
             if (result.Room is null)
                 return Results.Json(new { code = result.ErrorCode, message = result.Error }, statusCode: 422);
+            await CallBackNeeds.CalledAsync(db, http.RequestServices.GetService<INotificationNeeds>(), result.Room, userId.Value, NeedsLog(http));
 
             // Real-time: notify both participants' hub groups so a connected peer
             // sees the incoming call card without reloading (SignalR only reacts on
             // Signal() today — create must broadcast too).
-            foreach (var p in result.Room.Participants)
-                await hub.Clients.Group($"user:{p.UserId}").SendAsync("callStateChanged", result.Room, ct);
+            await CallPrivacy.SendAsync(hub, db, result.Room, result.Room.Participants.Select(p => p.UserId), ct);
             await SyncCallToastAsync(push, db, result.Room, ct);
 
-            return Results.Created($"/api/calls/{result.Room.Id}", result.Room);
+            return Results.Created($"/api/calls/{result.Room.Id}", await CallPrivacy.ForViewerAsync(db, result.Room, userId.Value, ct));
         }).RequireRateLimiting(CallRateLimitPolicy);
 
         // Group call for a chat group: create (rings every other member) or join the live one.
@@ -52,6 +54,7 @@ public static class CallEndpoints
                 return Results.Json(new { code = CallErrors.MediaUnavailable, message = "The group call media server isn't configured." }, statusCode: 503);
             var result = await svc.StartGroupCallAsync(userId.Value, chatRoomId, ct);
             if (result.Room is null) return GroupError(result);
+            await CallBackNeeds.CalledAsync(db, http.RequestServices.GetService<INotificationNeeds>(), result.Room, userId.Value, NeedsLog(http));
             await BroadcastGroupAsync(hub, db, result.Room, ct, push);
             return Results.Ok(await WithTokenAsync(result.Room, userId.Value, db, liveKit, ct));
         });
@@ -100,7 +103,7 @@ public static class CallEndpoints
             if (userId is null) return Results.Unauthorized();
             var result = await svc.GetActiveGroupCallAsync(userId.Value, chatRoomId, ct);
             if (!result.Success) return GroupError(result);
-            return Results.Ok(result.Room);
+            return Results.Ok(result.Room is null ? null : await CallPrivacy.ForViewerAsync(db, result.Room, userId.Value, ct));
         });
 
         // Signaling lifecycle: accept / decline / leave / end + mute/screen toggles.
@@ -118,7 +121,7 @@ public static class CallEndpoints
             // Group calls reach every group member (banners), not only the participants.
             await BroadcastGroupAsync(hub, db, result.Room, ct, push);
 
-            return Results.Ok(result.Room);
+            return Results.Ok(await CallPrivacy.ForViewerAsync(db, result.Room, userId.Value, ct));
         });
 
         // The tab holding my media is alive (every ~20 s) + its measured link quality. 404 = the call
@@ -142,7 +145,7 @@ public static class CallEndpoints
             var room = await svc.GetRoomAsync(callId, userId.Value, ct);
             return room is null
                 ? Results.Json(new { code = CallErrors.RoomNotFound, message = "Call not found." }, statusCode: 404)
-                : Results.Ok(room);
+                : Results.Ok(await CallPrivacy.ForViewerAsync(db, room, userId.Value, ct));
         });
 
         // Ringing (incoming) call for the current user — drives the incoming card.
@@ -152,7 +155,7 @@ public static class CallEndpoints
             var userId = await GetUserIdAsync(http, db, ct);
             if (userId is null) return Results.Unauthorized();
             var room = await svc.GetRingingCallAsync(userId.Value, ct);
-            return room is null ? Results.Ok((CallRoomDto?)null) : Results.Ok(room);
+            return room is null ? Results.Ok((CallRoomDto?)null) : Results.Ok(await CallPrivacy.ForViewerAsync(db, room, userId.Value, ct));
         });
 
         // The live call I am in (answered, or my outgoing ring): a reloaded tab rejoins it.
@@ -162,7 +165,7 @@ public static class CallEndpoints
             var userId = await GetUserIdAsync(http, db, ct);
             if (userId is null) return Results.Unauthorized();
             var room = await svc.GetActiveCallAsync(userId.Value, ct);
-            return Results.Ok(room);
+            return Results.Ok(room is null ? null : await CallPrivacy.ForViewerAsync(db, room, userId.Value, ct));
         });
 
         // Call history (grouped by date on the UI).
@@ -182,12 +185,9 @@ public static class CallEndpoints
         g.MapPost("/history/{callId:guid}/seen", (Guid callId, HttpContext http, ICallService svc, IPopDbContext db, IRealtime realtime, CancellationToken ct)
             => MarkSeenAsync(http, callId, svc, db, realtime, ct));
 
-        // ICE servers (STUN + the LAN TURN) for the browser's RTCPeerConnection.
-        g.MapGet("/config", (IConfiguration cfg, HttpContext http) =>
-        {
-            var iceServers = BuildIceServers(cfg, http.User.Identity?.Name ?? "user", DateTimeOffset.UtcNow);
-            return Results.Ok(new { iceServers, ringTimeoutSeconds = (int)IPop.Infrastructure.Calls.CallService.RingTimeout.TotalSeconds });
-        });
+        // ICE servers (STUN + the LAN TURN) for the browser's RTCPeerConnection, plus the 1:1 video kill switch:
+        // Calls:Video:Enabled (env Calls__Video__Enabled, default true). Clients read it before their next call.
+        g.MapGet("/config", Config);
 
         return app;
     }
@@ -205,17 +205,18 @@ public static class CallEndpoints
         _ => Results.Json(new { code = result.ErrorCode, message = result.Error }, statusCode: 422),
     };
 
-    /// Mint the caller's LiveKit token for a group call. Identity = NIK (same as meeting rooms).
+    /// Mint the caller's LiveKit token for a group call. Identity = the user id, as in Meeting Rooms: every
+    /// participant sees every identity, and a NIK is admin-only. The room comes back shaped for the caller.
     /// LiveKitUrl is the configured server; a browser on https swaps it for wss://{page host}.
     private static async Task<CallRoomDto> WithTokenAsync(CallRoomDto room, Guid userId, IPopDbContext db,
         ILiveKitTokenService liveKit, CancellationToken ct)
     {
-        var me = await db.Users.AsNoTracking().Where(u => u.Id == userId).Select(u => new { u.Nik, u.Name }).FirstAsync(ct);
+        var me = await db.Users.AsNoTracking().Where(u => u.Id == userId).Select(u => new { u.Name }).FirstAsync(ct);
         var name = IPop.Infrastructure.Calls.CallService.LiveKitRoomName(room.Id);
-        return room with
+        return await CallPrivacy.ForViewerAsync(db, room, userId, ct) with
         {
             LiveKitUrl = liveKit.PublicUrl,
-            LiveKitToken = liveKit.GenerateToken(name, me.Nik, me.Name, TimeSpan.FromHours(6)),
+            LiveKitToken = liveKit.GenerateToken(name, userId.ToString(), me.Name, TimeSpan.FromHours(6)),
             LiveKitRoom = name,
         };
     }
@@ -232,8 +233,7 @@ public static class CallEndpoints
                 .Where(m => m.RoomId == chatId && m.LeftAt == null).Select(m => m.UserId).ToListAsync(ct);
             targets.UnionWith(members);
         }
-        foreach (var uid in targets)
-            await hub.Clients.Group($"user:{uid}").SendAsync("callStateChanged", room, ct);
+        await CallPrivacy.SendAsync(hub, db, room, targets, ct);
     }
 
     /// Ring (or close) the Windows call toast of invited users to match this call state.
@@ -258,6 +258,23 @@ public static class CallEndpoints
     /// short-lived TURN REST credential instead (coturn use-auth-secret: username
     /// "expiry:user", credential base64(HMAC-SHA1(secret, username))); one with only a static
     /// "credential" is reduced to its STUN urls. Group calls get TURN from LiveKit's own join.
+    internal static IResult Config(IConfiguration cfg, HttpContext http)
+    {
+        var iceServers = BuildIceServers(cfg, http.User.Identity?.Name ?? "user", DateTimeOffset.UtcNow);
+        return Results.Ok(new { iceServers, ringTimeoutSeconds = (int)IPop.Infrastructure.Calls.CallService.RingTimeout.TotalSeconds,
+            videoEnabled = VideoEnabled(cfg) });
+    }
+
+    /// 1:1 video + screen share for every client; false = rollback without a deploy (running calls carry on).
+    /// Tolerant on purpose and never throws: an emergency "0" / "off" / "no" must not turn /api/calls/config (ICE servers
+    /// for every call) into a 500. "false"/"0"/"off"/"no" in any case = off; anything else, empty or missing = on.
+    internal static bool VideoEnabled(IConfiguration cfg)
+    {
+        var v = cfg["Calls:Video:Enabled"]?.Trim();
+        return !(v is not null && (v.Equals("false", StringComparison.OrdinalIgnoreCase) || v == "0"
+            || v.Equals("off", StringComparison.OrdinalIgnoreCase) || v.Equals("no", StringComparison.OrdinalIgnoreCase)));
+    }
+
     internal static List<IceServerDto> BuildIceServers(IConfiguration cfg, string user, DateTimeOffset now)
     {
         // Read explicitly: binding to object[] yields empty objects, so TURN never reached the browser.
@@ -303,6 +320,9 @@ public static class CallEndpoints
             await realtime.ToUserAsync(nik, RealtimeEvents.NotificationsChanged, ct: ct);
         return Results.Ok(new { count });
     }
+
+    private static ILogger? NeedsLog(HttpContext http) =>
+        http.RequestServices.GetService<ILoggerFactory>()?.CreateLogger("IPop.Api.Endpoints.CallNeeds");
 
     private static async Task<Guid?> GetUserIdAsync(HttpContext http, IPopDbContext db, CancellationToken ct)
     {

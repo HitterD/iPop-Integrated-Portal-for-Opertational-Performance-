@@ -6,7 +6,7 @@
 <div class="mdt" role="table" aria-label="Sender and recipients">
     <div class="mdt-row" data-k="from" role="row">
         <span class="mdt-k" role="rowheader">From</span>
-        <span class="mdt-v" role="cell">@Pill(Mail.SenderName, Eq(Mail.SenderNik, MyNik), Mail.SenderNik)
+        <span class="mdt-v" role="cell">@Pill(Mail.SenderName, IsSender, Mail.SenderId)
             @if (MailRecipientLine.SenderEmail(Mail) is { } email) { <span class="mdt-em">@email</span> }</span>
     </div>
     @if (Mail.HideRecipients && !IsSender)
@@ -28,7 +28,7 @@
                 <span class="mdt-v" role="cell">
                     @for (var i = 0; i < shown; i++)
                     {
-                        if (i < people.Count) { var p = people[i]; @Pill(p.Name, IsMe(p), p.Nik) }
+                        if (i < people.Count) { var p = people[i]; @Pill(p.Name, IsMe(p), p.UserId) }
                         else { var g = groups[i - people.Count]; <span class="mdt-pill grp" title="@($"{g.Name}: {g.Count:N0} people")"><i data-lucide="users"></i><span>@MailRecipientLine.GroupTitle(g.Name)</span></span> }
                     }
                     @if (total > shown)
@@ -51,17 +51,16 @@
 
 @code {
     [Parameter, EditorRequired] public MailDetail Mail { get; set; } = default!;
-    /// The reader's NIK: only compared, never displayed.
-    [Parameter] public string? MyNik { get; set; }
+    /// The reader's user id: only compared, never displayed.
+    [Parameter] public Guid? MyId { get; set; }
 
     private const int Max = 4;
     private readonly HashSet<string> expanded = [];
     private Guid shownFor;
 
-    private bool IsSender => Eq(Mail.SenderNik, MyNik);
+    private bool IsSender => Mail.SenderId == MyId;
     private IEnumerable<(string, string)> Fields => IsSender ? [("to", "To"), ("cc", "Cc"), ("bcc", "Bcc")] : [("to", "To"), ("cc", "Cc")];
-    private static bool Eq(string? a, string? b) => a is not null && b is not null && a.Equals(b, StringComparison.OrdinalIgnoreCase);
-    private bool IsMe(MailRecipient r) => Eq(r.Nik, MyNik);
+    private bool IsMe(MailRecipient r) => r.UserId == MyId;
 
     /// People on the mail beyond the (≤ 50) names the detail lists and the group chips.
     private int Unlisted
@@ -81,11 +80,11 @@
         expanded.Clear();
     }
 
-    private RenderFragment Pill(string name, bool me, string? key) => __builder =>
+    private RenderFragment Pill(string name, bool me, Guid id) => __builder =>
     {
         var shown = me ? "you" : MailReceiptView.TitleCase(name);
         <span class="mdt-pill @(me ? "you" : "")" title="@(me ? null : shown)">
-            <PersonAvatar Nik="@key" Name="@MailReceiptView.TitleCase(name)" Size="16" Decorative="true" />
+            <PersonAvatar UserId="@id" Name="@MailReceiptView.TitleCase(name)" Size="16" Decorative="true" />
             <span>@shown</span>
         </span>
     };

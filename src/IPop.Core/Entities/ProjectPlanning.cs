@@ -43,6 +43,10 @@ public class ProjectTemplate
     public string? FieldsJson { get; set; }
     /// Save-as-template: JSON [{kind,enabled,config}] automation settings applied to the new project; null = defaults.
     public string? RulesJson { get; set; }
+    /// Save-as-template: JSON of the request form (title, intro, audience, questions, target group/status by name); the new project gets it switched off.
+    public string? FormJson { get; set; }
+    /// Save-as-template: JSON [{name,stateJson}] of the project's shared views (no person filter); recreated as shared views of the new project.
+    public string? ViewsJson { get; set; }
 
     public Project? SourceProject { get; set; }
     public User? CreatedBy { get; set; }

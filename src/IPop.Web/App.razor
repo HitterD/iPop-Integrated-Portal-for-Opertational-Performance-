@@ -1,11 +1,15 @@
 @inject AuthState Auth
 @inject NavigationManager Nav
+@inject PhoneState Phone
 
 @* Guard runs before the page renders: OnNavigateAsync is awaited by the Router.
    Restore happens once — after that the in-memory token answers. *@
 <Router AppAssembly="@typeof(App).Assembly" NotFoundPage="typeof(Pages.NotFound)" OnNavigateAsync="Guard">
     <Found Context="routeData">
-        <RouteView RouteData="@routeData" DefaultLayout="@typeof(MainLayout)"/>
+        @* The layout's error boundary is per page: a late failure of the page just left must not replace this one. *@
+        <CascadingValue Name="RoutePage" Value="routeData.PageType">
+            <RouteView RouteData="@routeData" DefaultLayout="@typeof(MainLayout)"/>
+        </CascadingValue>
         <FocusOnNavigate RouteData="@routeData" Selector="h1" />
     </Found>
 </Router>
@@ -17,38 +21,95 @@
     /// Open to everyone, signed in or not, and never redirected (the /app install landing).
     private static readonly string[] PublicPages = ["app"];
     public static bool IsPublic(string path) => PublicPages.Contains(path.Trim('/').ToLowerInvariant());
+    /// "Choose a new password" from the reset email. Reachable signed in or not: a browser that still holds a session
+    /// (the same PC, a phone that stayed signed in) used to be sent to /dashboard, so the form never showed.
+    public static bool IsResetLink(string path, string? query) =>
+        path.Trim('/').Equals("reset-password", StringComparison.OrdinalIgnoreCase)
+        && (query ?? "").TrimStart('?').Split('&').Any(p => p.StartsWith("token=", StringComparison.Ordinal) && p.Length > 6);
 
     /// Only same-site paths ("/sso/authorize?…"), never "//host" or "https://…", so a crafted link can't send a
-    /// freshly signed-in user to another site.
+    /// freshly signed-in user to another site. No control characters either: the URL parser drops tab/CR/LF, so
+    /// "/%09/evil.example" would become "//evil.example".
     public static string? SafeReturn(string? url) =>
-        url is { Length: > 1 } u && u[0] == '/' && u[1] != '/' && u[1] != '\\' && !u.Contains("://") ? u : null;
+        url is { Length: > 1 } u && u[0] == '/' && u[1] != '/' && u[1] != '\\' && !u.Contains("://") && !u.Any(char.IsControl) ? u : null;
+
+    /// A return target for Calls & Meetings only: <see cref="SafeReturn"/> AND the path is exactly /calls or under /calls/
+    /// (not /callsxyz). Meeting links (/calls/j/{id}) and old /calls?tab=rooms&join= links come back after the login and
+    /// after /set-password. Never carries a fragment: js/meeting-link.js already moved the passcode to sessionStorage.
+    public static string? CallsReturn(string? url)
+    {
+        if (SafeReturn(url) is not { } u || u.Contains('#')) return null;
+        var path = u.Split('?', 2)[0];
+        return path.Equals("/calls", StringComparison.OrdinalIgnoreCase) || path.StartsWith("/calls/", StringComparison.OrdinalIgnoreCase) ? u : null;
+    }
+
+    /// "?returnUrl=…" for a Calls return target, else "".
+    public static string CallsReturnQuery(string? url) => CallsReturn(url) is { } r ? "returnUrl=" + Uri.EscapeDataString(r) : "";
+
+    /// Who is signed in and whether this is a phone, before the first page is built. The shell used to ask while the page was
+    /// already on screen, so a phone built the whole desktop page first, threw it away and built the phone one.
+    /// Phone comes strictly after Me: pages load their phone lists as soon as IsPhone is true and expect Me to be there.
+    /// A slow API does not hold the splash: after 3 s MainLayout asks for both itself, as before.
+    internal static async Task LoadShellFactsAsync(AuthState auth, PhoneState phone, TimeSpan limit)
+    {
+        if (!auth.IsAuthenticated || auth.MustChangePassword) return;
+        try
+        {
+            await Task.WhenAll(auth.LoadMeAsync(), auth.BeatOnceAsync()).WaitAsync(limit);
+            if (auth.Me is not null) await phone.StartAsync();
+        }
+        catch { /* timeout or no answer: MainLayout asks again and shows its own error */ }
+    }
+
+    /// MainLayout starts presence as soon as the shell knows who is signed in. This is for the pages without that layout
+    /// (Notes board window, file editor, sign-in for iDesk); StartPresenceAsync does nothing when it already runs.
+    private async Task StartPresenceLater()
+    {
+        await Task.Delay(TimeSpan.FromSeconds(4));
+        if (!Auth.MustChangePassword) try { await Auth.StartPresenceAsync(); } catch { /* best effort, as in MainLayout */ }
+    }
 
     private async Task Guard(NavigationContext ctx)
     {
         if (!restored)
         {
             restored = true;
-            await Auth.TryRestoreAsync();
+            // Presence (config, hub connect, first beat) is not awaited here: MainLayout starts it, see StartPresenceLater.
+            await Auth.TryRestoreAsync(startPresence: false);
+            await LoadShellFactsAsync(Auth, Phone, TimeSpan.FromSeconds(3));
+            _ = StartPresenceLater();
         }
 
         // NavigationContext.Path can carry the query string ("login?returnUrl=…"); match on the path alone.
-        var rawPath = ctx.Path.Split('?', 2)[0];
+        var parts = ctx.Path.Split('?', 2);
+        var rawPath = parts[0];
         var path = rawPath.Trim('/').ToLowerInvariant();
         if (IsPublic(path)) return;
+        if (IsResetLink(path, parts.Length > 1 ? parts[1] : new Uri(Nav.Uri).Query)) return;
         var isAuthPage = AuthPages.Contains(path);
 
         if (!Auth.IsAuthenticated)
         {
             // "Sign in with iPop" and the iPop Notifier connect card come back to their page after the login (local
             // paths only, see SafeReturn).
-            if (!isAuthPage) Nav.NavigateTo(path.StartsWith("sso/") || path == "notifier/connect" ? "/login?returnUrl=" + Uri.EscapeDataString("/" + rawPath.TrimStart('/') + new Uri(Nav.Uri).Query) : "/login", replace: true);
+            if (!isAuthPage)
+            {
+                var here = "/" + rawPath.TrimStart('/') + new Uri(Nav.Uri).Query;
+                var calls = CallsReturnQuery(here);
+                Nav.NavigateTo(path.StartsWith("sso/") || path == "notifier/connect" ? "/login?returnUrl=" + Uri.EscapeDataString(here)
+                    : calls.Length > 0 ? "/login?" + calls : "/login", replace: true);
+            }
             return;
         }
 
-        // Signed in but still on the default password: only /set-password is reachable.
+        // Signed in but still on the default password: only /set-password is reachable (a Calls link comes along).
         if (Auth.MustChangePassword)
         {
-            if (path != "set-password") Nav.NavigateTo("/set-password", replace: true);
+            if (path != "set-password")
+            {
+                var calls = CallsReturnQuery("/" + rawPath.TrimStart('/') + new Uri(Nav.Uri).Query);
+                Nav.NavigateTo(calls.Length > 0 ? "/set-password?" + calls : "/set-password", replace: true);
+            }
             return;
         }
 

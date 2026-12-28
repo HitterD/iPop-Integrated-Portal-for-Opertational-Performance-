@@ -32,9 +32,20 @@ RUN --mount=type=secret,id=dx_license,env=DevExpress_License \
 
 FROM mcr.microsoft.com/dotnet/aspnet:10.0
 # Fonts + fontconfig for DevExpress (SkiaSharp) PDF/Office rendering; tzdata for local-time output.
+# Office documents are mostly Calibri/Cambria/Arial/Times: Carlito, Caladea and Liberation have the same glyph
+# widths, so line and page breaks match Word (Calibri used to fall back to the 15% wider DejaVu Sans, audit item 62
+# P-8). fontconfig's 30-metric-aliases already maps Calibri->Carlito, Cambria->Caladea, Arial/Helvetica->Liberation
+# Sans, Times New Roman->Liberation Serif and Courier New->Liberation Mono. OpenSymbol stands in for the
+# Symbol/Wingdings bullets. No proprietary fonts: everything here comes from the distro packages.
 RUN apt-get update \
- && apt-get install -y --no-install-recommends libfontconfig1 libfreetype6 libgssapi-krb5-2 fonts-dejavu-core fonts-liberation tzdata \
+ && apt-get install -y --no-install-recommends fontconfig libfontconfig1 libfreetype6 libgssapi-krb5-2 tzdata \
+      fonts-dejavu-core fonts-liberation fonts-crosextra-carlito fonts-crosextra-caladea fonts-opensymbol \
  && rm -rf /var/lib/apt/lists/*
+COPY deploy/docker/office-fonts.conf /etc/fonts/conf.d/60-ipop-office.conf
+# Fail the build if the metric-compatible fonts are not what fontconfig picks.
+RUN fc-cache -f \
+ && fc-match Calibri | grep -qi carlito && fc-match Cambria | grep -qi caladea \
+ && fc-match 'Calibri Light' | grep -qi carlito && fc-match Wingdings | grep -qi opensymbol
 ENV ASPNETCORE_ENVIRONMENT=Production \
     ASPNETCORE_URLS=http://+:8080 \
     TZ=Asia/Jakarta \

@@ -1,0 +1,12 @@
+@* "N new replies", floating just above the composer: jumps to the first one (in this view). *@
+@{
+    var fresh = S.NewReplies(Under).Count;
+}
+@if (fresh > 0)
+{
+    <div class="hb2-newwrap"><button type="button" class="hb2-new" @onclick="() => S.JumpToNew(Under)"><i data-lucide="arrow-down" class="s14"></i>@HubText.Plural(fresh, "new reply", "new replies")</button></div>
+}
+
+@code {
+    [Parameter] public Guid? Under { get; set; }
+}

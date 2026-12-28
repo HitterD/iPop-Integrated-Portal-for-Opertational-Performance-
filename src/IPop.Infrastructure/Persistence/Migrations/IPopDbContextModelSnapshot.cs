@@ -17,10 +17,41 @@ namespace IPop.Infrastructure.Persistence.Migrations
         {
 #pragma warning disable 612, 618
             modelBuilder
-                .HasAnnotation("ProductVersion", "10.0.15")
+                .HasAnnotation("ProductVersion", "10.0.16")
                 .HasAnnotation("Relational:MaxIdentifierLength", 63);
 
             NpgsqlModelBuilderExtensions.UseIdentityByDefaultColumns(modelBuilder);
+
+            modelBuilder.Entity("IPop.Core.Entities.AppReleasePilot", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTime>("AddedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("AddedBy")
+                        .HasMaxLength(32)
+                        .HasColumnType("character varying(32)");
+
+                    b.Property<string>("App")
+                        .IsRequired()
+                        .HasMaxLength(16)
+                        .HasColumnType("character varying(16)");
+
+                    b.Property<string>("Nik")
+                        .IsRequired()
+                        .HasMaxLength(32)
+                        .HasColumnType("character varying(32)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("App", "Nik")
+                        .IsUnique();
+
+                    b.ToTable("AppReleasePilots", (string)null);
+                });
 
             modelBuilder.Entity("IPop.Core.Entities.AppSetting", b =>
                 {
@@ -247,17 +278,24 @@ namespace IPop.Infrastructure.Persistence.Migrations
                     b.Property<DateTime?>("RevokedAt")
                         .HasColumnType("timestamp with time zone");
 
+                    b.Property<DateTime?>("TabClosedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<bool>("UntilTabCloses")
+                        .HasColumnType("boolean");
+
                     b.Property<Guid>("UserId")
                         .HasColumnType("uuid");
 
                     b.HasKey("Id");
 
-                    b.HasIndex("FamilyId");
-
                     b.HasIndex("RefreshTokenHash")
                         .IsUnique();
 
                     b.HasIndex("UserId");
+
+                    b.HasIndex("FamilyId", "ExpiresAt")
+                        .HasFilter("\"RevokedAt\" IS NULL");
 
                     b.ToTable("AuthSessions");
                 });
@@ -313,12 +351,22 @@ namespace IPop.Infrastructure.Persistence.Migrations
                     b.Property<Guid?>("CreatedById")
                         .HasColumnType("uuid");
 
+                    b.Property<Guid?>("CustomTypeId")
+                        .HasColumnType("uuid");
+
                     b.Property<DateTime>("EndAt")
                         .HasColumnType("timestamp with time zone");
 
+                    b.Property<Guid?>("ExternalAccountId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("ExternalCalendarName")
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)");
+
                     b.Property<string>("ExternalId")
-                        .HasMaxLength(64)
-                        .HasColumnType("character varying(64)");
+                        .HasMaxLength(512)
+                        .HasColumnType("character varying(512)");
 
                     b.Property<string>("ExternalPeople")
                         .HasMaxLength(8000)
@@ -327,6 +375,11 @@ namespace IPop.Infrastructure.Persistence.Migrations
                     b.Property<string>("ExternalUrl")
                         .HasMaxLength(500)
                         .HasColumnType("character varying(500)");
+
+                    b.Property<bool>("IsFree")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("boolean")
+                        .HasDefaultValue(false);
 
                     b.Property<string>("Link")
                         .HasMaxLength(1000)
@@ -363,8 +416,8 @@ namespace IPop.Infrastructure.Persistence.Migrations
                         .HasColumnType("uuid");
 
                     b.Property<string>("Source")
-                        .HasMaxLength(16)
-                        .HasColumnType("character varying(16)");
+                        .HasMaxLength(32)
+                        .HasColumnType("character varying(32)");
 
                     b.Property<DateTime>("StartAt")
                         .HasColumnType("timestamp with time zone");
@@ -391,6 +444,10 @@ namespace IPop.Infrastructure.Persistence.Migrations
 
                     b.HasKey("Id");
 
+                    b.HasIndex("CustomTypeId");
+
+                    b.HasIndex("ExternalAccountId");
+
                     b.HasIndex("MeetingId");
 
                     b.HasIndex("OwnerId");
@@ -406,6 +463,130 @@ namespace IPop.Infrastructure.Persistence.Migrations
                         .HasFilter("\"Source\" IS NOT NULL");
 
                     b.ToTable("CalendarEvents");
+                });
+
+            modelBuilder.Entity("IPop.Core.Entities.CalendarEventType", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<bool>("AutoAllDay")
+                        .HasColumnType("boolean");
+
+                    b.Property<string>("Color")
+                        .IsRequired()
+                        .HasMaxLength(16)
+                        .HasColumnType("character varying(16)");
+
+                    b.Property<bool>("CountsAsBusy")
+                        .HasColumnType("boolean");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("Icon")
+                        .IsRequired()
+                        .HasMaxLength(32)
+                        .HasColumnType("character varying(32)");
+
+                    b.Property<bool>("IsBuiltIn")
+                        .HasColumnType("boolean");
+
+                    b.Property<bool>("IsEnabled")
+                        .HasColumnType("boolean");
+
+                    b.Property<string>("Name")
+                        .IsRequired()
+                        .HasMaxLength(60)
+                        .HasColumnType("character varying(60)");
+
+                    b.Property<bool>("SetChatOnLeave")
+                        .HasColumnType("boolean");
+
+                    b.Property<bool>("ShowLabelToColleagues")
+                        .HasColumnType("boolean");
+
+                    b.Property<string>("Slug")
+                        .IsRequired()
+                        .HasMaxLength(32)
+                        .HasColumnType("character varying(32)");
+
+                    b.Property<int>("SortOrder")
+                        .HasColumnType("integer");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("Slug")
+                        .IsUnique();
+
+                    b.ToTable("CalendarEventTypes");
+
+                    b.HasData(
+                        new
+                        {
+                            Id = new Guid("6c0f5a7e-2d1b-4c8e-9a11-0000000000a1"),
+                            AutoAllDay = true,
+                            Color = "#e8590c",
+                            CountsAsBusy = true,
+                            CreatedAt = new DateTime(2026, 12, 17, 0, 0, 0, 0, DateTimeKind.Utc),
+                            Icon = "palmtree",
+                            IsBuiltIn = true,
+                            IsEnabled = true,
+                            Name = "Cuti",
+                            SetChatOnLeave = true,
+                            ShowLabelToColleagues = true,
+                            Slug = "cuti",
+                            SortOrder = 1
+                        },
+                        new
+                        {
+                            Id = new Guid("6c0f5a7e-2d1b-4c8e-9a11-0000000000a2"),
+                            AutoAllDay = false,
+                            Color = "#e0315a",
+                            CountsAsBusy = true,
+                            CreatedAt = new DateTime(2026, 12, 17, 0, 0, 0, 0, DateTimeKind.Utc),
+                            Icon = "heart-pulse",
+                            IsBuiltIn = true,
+                            IsEnabled = true,
+                            Name = "Sakit",
+                            SetChatOnLeave = false,
+                            ShowLabelToColleagues = false,
+                            Slug = "sakit",
+                            SortOrder = 2
+                        },
+                        new
+                        {
+                            Id = new Guid("6c0f5a7e-2d1b-4c8e-9a11-0000000000a3"),
+                            AutoAllDay = false,
+                            Color = "#0c8599",
+                            CountsAsBusy = true,
+                            CreatedAt = new DateTime(2026, 12, 17, 0, 0, 0, 0, DateTimeKind.Utc),
+                            Icon = "briefcase",
+                            IsBuiltIn = true,
+                            IsEnabled = true,
+                            Name = "Dinas luar",
+                            SetChatOnLeave = false,
+                            ShowLabelToColleagues = false,
+                            Slug = "dinas-luar",
+                            SortOrder = 3
+                        },
+                        new
+                        {
+                            Id = new Guid("6c0f5a7e-2d1b-4c8e-9a11-0000000000a4"),
+                            AutoAllDay = false,
+                            Color = "#2f9e44",
+                            CountsAsBusy = false,
+                            CreatedAt = new DateTime(2026, 12, 17, 0, 0, 0, 0, DateTimeKind.Utc),
+                            Icon = "home",
+                            IsBuiltIn = true,
+                            IsEnabled = true,
+                            Name = "WFH",
+                            SetChatOnLeave = false,
+                            ShowLabelToColleagues = false,
+                            Slug = "wfh",
+                            SortOrder = 4
+                        });
                 });
 
             modelBuilder.Entity("IPop.Core.Entities.CalendarGroupShare", b =>
@@ -444,6 +625,42 @@ namespace IPop.Infrastructure.Persistence.Migrations
                         .IsUnique();
 
                     b.ToTable("CalendarGroupShares");
+                });
+
+            modelBuilder.Entity("IPop.Core.Entities.CalendarIcsFeed", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<bool>("IncludeDetails")
+                        .HasColumnType("boolean");
+
+                    b.Property<DateTime?>("LastFetchedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<DateTime?>("RevokedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("TokenHash")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)");
+
+                    b.Property<Guid>("UserId")
+                        .HasColumnType("uuid");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("TokenHash")
+                        .IsUnique();
+
+                    b.HasIndex("UserId");
+
+                    b.ToTable("CalendarIcsFeeds");
                 });
 
             modelBuilder.Entity("IPop.Core.Entities.CalendarSettings", b =>
@@ -662,12 +879,18 @@ namespace IPop.Infrastructure.Persistence.Migrations
                     b.Property<DateTime>("CreatedAt")
                         .HasColumnType("timestamp with time zone");
 
+                    b.Property<double?>("DurationSeconds")
+                        .HasColumnType("double precision");
+
                     b.Property<string>("FileName")
                         .IsRequired()
                         .HasColumnType("text");
 
                     b.Property<long>("FileSize")
                         .HasColumnType("bigint");
+
+                    b.Property<int?>("Height")
+                        .HasColumnType("integer");
 
                     b.Property<Guid?>("MessageId")
                         .HasColumnType("uuid");
@@ -686,6 +909,9 @@ namespace IPop.Infrastructure.Persistence.Migrations
 
                     b.Property<string>("ThumbnailPath")
                         .HasColumnType("text");
+
+                    b.Property<int?>("Width")
+                        .HasColumnType("integer");
 
                     b.HasKey("Id");
 
@@ -779,6 +1005,9 @@ namespace IPop.Infrastructure.Persistence.Migrations
 
                     b.Property<int>("NotifyAttempts")
                         .HasColumnType("integer");
+
+                    b.Property<DateTime?>("ReadAt")
+                        .HasColumnType("timestamp with time zone");
 
                     b.Property<bool>("SuppressNotification")
                         .HasColumnType("boolean");
@@ -1179,10 +1408,29 @@ namespace IPop.Infrastructure.Persistence.Migrations
                     b.Property<DateTime>("Date")
                         .HasColumnType("timestamp with time zone");
 
+                    b.Property<string>("ExternalUid")
+                        .HasMaxLength(256)
+                        .HasColumnType("character varying(256)");
+
+                    b.Property<bool>("IsHidden")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("boolean")
+                        .HasDefaultValue(false);
+
                     b.Property<string>("Kind")
                         .IsRequired()
                         .HasMaxLength(16)
                         .HasColumnType("character varying(16)");
+
+                    b.Property<Guid?>("SiteId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("Source")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(16)
+                        .HasColumnType("character varying(16)")
+                        .HasDefaultValue("manual");
 
                     b.Property<string>("Title")
                         .IsRequired()
@@ -1192,6 +1440,8 @@ namespace IPop.Infrastructure.Persistence.Migrations
                     b.HasKey("Id");
 
                     b.HasIndex("Date");
+
+                    b.HasIndex("SiteId");
 
                     b.ToTable("CompanyHolidays");
                 });
@@ -1317,18 +1567,8 @@ namespace IPop.Infrastructure.Persistence.Migrations
                     b.Property<int>("Attempts")
                         .HasColumnType("integer");
 
-                    b.Property<DateTime?>("ClaimedUntil")
-                        .HasColumnType("timestamp with time zone");
-
                     b.Property<DateTime>("CreatedAt")
                         .HasColumnType("timestamp with time zone");
-
-                    b.Property<DateTime?>("ExpiresAt")
-                        .HasColumnType("timestamp with time zone");
-
-                    b.Property<string>("FailureKind")
-                        .HasMaxLength(20)
-                        .HasColumnType("character varying(20)");
 
                     b.Property<string>("HtmlBody")
                         .IsRequired()
@@ -1340,19 +1580,12 @@ namespace IPop.Infrastructure.Persistence.Migrations
                     b.Property<DateTime>("NextAttemptAt")
                         .HasColumnType("timestamp with time zone");
 
-                    b.Property<DateTime?>("SendStartedAt")
-                        .HasColumnType("timestamp with time zone");
-
                     b.Property<DateTime?>("SentAt")
                         .HasColumnType("timestamp with time zone");
 
                     b.Property<string>("Subject")
                         .IsRequired()
                         .HasColumnType("text");
-
-                    b.Property<string>("SupersedeKey")
-                        .HasMaxLength(80)
-                        .HasColumnType("character varying(80)");
 
                     b.Property<string>("TextBody")
                         .HasColumnType("text");
@@ -1363,11 +1596,72 @@ namespace IPop.Infrastructure.Persistence.Migrations
 
                     b.HasKey("Id");
 
-                    b.HasIndex("SupersedeKey");
-
                     b.HasIndex("SentAt", "NextAttemptAt");
 
                     b.ToTable("EmailOutbox", (string)null);
+                });
+
+            modelBuilder.Entity("IPop.Core.Entities.ExternalCalendarAccount", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("AccountEmail")
+                        .IsRequired()
+                        .HasMaxLength(320)
+                        .HasColumnType("character varying(320)");
+
+                    b.Property<string>("CalendarsJson")
+                        .IsRequired()
+                        .HasMaxLength(16000)
+                        .HasColumnType("character varying(16000)");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<bool>("DefaultPrivate")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("boolean")
+                        .HasDefaultValue(true);
+
+                    b.Property<DateTime?>("InvalidatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<bool>("IsInvalid")
+                        .HasColumnType("boolean");
+
+                    b.Property<string>("LastError")
+                        .HasMaxLength(300)
+                        .HasColumnType("character varying(300)");
+
+                    b.Property<DateTime?>("LastSyncedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("ProtectedSecret")
+                        .IsRequired()
+                        .HasMaxLength(4000)
+                        .HasColumnType("character varying(4000)");
+
+                    b.Property<string>("Provider")
+                        .IsRequired()
+                        .HasMaxLength(16)
+                        .HasColumnType("character varying(16)");
+
+                    b.Property<DateTime>("UpdatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid>("UserId")
+                        .HasColumnType("uuid");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("UserId");
+
+                    b.HasIndex("UserId", "Provider", "AccountEmail")
+                        .IsUnique();
+
+                    b.ToTable("ExternalCalendarAccounts");
                 });
 
             modelBuilder.Entity("IPop.Core.Entities.FileOperation", b =>
@@ -1450,6 +1744,10 @@ namespace IPop.Infrastructure.Persistence.Migrations
                     b.Property<int>("Capacity")
                         .HasColumnType("integer");
 
+                    b.Property<string>("Facilities")
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)");
+
                     b.Property<string>("Key")
                         .IsRequired()
                         .HasMaxLength(32)
@@ -1459,6 +1757,9 @@ namespace IPop.Infrastructure.Persistence.Migrations
                         .IsRequired()
                         .HasMaxLength(64)
                         .HasColumnType("character varying(64)");
+
+                    b.Property<int?>("Seats")
+                        .HasColumnType("integer");
 
                     b.Property<int>("SortOrder")
                         .HasColumnType("integer");
@@ -1583,6 +1884,62 @@ namespace IPop.Infrastructure.Persistence.Migrations
                         {
                             Id = 1
                         });
+                });
+
+            modelBuilder.Entity("IPop.Core.Entities.HubAccessRequest", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<DateTime?>("DecidedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid?>("DecidedById")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("Decision")
+                        .HasMaxLength(16)
+                        .HasColumnType("character varying(16)");
+
+                    b.Property<string>("Reason")
+                        .HasMaxLength(500)
+                        .HasColumnType("character varying(500)");
+
+                    b.Property<Guid>("TopicId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("UserId")
+                        .HasColumnType("uuid");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("UserId");
+
+                    b.HasIndex("TopicId", "Decision");
+
+                    b.ToTable("HubAccessRequests");
+                });
+
+            modelBuilder.Entity("IPop.Core.Entities.HubAgreement", b =>
+                {
+                    b.Property<Guid>("TopicId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("UserId")
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTime>("At")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.HasKey("TopicId", "UserId");
+
+                    b.HasIndex("UserId");
+
+                    b.ToTable("HubAgreements");
                 });
 
             modelBuilder.Entity("IPop.Core.Entities.HubAsk", b =>
@@ -1721,12 +2078,29 @@ namespace IPop.Infrastructure.Persistence.Migrations
                     b.Property<DateTime?>("EditedAt")
                         .HasColumnType("timestamp with time zone");
 
+                    b.Property<string>("Event")
+                        .HasMaxLength(24)
+                        .HasColumnType("character varying(24)");
+
+                    b.Property<string>("EventNote")
+                        .HasMaxLength(500)
+                        .HasColumnType("character varying(500)");
+
+                    b.Property<bool>("Holding")
+                        .HasColumnType("boolean");
+
                     b.Property<string>("Kind")
                         .IsRequired()
                         .HasMaxLength(16)
                         .HasColumnType("character varying(16)");
 
                     b.Property<Guid?>("ParentId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid?>("QuotedPostId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid?>("ReplyToId")
                         .HasColumnType("uuid");
 
                     b.Property<Guid>("TopicId")
@@ -1739,6 +2113,126 @@ namespace IPop.Infrastructure.Persistence.Migrations
                     b.HasIndex("TopicId", "CreatedAt");
 
                     b.ToTable("HubPosts");
+                });
+
+            modelBuilder.Entity("IPop.Core.Entities.HubReaction", b =>
+                {
+                    b.Property<Guid>("PostId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("UserId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("Emoji")
+                        .HasMaxLength(16)
+                        .HasColumnType("character varying(16)");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.HasKey("PostId", "UserId", "Emoji");
+
+                    b.HasIndex("UserId");
+
+                    b.ToTable("HubReactions");
+                });
+
+            modelBuilder.Entity("IPop.Core.Entities.HubResolutionChange", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("Action")
+                        .IsRequired()
+                        .HasMaxLength(16)
+                        .HasColumnType("character varying(16)");
+
+                    b.Property<DateTime>("At")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("Before")
+                        .HasMaxLength(4000)
+                        .HasColumnType("character varying(4000)");
+
+                    b.Property<Guid>("PointId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("Summary")
+                        .IsRequired()
+                        .HasMaxLength(400)
+                        .HasColumnType("character varying(400)");
+
+                    b.Property<Guid>("TopicId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("UserId")
+                        .HasColumnType("uuid");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("TopicId", "At");
+
+                    b.ToTable("HubResolutionChanges");
+                });
+
+            modelBuilder.Entity("IPop.Core.Entities.HubResolutionPoint", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid>("CreatedById")
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTime?>("DeletedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<DateTime?>("DueDate")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("Kind")
+                        .IsRequired()
+                        .HasMaxLength(8)
+                        .HasColumnType("character varying(8)");
+
+                    b.Property<Guid?>("PicUserId")
+                        .HasColumnType("uuid");
+
+                    b.Property<int>("Position")
+                        .HasColumnType("integer");
+
+                    b.Property<Guid?>("ProjectId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid?>("SourcePostId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid?>("TaskId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("Text")
+                        .IsRequired()
+                        .HasMaxLength(2000)
+                        .HasColumnType("character varying(2000)");
+
+                    b.Property<Guid>("TopicId")
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTime>("UpdatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid>("UpdatedById")
+                        .HasColumnType("uuid");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("TopicId");
+
+                    b.ToTable("HubResolutionPoints");
                 });
 
             modelBuilder.Entity("IPop.Core.Entities.HubTopic", b =>
@@ -1819,6 +2313,27 @@ namespace IPop.Infrastructure.Persistence.Migrations
                     b.HasIndex("ReceivedAt");
 
                     b.ToTable("IdeskWebhookReceipts");
+                });
+
+            modelBuilder.Entity("IPop.Core.Entities.ImportantOnlyOverride", b =>
+                {
+                    b.Property<Guid>("UserId")
+                        .HasColumnType("uuid");
+
+                    b.Property<bool>("Auto")
+                        .HasColumnType("boolean");
+
+                    b.Property<DateTime>("SetAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid?>("SetById")
+                        .HasColumnType("uuid");
+
+                    b.HasKey("UserId");
+
+                    b.HasIndex("SetById");
+
+                    b.ToTable("ImportantOnlyOverrides");
                 });
 
             modelBuilder.Entity("IPop.Core.Entities.Mail", b =>
@@ -2149,6 +2664,21 @@ namespace IPop.Infrastructure.Persistence.Migrations
                     b.ToTable("MailNotifyJobs");
                 });
 
+            modelBuilder.Entity("IPop.Core.Entities.MailOfficialTag", b =>
+                {
+                    b.Property<Guid>("MailId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("TagId")
+                        .HasColumnType("uuid");
+
+                    b.HasKey("MailId", "TagId");
+
+                    b.HasIndex("TagId");
+
+                    b.ToTable("MailOfficialTags");
+                });
+
             modelBuilder.Entity("IPop.Core.Entities.MailRecipient", b =>
                 {
                     b.Property<Guid>("Id")
@@ -2249,6 +2779,111 @@ namespace IPop.Infrastructure.Persistence.Migrations
                     b.ToTable("MailRules");
                 });
 
+            modelBuilder.Entity("IPop.Core.Entities.MailTag", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("Color")
+                        .IsRequired()
+                        .HasMaxLength(9)
+                        .HasColumnType("character varying(9)");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("Description")
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)");
+
+                    b.Property<bool>("IsActive")
+                        .HasColumnType("boolean");
+
+                    b.Property<string>("Name")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("character varying(20)");
+
+                    b.Property<string>("NormalizedName")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("character varying(20)");
+
+                    b.Property<Guid?>("OwnerUserId")
+                        .HasColumnType("uuid");
+
+                    b.Property<int>("SortOrder")
+                        .HasColumnType("integer");
+
+                    b.Property<DateTime>("UpdatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("NormalizedName")
+                        .IsUnique()
+                        .HasDatabaseName("IX_MailTags_Official_Name")
+                        .HasFilter("\"OwnerUserId\" IS NULL");
+
+                    b.HasIndex("OwnerUserId", "NormalizedName")
+                        .IsUnique()
+                        .HasDatabaseName("IX_MailTags_Owner_Name")
+                        .HasFilter("\"OwnerUserId\" IS NOT NULL");
+
+                    b.ToTable("MailTags");
+
+                    b.HasData(
+                        new
+                        {
+                            Id = new Guid("5d1a0001-7a11-4c0e-9a10-6f4d00000001"),
+                            Color = "#3a86c8",
+                            CreatedAt = new DateTime(2026, 12, 17, 0, 0, 0, 0, DateTimeKind.Utc),
+                            Description = "Performance targets and KPI reporting",
+                            IsActive = true,
+                            Name = "KPI",
+                            NormalizedName = "KPI",
+                            SortOrder = 10,
+                            UpdatedAt = new DateTime(2026, 12, 17, 0, 0, 0, 0, DateTimeKind.Utc)
+                        },
+                        new
+                        {
+                            Id = new Guid("5d1a0002-7a11-4c0e-9a10-6f4d00000002"),
+                            Color = "#2e9e5b",
+                            CreatedAt = new DateTime(2026, 12, 17, 0, 0, 0, 0, DateTimeKind.Utc),
+                            Description = "Needs a signature or approval",
+                            IsActive = true,
+                            Name = "SIGN",
+                            NormalizedName = "SIGN",
+                            SortOrder = 20,
+                            UpdatedAt = new DateTime(2026, 12, 17, 0, 0, 0, 0, DateTimeKind.Utc)
+                        },
+                        new
+                        {
+                            Id = new Guid("5d1a0003-7a11-4c0e-9a10-6f4d00000003"),
+                            Color = "#6f8290",
+                            CreatedAt = new DateTime(2026, 12, 17, 0, 0, 0, 0, DateTimeKind.Utc),
+                            Description = "For your information, no action",
+                            IsActive = true,
+                            Name = "INFO",
+                            NormalizedName = "INFO",
+                            SortOrder = 30,
+                            UpdatedAt = new DateTime(2026, 12, 17, 0, 0, 0, 0, DateTimeKind.Utc)
+                        },
+                        new
+                        {
+                            Id = new Guid("5d1a0004-7a11-4c0e-9a10-6f4d00000004"),
+                            Color = "#e5372b",
+                            CreatedAt = new DateTime(2026, 12, 17, 0, 0, 0, 0, DateTimeKind.Utc),
+                            Description = "Needs attention today",
+                            IsActive = true,
+                            Name = "URGENT",
+                            NormalizedName = "URGENT",
+                            SortOrder = 40,
+                            UpdatedAt = new DateTime(2026, 12, 17, 0, 0, 0, 0, DateTimeKind.Utc)
+                        });
+                });
+
             modelBuilder.Entity("IPop.Core.Entities.MailTemplate", b =>
                 {
                     b.Property<Guid>("Id")
@@ -2309,6 +2944,10 @@ namespace IPop.Infrastructure.Persistence.Migrations
                     b.Property<string>("Location")
                         .HasColumnType("text");
 
+                    b.Property<string>("MeetingCode")
+                        .HasMaxLength(9)
+                        .HasColumnType("character varying(9)");
+
                     b.Property<Guid>("OrganizerId")
                         .HasColumnType("uuid");
 
@@ -2318,7 +2957,17 @@ namespace IPop.Infrastructure.Persistence.Migrations
                     b.Property<Guid?>("RoomId")
                         .HasColumnType("uuid");
 
+                    b.Property<DateTime?>("RoomLockedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid?>("RoomLockedById")
+                        .HasColumnType("uuid");
+
                     b.Property<string>("RoomPassword")
+                        .HasMaxLength(6)
+                        .HasColumnType("character varying(6)");
+
+                    b.Property<string>("RoomPasswordPrevious")
                         .HasMaxLength(6)
                         .HasColumnType("character varying(6)");
 
@@ -2353,6 +3002,9 @@ namespace IPop.Infrastructure.Persistence.Migrations
                         .HasDefaultValue("busy");
 
                     b.HasKey("Id");
+
+                    b.HasIndex("MeetingCode")
+                        .IsUnique();
 
                     b.HasIndex("OrganizerId");
 
@@ -2555,6 +3207,24 @@ namespace IPop.Infrastructure.Persistence.Migrations
                     b.HasIndex("SendAt", "SentAt");
 
                     b.ToTable("MeetingReminders");
+                });
+
+            modelBuilder.Entity("IPop.Core.Entities.MeetingRemovedAttendee", b =>
+                {
+                    b.Property<Guid>("MeetingId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("UserId")
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTime>("RemovedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.HasKey("MeetingId", "UserId");
+
+                    b.HasIndex("UserId");
+
+                    b.ToTable("MeetingRemovedAttendees");
                 });
 
             modelBuilder.Entity("IPop.Core.Entities.MeetingRoomGuest", b =>
@@ -3891,6 +4561,9 @@ namespace IPop.Infrastructure.Persistence.Migrations
                     b.Property<DateTime?>("DeliveredAt")
                         .HasColumnType("timestamp with time zone");
 
+                    b.Property<DateTime?>("DoneAt")
+                        .HasColumnType("timestamp with time zone");
+
                     b.Property<DateTime?>("LastAttemptAt")
                         .HasColumnType("timestamp with time zone");
 
@@ -3898,8 +4571,26 @@ namespace IPop.Infrastructure.Persistence.Migrations
                         .HasMaxLength(500)
                         .HasColumnType("character varying(500)");
 
+                    b.Property<string>("Level")
+                        .HasMaxLength(8)
+                        .HasColumnType("character varying(8)");
+
+                    b.Property<string>("Needs")
+                        .HasMaxLength(12)
+                        .HasColumnType("character varying(12)");
+
+                    b.Property<DateTime?>("NeedsResolvedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<DateTime?>("NeedsUntil")
+                        .HasColumnType("timestamp with time zone");
+
                     b.Property<DateTime?>("NextAttemptAt")
                         .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("QuietReason")
+                        .HasMaxLength(16)
+                        .HasColumnType("character varying(16)");
 
                     b.Property<DateTime?>("ReadAt")
                         .HasColumnType("timestamp with time zone");
@@ -3915,6 +4606,10 @@ namespace IPop.Infrastructure.Persistence.Migrations
                         .HasMaxLength(32)
                         .HasColumnType("character varying(32)");
 
+                    b.Property<string>("TargetKey")
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)");
+
                     b.Property<DateTime>("UpdatedAt")
                         .HasColumnType("timestamp with time zone");
 
@@ -3923,12 +4618,21 @@ namespace IPop.Infrastructure.Persistence.Migrations
 
                     b.HasKey("Id");
 
+                    b.HasIndex("DeliveredAt")
+                        .HasFilter("\"QuietReason\" IS NOT NULL AND \"DoneAt\" IS NULL");
+
                     b.HasIndex("RequestId", "UserId")
                         .IsUnique();
 
                     b.HasIndex("Status", "NextAttemptAt");
 
+                    b.HasIndex("UserId", "Needs")
+                        .HasDatabaseName("IX_NotificationDeliveries_OpenNeeds")
+                        .HasFilter("\"Needs\" IS NOT NULL AND \"NeedsResolvedAt\" IS NULL");
+
                     b.HasIndex("UserId", "SnoozedUntil");
+
+                    b.HasIndex("UserId", "TargetKey");
 
                     b.ToTable("NotificationDeliveries");
                 });
@@ -3989,6 +4693,15 @@ namespace IPop.Infrastructure.Persistence.Migrations
                     b.Property<bool>("AllowImportant")
                         .HasColumnType("boolean");
 
+                    b.Property<bool?>("HideContent")
+                        .HasColumnType("boolean");
+
+                    b.Property<bool?>("ImportantOnly")
+                        .HasColumnType("boolean");
+
+                    b.Property<DateTime?>("LastDigestAt")
+                        .HasColumnType("timestamp with time zone");
+
                     b.Property<string>("MutedTypes")
                         .IsRequired()
                         .HasMaxLength(500)
@@ -4013,6 +4726,10 @@ namespace IPop.Infrastructure.Persistence.Migrations
                     b.Property<string>("QuietStart")
                         .HasMaxLength(5)
                         .HasColumnType("character varying(5)");
+
+                    b.Property<string>("TagFilter")
+                        .HasMaxLength(40)
+                        .HasColumnType("character varying(40)");
 
                     b.Property<DateTime>("UpdatedAt")
                         .HasColumnType("timestamp with time zone");
@@ -4083,6 +4800,11 @@ namespace IPop.Infrastructure.Persistence.Migrations
                         .HasMaxLength(32)
                         .HasColumnType("character varying(32)");
 
+                    b.Property<short>("TagMask")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("smallint")
+                        .HasDefaultValue((short)0);
+
                     b.Property<bool>("TargetAll")
                         .HasColumnType("boolean");
 
@@ -4119,6 +4841,29 @@ namespace IPop.Infrastructure.Persistence.Migrations
                     b.HasIndex("Priority", "Status", "CreatedAt");
 
                     b.ToTable("NotificationRequests");
+                });
+
+            modelBuilder.Entity("IPop.Core.Entities.NotificationSenderRule", b =>
+                {
+                    b.Property<Guid>("UserId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("SenderId")
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("Rule")
+                        .IsRequired()
+                        .HasMaxLength(16)
+                        .HasColumnType("character varying(16)");
+
+                    b.HasKey("UserId", "SenderId");
+
+                    b.HasIndex("SenderId");
+
+                    b.ToTable("NotificationSenderRules");
                 });
 
             modelBuilder.Entity("IPop.Core.Entities.NotifierDevice", b =>
@@ -4595,6 +5340,9 @@ namespace IPop.Infrastructure.Persistence.Migrations
                     b.Property<DateTime>("CreatedAt")
                         .HasColumnType("timestamp with time zone");
 
+                    b.Property<Guid?>("InitialStatusOptionId")
+                        .HasColumnType("uuid");
+
                     b.Property<Guid?>("IntakeGroupId")
                         .HasColumnType("uuid");
 
@@ -4698,6 +5446,9 @@ namespace IPop.Infrastructure.Persistence.Migrations
                         .HasColumnType("uuid");
 
                     b.Property<Guid>("UserId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid?>("DefaultViewId")
                         .HasColumnType("uuid");
 
                     b.Property<Guid>("Id")
@@ -4867,6 +5618,49 @@ namespace IPop.Infrastructure.Persistence.Migrations
                     b.HasIndex("ProjectId", "SortOrder");
 
                     b.ToTable("ProjectStatusOptions");
+                });
+
+            modelBuilder.Entity("IPop.Core.Entities.ProjectStatusSet", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid?>("DepartmentId")
+                        .HasColumnType("uuid");
+
+                    b.Property<bool>("IsBuiltIn")
+                        .HasColumnType("boolean");
+
+                    b.Property<string>("Name")
+                        .IsRequired()
+                        .HasMaxLength(60)
+                        .HasColumnType("character varying(60)");
+
+                    b.Property<Guid?>("OwnerId")
+                        .HasColumnType("uuid");
+
+                    b.Property<int>("SortOrder")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("StatusesJson")
+                        .IsRequired()
+                        .HasMaxLength(4000)
+                        .HasColumnType("character varying(4000)");
+
+                    b.Property<DateTime>("UpdatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("DepartmentId");
+
+                    b.HasIndex("OwnerId");
+
+                    b.ToTable("ProjectStatusSets");
                 });
 
             modelBuilder.Entity("IPop.Core.Entities.ProjectTask", b =>
@@ -5094,6 +5888,44 @@ namespace IPop.Infrastructure.Persistence.Migrations
                     b.ToTable("ProjectTaskAttachments");
                 });
 
+            modelBuilder.Entity("IPop.Core.Entities.ProjectTaskChecklistItem", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid?>("CreatedById")
+                        .HasColumnType("uuid");
+
+                    b.Property<bool>("IsDone")
+                        .HasColumnType("boolean");
+
+                    b.Property<int>("SortOrder")
+                        .HasColumnType("integer");
+
+                    b.Property<Guid>("TaskId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("Text")
+                        .IsRequired()
+                        .HasMaxLength(300)
+                        .HasColumnType("character varying(300)");
+
+                    b.Property<DateTime>("UpdatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("CreatedById");
+
+                    b.HasIndex("TaskId", "SortOrder");
+
+                    b.ToTable("ProjectTaskChecklistItems");
+                });
+
             modelBuilder.Entity("IPop.Core.Entities.ProjectTaskComment", b =>
                 {
                     b.Property<Guid>("Id")
@@ -5292,6 +6124,9 @@ namespace IPop.Infrastructure.Persistence.Migrations
                         .HasMaxLength(8000)
                         .HasColumnType("character varying(8000)");
 
+                    b.Property<string>("FormJson")
+                        .HasColumnType("text");
+
                     b.Property<string>("Icon")
                         .HasMaxLength(40)
                         .HasColumnType("character varying(40)");
@@ -5331,6 +6166,9 @@ namespace IPop.Infrastructure.Persistence.Migrations
 
                     b.Property<int>("UsedCount")
                         .HasColumnType("integer");
+
+                    b.Property<string>("ViewsJson")
+                        .HasColumnType("text");
 
                     b.Property<string>("Visibility")
                         .IsRequired()
@@ -5615,6 +6453,10 @@ namespace IPop.Infrastructure.Persistence.Migrations
                         .HasMaxLength(100)
                         .HasColumnType("character varying(100)");
 
+                    b.Property<string>("ClientIp")
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)");
+
                     b.Property<DateTime>("CreatedAt")
                         .HasColumnType("timestamp with time zone");
 
@@ -5635,6 +6477,9 @@ namespace IPop.Infrastructure.Persistence.Migrations
                         .IsRequired()
                         .HasMaxLength(200)
                         .HasColumnType("character varying(200)");
+
+                    b.Property<Guid?>("SessionFamilyId")
+                        .HasColumnType("uuid");
 
                     b.Property<Guid>("UserId")
                         .HasColumnType("uuid");
@@ -6004,6 +6849,9 @@ namespace IPop.Infrastructure.Persistence.Migrations
                     b.Property<string>("Server")
                         .HasColumnType("text");
 
+                    b.Property<DateTime?>("InvalidatedAt")
+                        .HasColumnType("timestamp with time zone");
+
                     b.Property<bool>("IsInvalid")
                         .HasColumnType("boolean");
 
@@ -6354,6 +7202,9 @@ namespace IPop.Infrastructure.Persistence.Migrations
 
                     b.Property<bool>("IsManuallyEdited")
                         .HasColumnType("boolean");
+
+                    b.Property<DateTime?>("LastFailedLoginAt")
+                        .HasColumnType("timestamp with time zone");
 
                     b.Property<string>("Location")
                         .HasColumnType("text");
@@ -6962,6 +7813,16 @@ namespace IPop.Infrastructure.Persistence.Migrations
 
             modelBuilder.Entity("IPop.Core.Entities.CalendarEvent", b =>
                 {
+                    b.HasOne("IPop.Core.Entities.CalendarEventType", "CustomType")
+                        .WithMany()
+                        .HasForeignKey("CustomTypeId")
+                        .OnDelete(DeleteBehavior.SetNull);
+
+                    b.HasOne("IPop.Core.Entities.ExternalCalendarAccount", null)
+                        .WithMany()
+                        .HasForeignKey("ExternalAccountId")
+                        .OnDelete(DeleteBehavior.Cascade);
+
                     b.HasOne("IPop.Core.Entities.Meeting", "Meeting")
                         .WithMany()
                         .HasForeignKey("MeetingId")
@@ -6972,6 +7833,8 @@ namespace IPop.Infrastructure.Persistence.Migrations
                         .HasForeignKey("OwnerId")
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
+
+                    b.Navigation("CustomType");
 
                     b.Navigation("Meeting");
 
@@ -7001,6 +7864,17 @@ namespace IPop.Infrastructure.Persistence.Migrations
                     b.Navigation("Owner");
 
                     b.Navigation("Room");
+                });
+
+            modelBuilder.Entity("IPop.Core.Entities.CalendarIcsFeed", b =>
+                {
+                    b.HasOne("IPop.Core.Entities.User", "User")
+                        .WithMany()
+                        .HasForeignKey("UserId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("User");
                 });
 
             modelBuilder.Entity("IPop.Core.Entities.CalendarSettings", b =>
@@ -7321,6 +8195,14 @@ namespace IPop.Infrastructure.Persistence.Migrations
                     b.Navigation("CreatedBy");
                 });
 
+            modelBuilder.Entity("IPop.Core.Entities.CompanyHoliday", b =>
+                {
+                    b.HasOne("IPop.Core.Entities.Site", null)
+                        .WithMany()
+                        .HasForeignKey("SiteId")
+                        .OnDelete(DeleteBehavior.SetNull);
+                });
+
             modelBuilder.Entity("IPop.Core.Entities.Department", b =>
                 {
                     b.HasOne("IPop.Core.Entities.User", "Head")
@@ -7379,6 +8261,17 @@ namespace IPop.Infrastructure.Persistence.Migrations
                     b.Navigation("Site");
                 });
 
+            modelBuilder.Entity("IPop.Core.Entities.ExternalCalendarAccount", b =>
+                {
+                    b.HasOne("IPop.Core.Entities.User", "User")
+                        .WithMany()
+                        .HasForeignKey("UserId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("User");
+                });
+
             modelBuilder.Entity("IPop.Core.Entities.FileOperation", b =>
                 {
                     b.HasOne("IPop.Core.Entities.User", "User")
@@ -7388,6 +8281,36 @@ namespace IPop.Infrastructure.Persistence.Migrations
                         .IsRequired();
 
                     b.Navigation("User");
+                });
+
+            modelBuilder.Entity("IPop.Core.Entities.HubAccessRequest", b =>
+                {
+                    b.HasOne("IPop.Core.Entities.HubTopic", null)
+                        .WithMany()
+                        .HasForeignKey("TopicId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.HasOne("IPop.Core.Entities.User", null)
+                        .WithMany()
+                        .HasForeignKey("UserId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("IPop.Core.Entities.HubAgreement", b =>
+                {
+                    b.HasOne("IPop.Core.Entities.HubTopic", null)
+                        .WithMany()
+                        .HasForeignKey("TopicId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.HasOne("IPop.Core.Entities.User", null)
+                        .WithMany()
+                        .HasForeignKey("UserId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
                 });
 
             modelBuilder.Entity("IPop.Core.Entities.HubAsk", b =>
@@ -7464,6 +8387,39 @@ namespace IPop.Infrastructure.Persistence.Migrations
                     b.Navigation("Author");
                 });
 
+            modelBuilder.Entity("IPop.Core.Entities.HubReaction", b =>
+                {
+                    b.HasOne("IPop.Core.Entities.HubPost", null)
+                        .WithMany()
+                        .HasForeignKey("PostId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.HasOne("IPop.Core.Entities.User", null)
+                        .WithMany()
+                        .HasForeignKey("UserId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("IPop.Core.Entities.HubResolutionChange", b =>
+                {
+                    b.HasOne("IPop.Core.Entities.HubTopic", null)
+                        .WithMany()
+                        .HasForeignKey("TopicId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("IPop.Core.Entities.HubResolutionPoint", b =>
+                {
+                    b.HasOne("IPop.Core.Entities.HubTopic", null)
+                        .WithMany()
+                        .HasForeignKey("TopicId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
             modelBuilder.Entity("IPop.Core.Entities.HubTopic", b =>
                 {
                     b.HasOne("IPop.Core.Entities.User", "CreatedBy")
@@ -7473,6 +8429,20 @@ namespace IPop.Infrastructure.Persistence.Migrations
                         .IsRequired();
 
                     b.Navigation("CreatedBy");
+                });
+
+            modelBuilder.Entity("IPop.Core.Entities.ImportantOnlyOverride", b =>
+                {
+                    b.HasOne("IPop.Core.Entities.User", null)
+                        .WithMany()
+                        .HasForeignKey("SetById")
+                        .OnDelete(DeleteBehavior.SetNull);
+
+                    b.HasOne("IPop.Core.Entities.User", null)
+                        .WithMany()
+                        .HasForeignKey("UserId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
                 });
 
             modelBuilder.Entity("IPop.Core.Entities.Mail", b =>
@@ -7596,6 +8566,25 @@ namespace IPop.Infrastructure.Persistence.Migrations
                     b.Navigation("Mail");
                 });
 
+            modelBuilder.Entity("IPop.Core.Entities.MailOfficialTag", b =>
+                {
+                    b.HasOne("IPop.Core.Entities.Mail", "Mail")
+                        .WithMany()
+                        .HasForeignKey("MailId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.HasOne("IPop.Core.Entities.MailTag", "Tag")
+                        .WithMany()
+                        .HasForeignKey("TagId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.Navigation("Mail");
+
+                    b.Navigation("Tag");
+                });
+
             modelBuilder.Entity("IPop.Core.Entities.MailRecipient", b =>
                 {
                     b.HasOne("IPop.Core.Entities.Mail", "Mail")
@@ -7632,6 +8621,14 @@ namespace IPop.Infrastructure.Persistence.Migrations
                     b.Navigation("Label");
 
                     b.Navigation("User");
+                });
+
+            modelBuilder.Entity("IPop.Core.Entities.MailTag", b =>
+                {
+                    b.HasOne("IPop.Core.Entities.User", null)
+                        .WithMany()
+                        .HasForeignKey("OwnerUserId")
+                        .OnDelete(DeleteBehavior.Cascade);
                 });
 
             modelBuilder.Entity("IPop.Core.Entities.MailTemplate", b =>
@@ -7701,6 +8698,21 @@ namespace IPop.Infrastructure.Persistence.Migrations
                     b.Navigation("Meeting");
 
                     b.Navigation("User");
+                });
+
+            modelBuilder.Entity("IPop.Core.Entities.MeetingRemovedAttendee", b =>
+                {
+                    b.HasOne("IPop.Core.Entities.Meeting", null)
+                        .WithMany()
+                        .HasForeignKey("MeetingId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.HasOne("IPop.Core.Entities.User", null)
+                        .WithMany()
+                        .HasForeignKey("UserId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
                 });
 
             modelBuilder.Entity("IPop.Core.Entities.MeetingRoomGuest", b =>
@@ -8281,6 +9293,21 @@ namespace IPop.Infrastructure.Persistence.Migrations
                     b.Navigation("Client");
                 });
 
+            modelBuilder.Entity("IPop.Core.Entities.NotificationSenderRule", b =>
+                {
+                    b.HasOne("IPop.Core.Entities.User", null)
+                        .WithMany()
+                        .HasForeignKey("SenderId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.HasOne("IPop.Core.Entities.User", null)
+                        .WithMany()
+                        .HasForeignKey("UserId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
             modelBuilder.Entity("IPop.Core.Entities.NotifierDevice", b =>
                 {
                     b.HasOne("IPop.Core.Entities.RemoteMachine", "Machine")
@@ -8594,6 +9621,23 @@ namespace IPop.Infrastructure.Persistence.Migrations
                     b.Navigation("Project");
                 });
 
+            modelBuilder.Entity("IPop.Core.Entities.ProjectStatusSet", b =>
+                {
+                    b.HasOne("IPop.Core.Entities.Department", "Department")
+                        .WithMany()
+                        .HasForeignKey("DepartmentId")
+                        .OnDelete(DeleteBehavior.SetNull);
+
+                    b.HasOne("IPop.Core.Entities.User", "Owner")
+                        .WithMany()
+                        .HasForeignKey("OwnerId")
+                        .OnDelete(DeleteBehavior.SetNull);
+
+                    b.Navigation("Department");
+
+                    b.Navigation("Owner");
+                });
+
             modelBuilder.Entity("IPop.Core.Entities.ProjectTask", b =>
                 {
                     b.HasOne("IPop.Core.Entities.User", "CreatedBy")
@@ -8691,6 +9735,24 @@ namespace IPop.Infrastructure.Persistence.Migrations
                     b.Navigation("Task");
 
                     b.Navigation("UploadedBy");
+                });
+
+            modelBuilder.Entity("IPop.Core.Entities.ProjectTaskChecklistItem", b =>
+                {
+                    b.HasOne("IPop.Core.Entities.User", "CreatedBy")
+                        .WithMany()
+                        .HasForeignKey("CreatedById")
+                        .OnDelete(DeleteBehavior.SetNull);
+
+                    b.HasOne("IPop.Core.Entities.ProjectTask", "Task")
+                        .WithMany()
+                        .HasForeignKey("TaskId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("CreatedBy");
+
+                    b.Navigation("Task");
                 });
 
             modelBuilder.Entity("IPop.Core.Entities.ProjectTaskComment", b =>

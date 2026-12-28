@@ -5,13 +5,15 @@
 // its thread, an Approval its facts, and iPop's own / other systems' notices a centred info card.
 // Only data the API gives is shown; anything the mockup shows that iPop doesn't know is left out (never faked).
 (function () {
+  const ident = window.who; // who.js: me / organiser by user id, NIK only as a fallback
+  const meOf = env => ({ nik: env.nik, userId: env.uid });
   const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const ic = n => (typeof IC === 'function' ? IC(n) : '');
   const I = n => `style="--i:${n}"`;
   const ini = n => (typeof initials === 'function' ? initials(n) : String(n || '?').slice(0, 2).toUpperCase());
   const col = n => (typeof avatarColor === 'function' ? avatarColor(n) : '#5B6B78');
   const av = (name, cls) => `<span class="av ${cls || ''}" style="background:${col(name)}">${esc(ini(name))}</span>`;
-  const first = n => String(n || '').trim().split(/\s+/)[0] || '';
+  const first = n => n === 'ICT' ? n : window.firstName(n); // "ICT" is the team, not a name
 
   // ── pure helpers (tests/notifier-popup-full.test.cjs) ─────────────────────
   const hm = d => new Date(d).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
@@ -134,18 +136,18 @@
     + `<div class="skel" style="height:14px;margin-top:28px"></div><div class="skel" style="height:14px;margin-top:10px;width:92%"></div><div class="skel" style="height:14px;margin-top:10px;width:80%"></div></div></div>`;
 
   // ── per source ────────────────────────────────────────────────────────────
-  // env: { N, view, me, nik, files (window.files) }. Returns the HTML between the title bar and the end of the window.
+  // env: { N, view, me, nik, uid, files (window.files) }. Returns the HTML between the title bar and the end of the window.
   const R = {};
 
   R.mail = env => {
-    const { N, view } = env, s = view.src, d = s.d;
-    const isMe = r => (r.nik || '').toLowerCase() === (env.nik || '').toLowerCase() && !!env.nik;
+    const { N, view } = env, s = view.src, d = s.d, me = meOf(env);
+    const isMe = r => ident.isMe(r.userId, r.nik, me);
     const people = t => (d.recipients || []).filter(r => r.recipientType === t).sort((a, b) => isMe(b) - isMe(a));
     const pill = r => `<span class="p">${esc(isMe(r) ? 'You' : r.name)}</span>`;
     const row = (label, list, key) => {
       if (!list.length) return '';
       const shown = list.slice(0, 3).map(pill).join(''), rest = list.slice(3);
-      return `<div class="line">${label} <span class="rcpt" data-rcpt="${key}">${shown}${rest.length ? `<span class="more" data-more-rcpt="${key}">+${rest.length} more</span>` : ''}</span></div>`;
+      return `<div class="line">${label} <span class="rcpt" data-rcpt="${key}">${shown}${rest.length ? `<span class="more" data-more-rcpt="${key}" role="button" tabindex="0">+${rest.length} more</span>` : ''}</span></div>`;
     };
     s.hidden = { to: people('to').slice(3).map(pill).join(''), cc: people('cc').slice(3).map(pill).join('') };
     const groups = (d.recipientGroups || []).map(g => `<span class="p">${esc(g.name)}${g.count ? ' · ' + g.count : ''}</span>`).join('');
@@ -162,7 +164,7 @@
       atts.length > 1 ? `<button class="lnk" data-dlall>${ic('download')}Download all</button>` : '')}${env.files.grid(view.files)}</div>` : '';
     const chips = [leaderChip(N), d.importance === 'high' ? chip('act', 'circle-alert', 'High importance') : '', d.isMass ? chip('mod', 'users', 'Mass mail') : ''].filter(Boolean).join('');
     return `<div class="fbody"><div class="fcol pane">
-      <div class="msubj sel" ${I(0)}>${esc(d.subject || '(no subject)')}</div>
+      <div class="msubj sel" ${I(0)}>${esc(window.app.stripTags(d.subject || '(no subject)', N.tags))}</div>
       <div class="mmeta" ${I(1)}>${av(d.senderName, 'lg')}<div class="who2"><b>${esc(d.senderName)}</b>${s.dept ? `<span class="dept"> · ${esc(s.dept)}</span>` : ''}${rcpt}</div>
         <div class="mwhen">${esc(when(d.sentAt || N.at))}${chips ? `<div class="mchips">${chips}</div>` : ''}</div></div>
       <div class="mailbody" ${I(2)}><iframe data-mail sandbox="allow-same-origin" title="Message"></iframe>${pics.map(a => `<img class="img" data-img data-src="api/mail/attachments/${a.id}/download?inline=true" alt="${esc(a.fileName)}">`).join('')}</div>
@@ -198,7 +200,7 @@
     let list = [];
     if (t) {
       const evText = e => ({ created: 'Ticket created', assigned: e.assignee ? `Assigned to ${e.assignee}` : 'Assigned', resolved: 'Marked as resolved', closed: 'Closed',
-        visit_changed: 'Visit changed', sent: 'Sent to iDesk', send_failed: "Couldn't reach iDesk",
+        visit_changed: 'Requested time changed', sent: 'Sent to iDesk', send_failed: "Couldn't reach iDesk",
         status_changed: e.toStatus ? `Status: ${human(e.toStatus)}` : 'Status changed' })[e.kind];
       const evIcon = k => ({ created: 'circle-plus', assigned: 'user-check', resolved: 'circle-check', closed: 'lock', visit_changed: 'calendar', sent: 'send', send_failed: 'circle-alert' })[k] || 'circle-dot';
       for (const e of t.events || []) { const tx = evText(e); if (tx) list.push({ sys: true, text: tx, icon: evIcon(e.kind), at: e.occurredAt }); }
@@ -224,19 +226,19 @@
   };
 
   R.chat = env => {
-    const { N, view } = env, s = view.src;
+    const { N, view } = env, s = view.src, me = meOf(env);
     const items = (s.items || []).filter(x => !x.isDeleted && x.type !== 'system').slice().sort((a, b) => new Date(a.createdAt) - new Date(b.createdAt));
-    const mine = x => !!env.nik && (x.senderNik || '').toLowerCase() === env.nik.toLowerCase();
+    const mine = x => ident.isMe(x.senderId, x.senderNik, me);
     const them = items.filter(x => !mine(x)).slice(-1)[0];
     const room = s.room;
     const group = room && room.type === 'group';
-    const other = room && !group ? (room.members || []).find(m => (m.nik || '').toLowerCase() !== (env.nik || '').toLowerCase()) : null;
+    const other = room && !group ? (room.members || []).find(m => !ident.isMe(m.userId, m.nik, me)) : null;
     const name = group ? (room.name || 'Group chat') : (other?.name || them?.senderName || N.title);
     const pres = other && ({ on: ['on', 'Online'], away: ['away', 'Away'], busy: ['busy', 'Busy'] })[other.presenceStatus];
     const sub = group ? `${room.memberCount || (room.members || []).length} members` : s.dept || '';
     let fi = 0;
     const list = items.map(x => ({ me: mine(x), name: x.senderName, at: x.createdAt, status: mine(x) && x.deliveryStatus === 'read' ? 'Read' : '',
-      text: (window.app && app.plainChat ? app.plainChat(x.content) : x.content) || '',
+      text: (window.app && app.plainChat ? app.plainChat(x.content, x.type) : x.content) || '',
       reacts: x.reactions || [],
       atts: (x.attachments || []).map(a => `<button data-fp="${fi++}">${ic(/^image\//.test(a.mimeType || '') ? 'image' : 'file-text')}${esc(a.fileName)}</button>`) }));
     return `<div class="fbody"><div class="fcol pane">
@@ -248,7 +250,7 @@
   };
 
   R.meeting = env => {
-    const { N, view } = env, s = view.src, src = s.mt || s.ev;
+    const { N, view } = env, s = view.src, src = s.mt || s.ev, me = meOf(env);
     if (!src) return R.system(env);
     const st = new Date(src.startAt), en = new Date(src.endAt);
     const room = src.location; // roomName is the LiveKit room id ("meeting-<guid>"), not a place
@@ -265,13 +267,15 @@
     const items = agendaItems(agendaText);
     const agenda = agendaText ? `<div ${I(1)}>${sect('list-ordered', 'Agenda')}${items ? `<ol class="agenda">${items.map(a => `<li>${esc(a)}</li>`).join('')}</ol>` : `<div class="agtext sel">${paras(agendaText)}</div>`}</div>` : '';
     const RS = { accept: ['y', 'Going'], maybe: ['m', 'Maybe'], decline: ['n', 'Declined'], pending: ['m', 'No reply'] };
-    const people = (src.attendees || []).map(a => ({ name: a.name || a.displayName, nik: a.nik, rsvp: a.rsvpStatus || a.rsvp || 'pending', req: a.required }));
-    const orgNik = (s.mt?.organizerNik || s.ev?.ownerNik || '').toLowerCase();
+    const people = (src.attendees || []).map(a => ({ name: a.name || a.displayName, nik: a.nik, userId: a.userId, rsvp: a.rsvpStatus || a.rsvp || 'pending', req: a.required }));
+    // The organiser: a meeting names them by id (organizerId), a calendar event by id too (ownerId, GET api/calendar/events/{id}); the NIK
+    // (admin-only, may be empty) is only the fallback, and an empty NIK is nobody.
+    const isOrg = p => ident.same(p.userId, p.nik, s.mt?.organizerId || s.ev?.ownerId, s.mt?.organizerNik || s.ev?.ownerNik);
     const going = people.filter(p => p.rsvp === 'accept').length;
-    const isMe = p => !!env.nik && (p.nik || '').toLowerCase() === env.nik.toLowerCase();
+    const isMe = p => ident.isMe(p.userId, p.nik, me);
     const att = people.length ? `<div ${I(2)}>${sect('users', `${people.length} ${people.length === 1 ? 'person' : 'people'} · ${going} going`)}<div class="attd">${people.map(p => {
       const r = RS[p.rsvp] || RS.pending;
-      const role = (p.nik || '').toLowerCase() === orgNik ? 'Organiser' : p.req === false ? 'Optional' : p.req === true ? 'Required' : '';
+      const role = isOrg(p) ? 'Organiser' : p.req === false ? 'Optional' : p.req === true ? 'Required' : '';
       return `<div class="pc">${av(p.name)}<div><b>${esc(isMe(p) ? 'You' : p.name)}</b>${role ? `<span>${role}</span>` : ''}</div><span class="rsvp ${r[0]}" ${isMe(p) ? 'data-myrsvp' : ''}>${r[1]}</span></div>`;
     }).join('')}</div></div>` : '';
     const my = s.mt && s.invited ? s.mt.myResponse : null;
@@ -310,13 +314,13 @@
 
   const ST = { todo: ['To do', 'todo'], doing: ['In progress', 'prog'], in_progress: ['In progress', 'prog'], review: ['In review', 'rev'], done: ['Done', 'dn'] };
   R.project = env => {
-    const { N, view } = env, s = view.src, t = s.t;
+    const { N, view } = env, s = view.src, t = s.t, me = meOf(env);
     const done = t.status === 'done';
     const stn = ST[t.status] || [t.status || 'Task', 'todo'];
     const subs = s.subs || [];
     const nSub = subs.length || t.subtaskCount || 0, nDone = subs.length ? subs.filter(x => x.status === 'done').length : t.subtaskDoneCount || 0;
     const due = t.dueDate ? `${esc(new Date(t.dueDate).toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short' }))} · <span class="${!done && new Date(t.dueDate) < new Date(new Date().toDateString()) ? 'late' : 'soon'}">${esc(dueText(t.dueDate))}</span>` : '';
-    const names = (t.assignees || []).map(a => (env.nik && (a.nik || '').toLowerCase() === env.nik.toLowerCase()) ? 'You' : a.name);
+    const names = (t.assignees || []).map(a => ident.isMe(a.userId, a.nik, me) ? 'You' : a.name);
     const props = [
       [ic('circle-dot') + 'Status', `<div><span class="stpill ${stn[1]}" data-stpill>${esc(stn[0])}</span></div>`],
       names.length && [ic('users') + 'Assignees', `<div class="avs"><div class="row2">${(t.assignees || []).slice(0, 5).map(a => av(a.name)).join('')}</div><span>${esc(names.join(', '))}</span></div>`],
@@ -325,8 +329,8 @@
       nSub && [ic('gauge') + 'Progress', `<div class="prog2"><div class="bar2"><i data-pbar style="--w:${Math.round(nDone / nSub * 100)}%"></i></div><span data-ptxt>${nDone} of ${nSub}</span></div>`],
     ].filter(Boolean);
     const check = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg>';
-    const checklist = subs.length ? `<div ${I(2)}>${sect('list-checks', 'Checklist')}<ul class="checklist">${subs.map(c => `<li class="${c.status === 'done' ? 'ok' : ''}" data-sub="${esc(c.id)}" data-was="${esc(c.status === 'done' ? 'todo' : c.status)}"><span class="chk ${c.status === 'done' ? 'on' : ''}">${check}</span><span>${esc(c.title)}</span></li>`).join('')}</ul></div>` : '';
-    const comments = (s.comments || []).map(c => ({ me: !!env.nik && (c.authorNik || '').toLowerCase() === env.nik.toLowerCase(), name: c.authorName, text: c.content, at: c.createdAt }));
+    const checklist = subs.length ? `<div ${I(2)}>${sect('list-checks', 'Checklist')}<ul class="checklist">${subs.map(c => `<li class="${c.status === 'done' ? 'ok' : ''}" data-sub="${esc(c.id)}" data-was="${esc(c.status === 'done' ? 'todo' : c.status)}" role="checkbox" tabindex="0" aria-checked="${c.status === 'done'}"><span class="chk ${c.status === 'done' ? 'on' : ''}">${check}</span><span>${esc(c.title)}</span></li>`).join('')}</ul></div>` : '';
+    const comments = (s.comments || []).map(c => ({ me: ident.isMe(c.authorId, c.authorNik, me), name: c.authorName, text: c.content, at: c.createdAt }));
     return `<div class="fbody"><div class="fcol pane">
       <div class="taskhead ${done ? 'isdone' : ''}" data-taskhead ${I(0)}><button class="chk ${done ? 'on' : ''}" data-fa="taskdone" title="${done ? 'Done' : 'Mark done'}">${check}</button><div>${s.crumb ? `<div class="crumb">${esc(s.crumb)}</div>` : ''}<h2 class="sel">${esc(t.title || N.title)}</h2></div></div>
       <div class="props" ${I(1)}>${props.map(p => `<span>${p[0]}</span>${p[1]}`).join('')}</div>
@@ -338,10 +342,10 @@
   };
 
   R.notes = env => {
-    const { N, view } = env, s = view.src, th = s.th;
+    const { N, view } = env, s = view.src, th = s.th, me = meOf(env);
     const page = (/ in (.+)$/.exec(N.title || '') || [])[1] || 'a page';
     const ctx = th?.quote || N.body;
-    const list = th ? th.comments.map(c => ({ me: !!env.nik && (c.authorNik || '').toLowerCase() === env.nik.toLowerCase(), name: c.authorName, text: c.body, at: c.createdAt })) : [];
+    const list = th ? th.comments.map(c => ({ me: ident.isMe(c.authorId, c.authorNik, me), name: c.authorName, text: c.body, at: c.createdAt })) : [];
     return `<div class="fbody"><div class="fcol pane">
       <div class="nlead" ${I(0)}>${esc(N.title)}</div>
       <div class="notepage" ${I(1)}><div class="np-h"><span class="emo">${ic('notebook-pen')}</span><div><b>${esc(page)}</b>${th ? `<br>${th.quote ? 'Comment on the highlighted text' : 'Page comment'}` : ''}</div></div>
@@ -363,7 +367,10 @@
       ${facts.length ? `<div ${I(1)}>${sect('list', 'Details')}<table class="lines kv sel"><tbody>${facts.map((p, i) => `<tr style="--i:${i}"><th>${esc(p.k)}</th><td>${esc(p.v)}</td></tr>`).join('')}</tbody></table></div>` : ''}
       ${kv.rest ? `<div class="apptext sel" ${I(2)}>${paras(kv.rest)}</div>` : ''}
     </div></div>
-    ${actions(N.targetUrl ? btn('open', 'external-link', 'Open to approve', 'p') : '', btn('snooze', 'alarm-clock', 'Snooze') + btn('read', 'check', 'Mark as read'))}`;
+    ${env.view && env.view.canDecide
+      ? actions(btn('approve', 'check', 'Approve', 'p'), btn('reject', 'x', 'Reject', 'r') + (N.targetUrl ? btn('open', 'arrow-up-right', 'Open') : '') + btn('snooze', 'alarm-clock', 'Snooze'))
+      // v5: an approval stays until it is decided or snoozed — no Mark as read.
+      : actions(N.targetUrl ? btn('open', 'external-link', 'Open to approve', 'p') : '', btn('snooze', 'alarm-clock', 'Snooze'))}`;
   };
 
   // iPop's own notices, other systems (Gateway apps) and anything without a richer layout.
@@ -398,7 +405,8 @@
   }
 
   // Header chip in the full title bar: Approval / Your leader / Needs action / Message / For your info.
-  function tierChip(N) {
+  const tierChip = N => (window.app?.tagChips(N.tags) || '') + leadChip(N);
+  function leadChip(N) {
     if (N.kind === 'approval') return `<span class="fchip appr hc">${ic('stamp')}Approval</span>`;
     if (N.leader) return `<span class="fchip lead hc" title="${esc(N.leader)}">${ic('crown')}${N.leader === 'VIP' ? 'VIP' : 'Your leader'}</span>`;
     if (N.tier === 'act') return `<span class="fchip act hc">Needs action</span>`;

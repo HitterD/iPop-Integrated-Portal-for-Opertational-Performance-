@@ -82,10 +82,11 @@
                 <div class="field adm-an-aud">
                     <label>Audience</label>
                     <div class="adm-an-chips">
+                        @{ var twins = NewsUiHelper.TwinNames(targets.Where(x => x.Kind == "user").Select(x => x.Label)); }
                         @foreach (var t in targets)
                         {
                             var target = t;
-                            <span class="tag-target-chip">@TargetLabel(target)
+                            <span class="tag-target-chip">@TargetLabel(target, twins)
                                 <button type="button" aria-label="Remove" @onclick="() => targets.Remove(target)"><i data-lucide="x"></i></button>
                             </span>
                         }
@@ -254,14 +255,18 @@
 
     private void OnPickMember(MemberSearchRow r)
     {
-        if (targets.All(t => t.Kind != "user" || t.Value != r.Nik)) targets.Add(new NewsTargetInput("user", r.Nik));
+        // Keyed by user id like every other News audience (item 241); twins show email or site, not the NIK.
+        if (r.UserId is not { } id) return;
+        var key = id.ToString("D");
+        if (targets.All(t => t.Kind != "user" || !string.Equals(t.Value, key, StringComparison.OrdinalIgnoreCase)))
+            targets.Add(new NewsTargetInput("user", key, r.Name, NewsUiHelper.Hint(r.Email, r.Site)));
     }
 
-    private static string TargetLabel(NewsTargetInput t) => t.Kind switch
+    private static string TargetLabel(NewsTargetInput t, ISet<string> twins) => t.Kind switch
     {
         "department" => $"Dept {t.Value}",
         "role" => $"Role {t.Value}",
-        "user" => $"NIK {t.Value}",
+        "user" => NewsUiHelper.PersonLabel(t.Label ?? "Employee", t.Hint, twins),
         _ => $"{t.Kind} {t.Value}",
     };
 

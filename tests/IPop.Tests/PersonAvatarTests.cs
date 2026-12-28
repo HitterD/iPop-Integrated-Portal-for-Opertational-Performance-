@@ -84,6 +84,68 @@ public class PersonAvatarTests : IDisposable
         Assert.False(overlays.Any);
     }
 
+    // ── Item 230 step B: UserId ──
+
+    private static readonly Guid Jane = Guid.Parse("0f0f0f0f-1111-2222-3333-444444444444");
+
+    [Fact]
+    public void UserId_finds_the_photo_in_the_id_map_and_wins_over_the_nik()
+    {
+        using var ctx = Context();
+        AvatarPhotos.Set(Api, new Dictionary<string, string> { [Jane.ToString()] = "byid", ["100"] = "bynik" });
+
+        var cut = ctx.Render<PersonAvatar>(p => p.Add(a => a.UserId, Jane).Add(a => a.Nik, "100").Add(a => a.Name, "Jane").Add(a => a.Viewable, true));
+
+        Assert.Contains("http://api.test/api/photos/byid", cut.Find(".pav").GetAttribute("style"));
+        cut.Find("button.pav-view").Click();
+        Assert.Equal("http://api.test/api/photos/byid/large", ctx.Services.GetRequiredService<PhotoViewerState>().Url);
+    }
+
+    [Fact]
+    public void Fallback_colour_comes_from_the_user_id_not_the_nik()
+    {
+        using var ctx = Context();
+        var cut = ctx.Render<PersonAvatar>(p => p.Add(a => a.UserId, Jane).Add(a => a.Nik, "100").Add(a => a.Name, "Jane"));
+        var style = cut.Find(".pav").GetAttribute("style")!;
+        Assert.StartsWith($"background:{AvatarPalette.For(Jane.ToString())}", style);
+        Assert.Equal(AvatarPalette.For(Jane.ToString()), AvatarPalette.For((Guid?)Jane));
+    }
+
+    [Fact]
+    public void A_user_id_lookup_never_asks_for_the_nik_map_but_a_nik_lookup_does_once()
+    {
+        var calls = 0;
+        AvatarPhotos.Set(Api, new Dictionary<string, string>());
+        AvatarPhotos.LegacyLoader = () =>
+        {
+            calls++;
+            AvatarPhotos.SetLegacy(Api, new Dictionary<string, string> { ["100"] = "legacy" });
+            return Task.CompletedTask;
+        };
+        try
+        {
+            using var ctx = Context();
+            ctx.Render<PersonAvatar>(p => p.Add(a => a.UserId, Jane).Add(a => a.Name, "Jane"));
+            Assert.Equal(0, calls);
+            Assert.False(AvatarPhotos.LegacyWanted);
+
+            var legacy = ctx.Render<PersonAvatar>(p => p.Add(a => a.Nik, "100").Add(a => a.Name, "Jane"));
+            legacy.WaitForAssertion(() => Assert.Contains("http://api.test/api/photos/legacy", legacy.Find(".pav").GetAttribute("style")));
+            Assert.Null(AvatarPhotos.Url("200"));
+            Assert.Equal(1, calls);
+            Assert.True(AvatarPhotos.LegacyWanted);
+        }
+        finally { AvatarPhotos.LegacyLoader = null; }
+    }
+
+    [Fact]
+    public void Self_style_by_user_id_uses_the_id_photo()
+    {
+        AvatarPhotos.Set(Api, new Dictionary<string, string> { [Jane.ToString()] = "me" });
+        Assert.Contains("http://api.test/api/photos/me", AvatarPhotos.Style((Guid?)Jane));
+        Assert.Equal("http://api.test/api/photos/me/large", AvatarPhotos.LargeUrl((Guid?)Jane));
+    }
+
     [Theory]
     [InlineData("Jane Kurniawan", "JK")]
     [InlineData("  budi ", "B")]

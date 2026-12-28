@@ -49,7 +49,7 @@
         public string Question { get; set; } = "";
         public List<string> Options { get; set; } = [];
         public bool AllowMultiple { get; set; }
-        public Dictionary<string, List<string>> Votes { get; set; } = new(); // optionIndex -> list of userNiks
+        public Dictionary<string, List<string>> Votes { get; set; } = new(); // optionIndex -> list of voter keys: user ids (current) or NIKs (rows before item 237)
     }
 
     private PollData data = new();
@@ -94,18 +94,25 @@
         return (data.Votes != null && data.Votes.TryGetValue(key, out var list)) ? list.Count : 0;
     }
 
+    /// The viewer's voter key as the server stores it now (user id), and the NIK older rows (and older servers) used.
+    /// Both are compared, so a vote counts as mine whichever form the row holds; a NEW vote is written as the id.
+    private string? MyId => Auth.Me?.UserId is { } id && id != Guid.Empty ? id.ToString("D") : null;
+    private string? MyNik => string.IsNullOrEmpty(Auth.Me?.Nik) ? null : Auth.Me!.Nik;
+    private bool IsMine(string key) =>
+        (MyId is { } id && string.Equals(key, id, StringComparison.OrdinalIgnoreCase))
+        || (MyNik is { } nik && string.Equals(key, nik, StringComparison.OrdinalIgnoreCase));
+
     private bool HasUserVoted(int optionIndex)
     {
-        var me = Auth.Me?.Nik;
-        if (me == null || data.Votes == null) return false;
+        if ((MyId ?? MyNik) == null || data.Votes == null) return false;
         var key = optionIndex.ToString();
-        return data.Votes.TryGetValue(key, out var list) && list.Contains(me);
+        return data.Votes.TryGetValue(key, out var list) && list.Any(IsMine);
     }
 
     private async Task ToggleVote(int optionIndex)
     {
-        var me = Auth.Me?.Nik;
-        if (me == null || busy) return;
+        var writeAs = MyId ?? MyNik;
+        if (writeAs == null || busy) return;
 
         // Optimistic toggle; the server applies the same rule atomically and broadcasts the
         // result as a messageEdited, which re-renders every member's tally.
@@ -113,23 +120,18 @@
         var key = optionIndex.ToString();
         data.Votes.TryAdd(key, new List<string>());
 
+        var hadVote = data.Votes[key].Any(IsMine);
         if (!AllowMultiple)
         {
             // Remove user from all other options
             foreach (var kv in data.Votes)
             {
-                if (kv.Key != key) kv.Value.Remove(me);
+                if (kv.Key != key) kv.Value.RemoveAll(IsMine);
             }
         }
 
-        if (data.Votes[key].Contains(me))
-        {
-            data.Votes[key].Remove(me);
-        }
-        else
-        {
-            data.Votes[key].Add(me);
-        }
+        if (hadVote) data.Votes[key].RemoveAll(IsMine);
+        else data.Votes[key].Add(writeAs);
 
         busy = true; voteError = null;
         try

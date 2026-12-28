@@ -61,7 +61,7 @@
   [data-swipe].ph-sw-armed .sw-acts .lucide { transform: scale(1.3); }
 
   /* (h) feedback: toasts slide up from the bottom on phones with a drawn check; sent bubbles pop. */
-  .toast-host { position: fixed; z-index: 1150; top: auto !important; left: 10px !important; right: 10px !important;
+  .toast-host { position: fixed; z-index: 1150; width: auto; top: auto !important; left: 10px !important; right: 10px !important;
     bottom: calc(var(--m-tabbar-h, 56px) + var(--m-safe-b, 0px) + 12px) !important; align-items: stretch; }
   body.m-hide-tabbar .toast-host { bottom: calc(var(--m-safe-b, 0px) + 76px) !important; }
   .toast-host .toast { max-width: none; width: 100%; animation: ph-toast-in .4s var(--ph-ease) both; }

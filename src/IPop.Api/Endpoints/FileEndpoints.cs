@@ -1,4 +1,3 @@
-using System.IO.Compression;
 using System.Text.Json;
 using IPop.Api.Rbac;
 using IPop.Application.Documents;
@@ -17,6 +16,10 @@ public static class FileEndpoints
     public static IEndpointRouteBuilder MapFiles(this IEndpointRouteBuilder app)
     {
         var g = app.MapGroup("/api/files").RequireAuthorization().RequirePermission("files.read");
+        g.AddEndpointFilter(FileErrors.TransportFilter);
+        g.AddEndpointFilter(FilePageEndpoints.InvalidateAfterWrite);
+        FilePageEndpoints.Map(g);
+        app.MapFileTickets();
 
         g.MapGet("/servers", () => Results.Ok(new[]
         {
@@ -31,6 +34,25 @@ public static class FileEndpoints
             var userId = await UserIdAsync(http);
             if (userId is null) return Results.Unauthorized();
             return Results.Ok(await svc.ListCredentialsAsync(userId.Value, ct));
+        });
+
+        // Honest per-site status (BIGIS #55 F): connected only after a real sign-in or call succeeded.
+        g.MapGet("/status", async (HttpContext http, IFileAccessService svc, CancellationToken ct) =>
+        {
+            var userId = await UserIdAsync(http);
+            if (userId is null) return Results.Unauthorized();
+            return Results.Ok(await svc.GetSiteStatusesAsync(userId.Value, ct));
+        });
+
+        // Check one site now (the Files page calls it when it opens a site): signs in with the stored
+        // credential if needed, obeying the per-NAS brake; never retried by the client (POST).
+        g.MapPost("/status/check", async (string? server, HttpContext http, IFileAccessService svc, CancellationToken ct) =>
+        {
+            var userId = await UserIdAsync(http);
+            if (userId is null) return Results.Unauthorized();
+            if (string.IsNullOrWhiteSpace(server)) return Results.BadRequest(new { code = "server_required" });
+            try { return Results.Ok(await svc.CheckSiteAsync(userId.Value, server, ct)); }
+            catch (SynoException ex) { return Results.BadRequest(new { code = "server_unknown", message = ex.Message }); }
         });
 
         g.MapGet("/credential", async (string? server, HttpContext http, IFileAccessService svc, CancellationToken ct) =>
@@ -51,17 +73,17 @@ public static class FileEndpoints
             var userId = await UserIdAsync(http);
             if (userId is null) return Results.Unauthorized();
             if (string.IsNullOrWhiteSpace(req.Server)) return Results.BadRequest(new { code = "server_required", message = "Server is required (spj/krw/jtb/smg)." });
-            var (ok, err) = await svc.SetCredentialAsync(userId.Value, req.Server, req.Username, req.Password, ct);
-            return ok ? Results.Ok() : Results.Json(new { code = "synology_auth_failed", message = err }, statusCode: 400);
-        });
+            var r = await svc.CheckCredentialAsync(userId.Value, req.Server, req.Username, req.Password, ct);
+            return r.Ok ? Results.Ok() : FileErrors.Credential(r);
+        }).RequireRateLimiting(FileCredentialLimits.Policy);
 
         // Sign in once for every plant: the same account is tried on all four NAS in parallel.
         g.MapPut("/credential/all", async (ConnectAllRequest req, HttpContext http, IFileAccessService svc, CancellationToken ct) =>
         {
             var userId = await UserIdAsync(http);
             if (userId is null) return Results.Unauthorized();
-            return Results.Ok(await svc.ConnectAllAsync(userId.Value, req.Username, req.Password, ct));
-        });
+            return Results.Ok(await svc.ConnectSitesAsync(userId.Value, req.Servers, req.Username, req.Password, ct));
+        }).RequireRateLimiting(FileCredentialLimits.Policy);
 
         g.MapDelete("/credential", async (string? server, HttpContext http, IFileAccessService svc, CancellationToken ct) =>
         {
@@ -78,8 +100,8 @@ public static class FileEndpoints
             if (userId is null) return Results.Unauthorized();
             if (string.IsNullOrWhiteSpace(server)) return Results.BadRequest(new { code = "server_required" });
             try { var r = await svc.ListSharesAsync(userId.Value, server, ct); await Audit(http, db, "files.list_shares", $"{server}:/", ct); return Results.Ok(r); }
-            catch (SynoException ex) when (ex.IsAuthFailure) { return Results.Json(new { code = "synology_credential_required", message = ex.Message }, statusCode: 401); }
-            catch (SynoException ex) { return Results.Json(new { code = "synology_error", message = ex.Message }, statusCode: 502); }
+            catch (SynoException ex) when (ex.IsAuthFailure) { return FileErrors.Auth(ex); }
+            catch (SynoException ex) { return FileErrors.Nas(ex); }
         });
 
         g.MapGet("", async (string? server, string? path, HttpContext http, IFileAccessService svc, IPopDbContext db, CancellationToken ct) =>
@@ -99,62 +121,31 @@ public static class FileEndpoints
                 await Audit(http, db, "files.list", $"{server}:{p}", ct);
                 return Results.Ok(r);
             }
-            catch (SynoException ex) when (ex.IsAuthFailure) { return Results.Json(new { code = "synology_credential_required", message = ex.Message }, statusCode: 401); }
-            catch (SynoException ex) { return Results.Json(new { code = "synology_error", message = ex.Message }, statusCode: 502); }
+            catch (SynoException ex) when (ex.IsAuthFailure) { return FileErrors.Auth(ex); }
+            catch (SynoException ex) { return FileErrors.Nas(ex); }
         });
 
-        g.MapGet("/download", async (string server, string path, HttpContext http, IFileAccessService svc, IPopDbContext db, CancellationToken ct) =>
+        // mtime + size (from the listing the page already holds) key the ETag: a file that did not change answers 304
+        // without a NAS call, so reopening a spreadsheet no longer downloads it again (audit item 62, F-7).
+        g.MapGet("/download", async (string server, string path, long? mtime, long? size, HttpContext http, IFileAccessService svc, IPopDbContext db, CancellationToken ct) =>
         {
             var userId = await UserIdAsync(http);
             if (userId is null) return Results.Unauthorized();
             if (string.IsNullOrWhiteSpace(path)) return Results.BadRequest(new { code = "path_required" });
+            if (FileHttpCache.NotModified(http, mtime, size)) return Results.StatusCode(StatusCodes.Status304NotModified);
             try
             {
                 var stream = await svc.DownloadAsync(userId.Value, server, path.Trim(), ct);
                 await Audit(http, db, "files.download", $"{server}:{path.Trim()}", ct);
                 return Results.File(stream, "application/octet-stream", Path.GetFileName(path));
             }
-            catch (SynoException ex) when (ex.IsAuthFailure) { return Results.Json(new { code = "synology_credential_required", message = ex.Message }, statusCode: 401); }
-            catch (SynoException ex) { return Results.Json(new { code = "synology_error", message = ex.Message }, statusCode: 502); }
+            catch (SynoException ex) when (ex.IsAuthFailure) { return FileErrors.Auth(ex); }
+            catch (SynoException ex) { return FileErrors.Nas(ex); }
         });
 
-        // Word/PowerPoint -> PDF with the DevExpress Office File API (in-process; no LibreOffice install).
-        g.MapGet("/preview", async (string server, string path, HttpContext http, IFileAccessService svc, IPopDbContext db,
-            IWordDocumentService word, IPresentationService slides, CancellationToken ct) =>
-        {
-            var userId = await UserIdAsync(http);
-            if (userId is null) return Results.Unauthorized();
-            if (string.IsNullOrWhiteSpace(path)) return Results.BadRequest(new { code = "path_required" });
-            var ext = System.IO.Path.GetExtension(path).ToLowerInvariant();
-            if (ext is not (".docx" or ".doc" or ".rtf" or ".odt" or ".pptx"))
-                return Results.BadRequest(new { code = "unsupported", message = "Only Word and PowerPoint (.pptx) files can be previewed." });
-            try
-            {
-                await using var src = await svc.DownloadAsync(userId.Value, server, path.Trim(), ct);
-                await Audit(http, db, "files.preview", $"{server}:{path.Trim()}", ct);
+        g.MapPreview();
 
-                using var buffer = new MemoryStream();
-                await src.CopyToAsync(buffer, ct);
-                buffer.Position = 0;
-                byte[] pdf;
-                try
-                {
-                    pdf = ext == ".pptx"
-                        ? await slides.ConvertToPdfAsync(buffer, ct)
-                        : await word.ConvertToPdfAsync(buffer, ct);
-                }
-                catch (Exception ex) when (ex is not OperationCanceledException)
-                {
-                    return Results.Json(new { code = "conversion_failed", message = "This document couldn't be rendered for preview. Download it to open locally." }, statusCode: 500);
-                }
-                pdf = IPop.Infrastructure.Documents.PdfTitle.Set(pdf, Path.GetFileName(path.Trim()));
-                return Results.File(pdf, "application/pdf", $"{Path.GetFileNameWithoutExtension(path)}.pdf");
-            }
-            catch (SynoException ex) when (ex.IsAuthFailure) { return Results.Json(new { code = "synology_credential_required", message = ex.Message }, statusCode: 401); }
-            catch (SynoException ex) { return Results.Json(new { code = "synology_error", message = ex.Message }, statusCode: 502); }
-        });
-
-        g.MapPost("/upload", async (HttpContext http, IFileAccessService svc, IPopDbContext db, IRealtime realtime, CancellationToken ct) =>
+        g.MapPost("/upload", async (HttpContext http, IFileAccessService svc, FilePlacement placement, IPopDbContext db, IRealtime realtime, CancellationToken ct) =>
         {
             var userId = await UserIdAsync(http);
             if (userId is null) return Results.Unauthorized();
@@ -167,14 +158,25 @@ public static class FileEndpoints
                 return Results.BadRequest(new { code = "server_path_and_file_required" });
             try
             {
+                // A name that is already taken is never overwritten unless the page says so (audit 62, B-4).
+                var mode = form["conflict"].ToString().ToLowerInvariant() switch
+                {
+                    "replace" => UploadConflict.Replace,
+                    "replace-nobin" => UploadConflict.ReplaceWithoutBin,
+                    "keep" => UploadConflict.KeepBoth,
+                    _ => UploadConflict.Fail,
+                };
                 await using var s = file.OpenReadStream();
-                await svc.UploadAsync(userId.Value, server.Trim(), dir.Trim(), file.FileName, s, ct);
-                await Audit(http, db, "files.upload", $"{server.Trim()}:{dir.Trim()}/{file.FileName}", ct);
+                var stored = await placement.UploadAsync(userId.Value, server.Trim(), dir.Trim(), file.FileName, s, mode, ct);
+                await Audit(http, db, "files.upload", $"{server.Trim()}:{dir.Trim()}/{stored}", ct);
                 await FilesRealtime.PushAsync(realtime, server, [dir]);
-                return Results.Ok();
+                return Results.Ok(new { name = stored });
             }
-            catch (SynoException ex) when (ex.IsAuthFailure) { return Results.Json(new { code = "synology_credential_required", message = ex.Message }, statusCode: 401); }
-            catch (SynoException ex) { return Results.Json(new { code = "synology_error", message = ex.Message }, statusCode: 502); }
+            catch (FileConflictException) { return FilePlacementEndpoints.Exists(file.FileName); }
+            catch (FilePlacementException ex) { return FilePlacementEndpoints.Refused(ex); }
+            catch (SynoException ex) when (ex.IsAuthFailure) { return FileErrors.Auth(ex); }
+            catch (SynoException ex) when (ex.Code == HttpSynologyGateway.FileExists) { return FilePlacementEndpoints.Exists(file.FileName); }
+            catch (SynoException ex) { return FileErrors.Nas(ex); }
         }).WithMetadata(new Microsoft.AspNetCore.Mvc.RequestSizeLimitAttribute(MaxUploadRequestBytes));
 
         // ── Rename ─────────────────────────────────────────────────────────────
@@ -194,8 +196,8 @@ public static class FileEndpoints
                 await FilesRealtime.PushAsync(realtime, req.Server, [FilesRealtime.ParentDir(req.Path)]);
                 return Results.Ok();
             }
-            catch (SynoException ex) when (ex.IsAuthFailure) { return Results.Json(new { code = "synology_credential_required", message = ex.Message }, statusCode: 401); }
-            catch (SynoException ex) { return Results.Json(new { code = "synology_error", message = ex.Message }, statusCode: 502); }
+            catch (SynoException ex) when (ex.IsAuthFailure) { return FileErrors.Auth(ex); }
+            catch (SynoException ex) { return FileErrors.Nas(ex); }
         });
 
         // ── Create Folder ──────────────────────────────────────────────────────
@@ -215,8 +217,8 @@ public static class FileEndpoints
                 await FilesRealtime.PushAsync(realtime, req.Server, [req.Path]);
                 return Results.Ok();
             }
-            catch (SynoException ex) when (ex.IsAuthFailure) { return Results.Json(new { code = "synology_credential_required", message = ex.Message }, statusCode: 401); }
-            catch (SynoException ex) { return Results.Json(new { code = "synology_error", message = ex.Message }, statusCode: 502); }
+            catch (SynoException ex) when (ex.IsAuthFailure) { return FileErrors.Auth(ex); }
+            catch (SynoException ex) { return FileErrors.Nas(ex); }
         });
 
         // ── Delete ─────────────────────────────────────────────────────────────
@@ -237,46 +239,8 @@ public static class FileEndpoints
                 await FilesRealtime.PushAsync(realtime, req.Server, req.Paths.Select(FilesRealtime.ParentDir));
                 return Results.Ok();
             }
-            catch (SynoException ex) when (ex.IsAuthFailure) { return Results.Json(new { code = "synology_credential_required", message = ex.Message }, statusCode: 401); }
-            catch (SynoException ex) { return Results.Json(new { code = "synology_error", message = ex.Message }, statusCode: 502); }
-        });
-
-        // ── Move (Same server) ─────────────────────────────────────────────────
-        g.MapPost("/move", async (MoveFilesRequest req, HttpContext http, IFileAccessService svc, IPopDbContext db, IRealtime realtime, CancellationToken ct) =>
-        {
-            var userId = await UserIdAsync(http);
-            if (userId is null) return Results.Unauthorized();
-            if (string.IsNullOrWhiteSpace(req.Server) || req.Paths is not { Length: > 0 } || string.IsNullOrWhiteSpace(req.DestDir))
-                return Results.BadRequest(new { code = "invalid_request", message = "Server, paths, and destination directory are required." });
-
-            try
-            {
-                await svc.CopyMoveAsync(userId.Value, req.Server.Trim(), req.Paths, req.DestDir.Trim(), removeSrc: true, req.Overwrite ?? false, ct);
-                await Audit(http, db, "files.move", $"{req.Server.Trim()}:{string.Join(",", req.Paths)} -> {req.DestDir.Trim()}", ct);
-                await FilesRealtime.PushAsync(realtime, req.Server, req.Paths.Select(FilesRealtime.ParentDir).Append(req.DestDir));
-                return Results.Ok();
-            }
-            catch (SynoException ex) when (ex.IsAuthFailure) { return Results.Json(new { code = "synology_credential_required", message = ex.Message }, statusCode: 401); }
-            catch (SynoException ex) { return Results.Json(new { code = "synology_error", message = ex.Message }, statusCode: 502); }
-        });
-
-        // ── Copy (Same server) ─────────────────────────────────────────────────
-        g.MapPost("/copy", async (CopyFilesRequest req, HttpContext http, IFileAccessService svc, IPopDbContext db, IRealtime realtime, CancellationToken ct) =>
-        {
-            var userId = await UserIdAsync(http);
-            if (userId is null) return Results.Unauthorized();
-            if (string.IsNullOrWhiteSpace(req.Server) || req.Paths is not { Length: > 0 } || string.IsNullOrWhiteSpace(req.DestDir))
-                return Results.BadRequest(new { code = "invalid_request", message = "Server, paths, and destination directory are required." });
-
-            try
-            {
-                await svc.CopyMoveAsync(userId.Value, req.Server.Trim(), req.Paths, req.DestDir.Trim(), removeSrc: false, req.Overwrite ?? false, ct);
-                await Audit(http, db, "files.copy", $"{req.Server.Trim()}:{string.Join(",", req.Paths)} -> {req.DestDir.Trim()}", ct);
-                await FilesRealtime.PushAsync(realtime, req.Server, [req.DestDir]);
-                return Results.Ok();
-            }
-            catch (SynoException ex) when (ex.IsAuthFailure) { return Results.Json(new { code = "synology_credential_required", message = ex.Message }, statusCode: 401); }
-            catch (SynoException ex) { return Results.Json(new { code = "synology_error", message = ex.Message }, statusCode: 502); }
+            catch (SynoException ex) when (ex.IsAuthFailure) { return FileErrors.Auth(ex); }
+            catch (SynoException ex) { return FileErrors.Nas(ex); }
         });
 
         // ── Transfer across servers ───────────────────────────────────────────
@@ -371,84 +335,11 @@ public static class FileEndpoints
                     return Results.Ok(items);
                 }
             }
-            catch (SynoException ex) when (ex.IsAuthFailure) { return Results.Json(new { code = "synology_credential_required", message = ex.Message }, statusCode: 401); }
-            catch (SynoException ex) { return Results.Json(new { code = "synology_error", message = ex.Message }, statusCode: 502); }
+            catch (SynoException ex) when (ex.IsAuthFailure) { return FileErrors.Auth(ex); }
+            catch (SynoException ex) { return FileErrors.Nas(ex); }
         });
 
-        g.MapPost("/recycle/restore", async (RestoreRecycleRequest req, HttpContext http, IFileAccessService svc, IPopDbContext db, IRealtime realtime, CancellationToken ct) =>
-        {
-            var userId = await UserIdAsync(http);
-            if (userId is null) return Results.Unauthorized();
-            if (string.IsNullOrWhiteSpace(req.Server) || req.Paths is not { Length: > 0 })
-                return Results.BadRequest(new { code = "invalid_request", message = "Server and paths are required." });
-
-            var dest = string.IsNullOrWhiteSpace(req.DestDir) ? "/" : req.DestDir.Trim();
-            try
-            {
-                if (dest == "/" || string.IsNullOrEmpty(dest))
-                {
-                    var groups = req.Paths.GroupBy(p =>
-                    {
-                        var idx = p.IndexOf("/#recycle", StringComparison.OrdinalIgnoreCase);
-                        return idx > 0 ? p[..idx] : "/";
-                    });
-
-                    foreach (var group in groups)
-                    {
-                        await svc.CopyMoveAsync(userId.Value, req.Server.Trim(), group.ToArray(), group.Key, removeSrc: true, true, ct);
-                    }
-                }
-                else
-                {
-                    await svc.CopyMoveAsync(userId.Value, req.Server.Trim(), req.Paths, dest, removeSrc: true, true, ct);
-                }
-                await Audit(http, db, "files.recycle.restore", $"{req.Server.Trim()}:{string.Join(",", req.Paths)} -> {dest}", ct);
-                // The recycle folders the items left, plus wherever they landed.
-                var restoredInto = dest == "/"
-                    ? req.Paths.Select(p => { var i = p.IndexOf("/#recycle", StringComparison.OrdinalIgnoreCase); return i > 0 ? p[..i] : "/"; })
-                    : [dest];
-                await FilesRealtime.PushAsync(realtime, req.Server, req.Paths.Select(FilesRealtime.ParentDir).Concat(restoredInto));
-                return Results.Ok();
-            }
-            catch (SynoException ex) when (ex.IsAuthFailure) { return Results.Json(new { code = "synology_credential_required", message = ex.Message }, statusCode: 401); }
-            catch (SynoException ex) { return Results.Json(new { code = "synology_error", message = ex.Message }, statusCode: 502); }
-        });
-
-        g.MapPost("/recycle/empty", async (EmptyRecycleRequest req, HttpContext http, IFileAccessService svc, IPopDbContext db, IRealtime realtime, CancellationToken ct) =>
-        {
-            var userId = await UserIdAsync(http);
-            if (userId is null) return Results.Unauthorized();
-            if (string.IsNullOrWhiteSpace(req.Server)) return Results.BadRequest(new { code = "server_required" });
-
-            try
-            {
-                var shares = await svc.ListSharesAsync(userId.Value, req.Server.Trim(), ct);
-                var emptied = new List<string>();
-                var deleted = 0;
-                var failed = 0;
-                foreach (var sh in shares)
-                {
-                    var recyclePath = $"{sh.TrimEnd('/')}/#recycle";
-                    IReadOnlyList<SynoItem> items;
-                    try { items = await svc.ListFolderAsync(userId.Value, req.Server.Trim(), recyclePath, ct); }
-                    catch (SynoException ex) when (!ex.IsAuthFailure) { continue; /* share has no #recycle */ }
-                    foreach (var it in items)
-                    {
-                        try { await svc.DeleteAsync(userId.Value, req.Server.Trim(), it.Path, ct); deleted++; }
-                        catch (SynoException ex) when (!ex.IsAuthFailure) { failed++; }
-                    }
-                    if (items.Count > 0) emptied.Add(recyclePath);
-                }
-                await Audit(http, db, "files.recycle.empty", $"{req.Server.Trim()}:#recycle deleted={deleted} failed={failed}", ct);
-                await FilesRealtime.PushAsync(realtime, req.Server, emptied);
-                // Report a partial failure instead of a false "emptied".
-                if (failed > 0)
-                    return Results.Json(new { code = "recycle_partial", message = $"{failed} item(s) could not be deleted.", deleted, failed }, statusCode: 502);
-                return Results.Ok(new { deleted });
-            }
-            catch (SynoException ex) when (ex.IsAuthFailure) { return Results.Json(new { code = "synology_credential_required", message = ex.Message }, statusCode: 401); }
-            catch (SynoException ex) { return Results.Json(new { code = "synology_error", message = ex.Message }, statusCode: 502); }
-        });
+        g.MapFilePlacement();
 
         // ── Storage Info ───────────────────────────────────────────────────────
         g.MapGet("/storage", async (string? server, HttpContext http, IFileAccessService svc, CancellationToken ct) =>
@@ -461,8 +352,8 @@ public static class FileEndpoints
                 var info = await svc.GetStorageInfoAsync(userId.Value, s, ct);
                 return Results.Ok(info);
             }
-            catch (SynoException ex) when (ex.IsAuthFailure) { return Results.Json(new { code = "synology_credential_required", message = ex.Message }, statusCode: 401); }
-            catch (SynoException ex) { return Results.Json(new { code = "synology_error", message = ex.Message }, statusCode: 502); }
+            catch (SynoException ex) when (ex.IsAuthFailure) { return FileErrors.Auth(ex); }
+            catch (SynoException ex) { return FileErrors.Nas(ex); }
         });
 
         // ── Search ─────────────────────────────────────────────────────────────
@@ -482,8 +373,8 @@ public static class FileEndpoints
                 var taskId = await svc.SearchStartAsync(userId.Value, req.Server, paths, pattern, ct);
                 return Results.Ok(new { taskId });
             }
-            catch (SynoException ex) when (ex.IsAuthFailure) { return Results.Json(new { code = "synology_credential_required", message = ex.Message }, statusCode: 401); }
-            catch (SynoException ex) { return Results.Json(new { code = "synology_error", message = ex.Message }, statusCode: 502); }
+            catch (SynoException ex) when (ex.IsAuthFailure) { return FileErrors.Auth(ex); }
+            catch (SynoException ex) { return FileErrors.Nas(ex); }
         });
 
         g.MapGet("/search", async (string server, string taskId, int? offset, HttpContext http, IFileAccessService svc, CancellationToken ct) =>
@@ -496,8 +387,8 @@ public static class FileEndpoints
                 var items = page.Items.Where(i => !i.Path.Contains("/#recycle", StringComparison.OrdinalIgnoreCase)).ToList();
                 return Results.Ok(new { items, page.Total, page.Finished });
             }
-            catch (SynoException ex) when (ex.IsAuthFailure) { return Results.Json(new { code = "synology_credential_required", message = ex.Message }, statusCode: 401); }
-            catch (SynoException ex) { return Results.Json(new { code = "synology_error", message = ex.Message }, statusCode: 502); }
+            catch (SynoException ex) when (ex.IsAuthFailure) { return FileErrors.Auth(ex); }
+            catch (SynoException ex) { return FileErrors.Nas(ex); }
         });
 
         g.MapDelete("/search", async (string server, string taskId, HttpContext http, IFileAccessService svc, CancellationToken ct) =>
@@ -548,8 +439,8 @@ public static class FileEndpoints
                 var links = await svc.ListSharingLinksAsync(userId.Value, server.Trim(), path, ct);
                 return Results.Ok(links);
             }
-            catch (SynoException ex) when (ex.IsAuthFailure) { return Results.Json(new { code = "synology_credential_required", message = ex.Message }, statusCode: 401); }
-            catch (SynoException ex) { return Results.Json(new { code = "synology_error", message = ex.Message }, statusCode: 502); }
+            catch (SynoException ex) when (ex.IsAuthFailure) { return FileErrors.Auth(ex); }
+            catch (SynoException ex) { return FileErrors.Nas(ex); }
         });
 
         g.MapPost("/sharing", async (CreateShareLinkRequest req, HttpContext http, IFileAccessService svc, IPopDbContext db, IRealtime realtime, CancellationToken ct) =>
@@ -566,8 +457,8 @@ public static class FileEndpoints
                 await FilesRealtime.PushAsync(realtime, req.Server, [FilesRealtime.ParentDir(req.Path)]);
                 return Results.Ok(link);
             }
-            catch (SynoException ex) when (ex.IsAuthFailure) { return Results.Json(new { code = "synology_credential_required", message = ex.Message }, statusCode: 401); }
-            catch (SynoException ex) { return Results.Json(new { code = "synology_error", message = ex.Message }, statusCode: 502); }
+            catch (SynoException ex) when (ex.IsAuthFailure) { return FileErrors.Auth(ex); }
+            catch (SynoException ex) { return FileErrors.Nas(ex); }
         });
 
         g.MapDelete("/sharing", async (string server, string shareId, HttpContext http, IFileAccessService svc, IPopDbContext db, IRealtime realtime, CancellationToken ct) =>
@@ -586,74 +477,32 @@ public static class FileEndpoints
                 await FilesRealtime.PushAsync(realtime, server, [FilesRealtime.Wildcard]);
                 return Results.Ok();
             }
-            catch (SynoException ex) when (ex.IsAuthFailure) { return Results.Json(new { code = "synology_credential_required", message = ex.Message }, statusCode: 401); }
-            catch (SynoException ex) { return Results.Json(new { code = "synology_error", message = ex.Message }, statusCode: 502); }
+            catch (SynoException ex) when (ex.IsAuthFailure) { return FileErrors.Auth(ex); }
+            catch (SynoException ex) { return FileErrors.Nas(ex); }
         });
 
         // ── Bulk Download (Streamed Zip) ───────────────────────────────────────
-        g.MapPost("/bulk-download", async (BulkDownloadRequest req, HttpContext http, IFileAccessService svc, IPopDbContext db, CancellationToken ct) =>
+        g.MapPost("/bulk-download", async (BulkDownloadRequest req, HttpContext http, IFileAccessService svc, IPopDbContext db, BulkZipStore zips, CancellationToken ct) =>
         {
             var userId = await UserIdAsync(http);
             if (userId is null) return Results.Unauthorized();
             if (string.IsNullOrWhiteSpace(req.Server) || req.Paths is not { Length: > 0 })
                 return Results.BadRequest(new { code = "invalid_request", message = "Server and paths are required." });
 
-            if (req.Paths.Length > MaxBulkDownloadItems)
-                return Results.BadRequest(new { code = "too_many_items", message = $"Select at most {MaxBulkDownloadItems} files." });
+            using var slot = zips.TryBegin(userId.Value, out var why);   // same limits as the ticket flow
+            if (slot is null) return FileBulkZip.Refusal(why);
 
             // Spool to a temp file (deleted on close) rather than a MemoryStream: the archive
             // never sits in API memory, and the total is capped so one request can't fill the disk.
             var tmp = new FileStream(Path.GetTempFileName(), FileMode.Create, FileAccess.ReadWrite, FileShare.None,
                 81920, FileOptions.DeleteOnClose | FileOptions.Asynchronous);
-            var skipped = 0;
-            var added = 0;
-            var tooLarge = false;
-            try
-            {
-                using (var zip = new ZipArchive(tmp, ZipArchiveMode.Create, leaveOpen: true))
-                {
-                    var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-                    foreach (var p in req.Paths)
-                    {
-                        if (tmp.Length > MaxBulkDownloadBytes) { tooLarge = true; break; }
-                        try
-                        {
-                            await using var fileStream = await svc.DownloadAsync(userId.Value, req.Server.Trim(), p.Trim(), ct);
-                            // Two files with the same name from different folders must not collide.
-                            var entryName = Path.GetFileName(p.TrimEnd('/'));
-                            for (var n = 2; !names.Add(entryName); n++)
-                                entryName = $"{Path.GetFileNameWithoutExtension(p)} ({n}){Path.GetExtension(p)}";
-                            var entry = zip.CreateEntry(entryName, CompressionLevel.Fastest);
-                            await using var entryStream = entry.Open();
-                            await fileStream.CopyToAsync(entryStream, ct);
-                            added++;
-                        }
-                        catch (SynoException ex) when (ex.IsAuthFailure) { throw; }
-                        catch (Exception ex) when (ex is not OperationCanceledException) { skipped++; }
-                    }
-                }
-            }
-            catch (SynoException ex) when (ex.IsAuthFailure)
-            {
-                await tmp.DisposeAsync();
-                return Results.Json(new { code = "synology_credential_required", message = ex.Message }, statusCode: 401);
-            }
-            catch
-            {
-                await tmp.DisposeAsync();
-                throw;
-            }
-
-            if (tooLarge || added == 0)
-            {
-                await tmp.DisposeAsync();
-                return tooLarge
-                    ? Results.Json(new { code = "zip_too_large", message = $"The selection is larger than {MaxBulkDownloadBytes / (1024 * 1024)} MB. Download fewer files at a time." }, statusCode: 413)
-                    : Results.Json(new { code = "synology_error", message = "None of the selected files could be read." }, statusCode: 502);
-            }
+            IResult? error; int added;
+            try { (error, added) = await FileBulkZip.BuildAsync(svc, userId.Value, req.Server.Trim(), req.Paths, tmp, ct); }
+            catch { await tmp.DisposeAsync(); throw; }
+            if (error is not null) { await tmp.DisposeAsync(); return error; }
 
             tmp.Position = 0;
-            await Audit(http, db, "files.bulk-download", $"{req.Server.Trim()}:{added} items, {skipped} skipped", ct);
+            await Audit(http, db, "files.bulk-download", $"{req.Server.Trim()}:{added} items", ct);
             return Results.File(tmp, "application/zip", $"ipop_{req.Server.Trim()}_{DateTime.UtcNow:yyyyMMdd-HHmm}.zip");
         });
 
@@ -666,7 +515,7 @@ public static class FileEndpoints
         return name.IndexOfAny(['\\', '/', ':', '*', '?', '"', '<', '>', '|']) >= 0;
     }
 
-    private static async Task<Guid?> UserIdAsync(HttpContext http)
+    internal static async Task<Guid?> UserIdAsync(HttpContext http)
     {
         // The access token already carries the user id (sub); only tokens without it fall back to the NIK lookup.
         if (IPop.Api.Auth.CurrentUser.IdFromToken(http.User) is { } fromToken) return fromToken;
@@ -679,30 +528,40 @@ public static class FileEndpoints
 
     private static string PrefsKey(Guid userId) => $"files.prefs:{userId:N}";
 
-    // The browser holds the whole zip in WASM memory before saving it, so keep it modest.
-    private const int MaxBulkDownloadItems = 200;
-    private const long MaxBulkDownloadBytes = 500L * 1024 * 1024;
+    // Bulk zip limits live in FileBulkZip (200 items, 500 MB).
 
     // Matches the page's 100 MB per-file limit, plus room for the multipart envelope.
     private const long MaxUploadRequestBytes = 100L * 1024 * 1024 + 1024 * 1024;
 
-    private static async Task Audit(HttpContext http, IPopDbContext db, string action, string path, CancellationToken ct)
+    /// <summary>
+    /// The audit line is queued and saved in a batch a moment later (audit item 62, F-3): it never sits in the request's
+    /// own path. Who, what and when are read here, while the request still exists. When the queue is full the row is saved
+    /// here instead, so nothing is dropped. The <paramref name="db"/> parameter stays for the callers.
+    /// </summary>
+    internal static Task Audit(HttpContext http, IPopDbContext db, string action, string path, CancellationToken ct) =>
+        QueueAudit(http, action, path, ct);
+
+    internal static async Task QueueAudit(HttpContext http, string action, string path, CancellationToken ct = default)
     {
-        db.AuditLogs.Add(new AuditLog { ActorNik = http.User.FindFirst("nik")?.Value, Action = action, Entity = "File", EntityId = path, IpAddress = http.Connection.RemoteIpAddress?.ToString(), CreatedAt = DateTime.UtcNow });
+        var row = new AuditLog
+        {
+            ActorNik = http.User.FindFirst("nik")?.Value, Action = action, Entity = "File", EntityId = path,
+            IpAddress = http.Connection.RemoteIpAddress?.ToString(), CreatedAt = DateTime.UtcNow,
+        };
+        if (http.RequestServices.GetRequiredService<FileAuditQueue>().TryEnqueue(row)) return;
+        var db = http.RequestServices.GetRequiredService<IPopDbContext>();
+        db.AuditLogs.Add(row);
         await db.SaveChangesAsync(ct);
     }
 
     public record CredentialRequest(string Server, string Username, string Password);
-    public record ConnectAllRequest(string Username, string Password);
+    /// <summary><c>Servers</c>: only these sites (null = all four).</summary>
+    public record ConnectAllRequest(string Username, string Password, string[]? Servers = null);
     public record SearchStartRequest(string Server, string[]? Paths, string? Pattern);
     public record RenameFileRequest(string Server, string Path, string Name);
     public record CreateFolderRequest(string Server, string Path, string Name);
     public record DeleteFilesRequest(string Server, string[] Paths);
-    public record MoveFilesRequest(string Server, string[] Paths, string DestDir, bool? Overwrite = null);
-    public record CopyFilesRequest(string Server, string[] Paths, string DestDir, bool? Overwrite = null);
     public record TransferFilesRequest(string SourceServer, string[] Paths, string DestServer, string? DestDir, string Mode);
     public record CreateShareLinkRequest(string Server, string Path, int? ExpiresInDays, string? Password);
-    public record RestoreRecycleRequest(string Server, string[] Paths, string? DestDir);
-    public record EmptyRecycleRequest(string Server);
     public record BulkDownloadRequest(string Server, string[] Paths);
 }

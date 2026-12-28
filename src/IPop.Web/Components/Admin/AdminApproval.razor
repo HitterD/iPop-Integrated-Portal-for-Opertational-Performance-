@@ -40,7 +40,7 @@
         <div class="apv-bulk" role="region" aria-label="Selected people">
             <b>@selected.Count selected</b>
             <AppSelect Label="Slot" Value="@bulkSlot" ValueChanged="OnBulkSlot" Options="@SlotOptions" CssClass="apv-filter" />
-            <div class="apv-bulk-picker"><AppMemberPicker Placeholder="Set to… (type a name)" Value="bulkPerson" ValueChanged="v => bulkPerson = v" /></div>
+            <div class="apv-bulk-picker"><AppMemberPicker AdminMode="true" Placeholder="Set to… (type a name)" Value="bulkPerson" ValueChanged="v => bulkPerson = v" /></div>
             <button type="button" class="btn-sm adm-primary" disabled="@(busy)" @onclick="ApplyBulk">Apply to @selected.Count</button>
             <button type="button" class="btn-sm" @onclick="() => selected.Clear()">Clear</button>
         </div>
@@ -128,8 +128,8 @@
     <div class="proj-modal v6-project-modal adm-modal apv-replace-dialog" role="dialog" aria-modal="true" aria-labelledby="apv-replace-title">
         <h3 id="apv-replace-title">Replace an approver everywhere</h3>
         <p>Use this when someone leaves or moves: every chain that has them gets the new person in the same place.</p>
-        <label class="apv-field"><span>Replace</span><AppMemberPicker Placeholder="Who is leaving (type a name)" Value="replaceFrom" ValueChanged="v => replaceFrom = v" /></label>
-        <label class="apv-field"><span>With</span><AppMemberPicker Placeholder="New approver (leave empty to remove)" Value="replaceTo" ValueChanged="v => replaceTo = v" /></label>
+        <label class="apv-field"><span>Replace</span><AppMemberPicker AdminMode="true" Placeholder="Who is leaving (type a name)" Value="replaceFrom" ValueChanged="v => replaceFrom = v" /></label>
+        <label class="apv-field"><span>With</span><AppMemberPicker AdminMode="true" Placeholder="New approver (leave empty to remove)" Value="replaceTo" ValueChanged="v => replaceTo = v" /></label>
         <div class="apv-actions">
             <button type="button" class="btn-sm" @onclick="() => replaceOpen = false">Cancel</button>
             <button type="button" class="btn-sm adm-primary" disabled="@(replaceFrom is null || busy)" @onclick="ApplyReplace">Replace</button>

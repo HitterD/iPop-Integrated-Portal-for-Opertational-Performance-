@@ -19,8 +19,22 @@
     let restartAttempts = 0;
     let restartTimer = null;
 
-    let inputDeviceId = null;
-    let outputDeviceId = null;
+    // Which microphone/speaker the call uses lives in call-devices.js (shared with group calls and
+    // Meeting Rooms); this file only applies it.
+    // If call-devices.js failed to load the call still works, on the system default devices.
+    const NO_DEVICES = {
+        reset() { }, attach() { }, detach() { }, selected: () => ({ input: null, output: null }),
+        outputSupported: () => typeof HTMLMediaElement !== 'undefined' && 'setSinkId' in HTMLMediaElement.prototype
+    };
+    const devices = () => window.ipopCallDevices || NO_DEVICES;
+    // Camera for 1:1 calls lives in webrtc-video.js; without it the call is audio only, as before.
+    const NO_VIDEO = { onPeer() { }, onRemoteOffer() { }, onNegotiated() { }, onTrack() { }, onEnd() { } };
+    const video = () => window.ipopCallVideo || NO_VIDEO;
+    const pipe = {
+        input: async id => (await switchInput(id)).ok,
+        output: id => switchOutput(id),
+        inputDead: () => { const t = localStream && localStream.getAudioTracks()[0]; return !!t && t.readyState === 'ended'; }
+    };
 
     const analysers = { local: null, remote: null, test: null };
     // The MediaStreamSource feeding each analyser: disconnected when replaced (device switch,
@@ -69,7 +83,9 @@
             secure: !!window.isSecureContext,
             mediaDevices: !!(navigator.mediaDevices && navigator.mediaDevices.getUserMedia),
             webRtc: typeof RTCPeerConnection !== 'undefined',
-            outputSelect: typeof HTMLMediaElement !== 'undefined' && 'setSinkId' in HTMLMediaElement.prototype
+            outputSelect: typeof HTMLMediaElement !== 'undefined' && 'setSinkId' in HTMLMediaElement.prototype,
+            video: video().enabled ? !!video().enabled() : false,   // 1:1 video switched on in this browser (webrtc-video.js flag)
+            share: window.ipopCallShare ? window.ipopCallShare.support() : 'no'   // 'yes' | 'native' (Android app) | 'no'
         };
     }
 
@@ -92,14 +108,15 @@
 
     const insecureMessage = 'Calls need HTTPS: browsers only allow the microphone on https or localhost pages.';
 
-    async function openMic(deviceId) {
+    // strict: a device the user picked must not silently become the default one.
+    async function openMic(deviceId, strict) {
         const base = { echoCancellation: true, noiseSuppression: true, autoGainControl: true };
         const audio = deviceId ? { ...base, deviceId: { exact: deviceId } } : base;
         try {
             return await navigator.mediaDevices.getUserMedia({ audio, video: false });
         } catch (e) {
             // A remembered device may have been unplugged — fall back to the default one.
-            if (deviceId && (e.name === 'OverconstrainedError' || e.name === 'NotFoundError')) {
+            if (!strict && deviceId && (e.name === 'OverconstrainedError' || e.name === 'NotFoundError')) {
                 return await navigator.mediaDevices.getUserMedia({ audio: base, video: false });
             }
             throw e;
@@ -109,23 +126,26 @@
     /// Pre-call check: asks for the microphone before we ring anyone, so a denied
     /// permission is reported to the caller instead of producing a silent call.
     async function prepareMic(deviceId) {
-        if (deviceId !== undefined) inputDeviceId = deviceId || null;
+        // null = a call is being placed: it starts on the system default devices.
+        if (deviceId === null) devices().reset();
         const support = checkSupport();
         if (!support.mediaDevices) {
             return { ok: false, code: support.secure ? 'unsupported' : 'insecure', message: support.secure ? 'This browser doesn\'t support the microphone.' : insecureMessage };
         }
         if (localStream && localStream.getAudioTracks().some(t => t.readyState === 'live')) {
+            devices().attach(pipe);
             return { ok: true };
         }
         try {
             const gen = generation;
-            const stream = await openMic(inputDeviceId);
+            const stream = await openMic(devices().selected().input);
             if (gen !== generation) {
                 // endCall ran while the prompt was open (hung up, or the call ended): release it.
                 stream.getTracks().forEach(t => t.stop());
                 return { ok: false, code: 'ended', message: 'The call ended.' };
             }
             localStream = stream;
+            devices().attach(pipe);
             return { ok: true };
         } catch (e) {
             const err = micErrorMessage(e);
@@ -218,22 +238,14 @@
     }
 
     // ── Devices ──────────────────────────────────────────────────────────────
-
-    async function listDevices() {
-        if (!navigator.mediaDevices || !navigator.mediaDevices.enumerateDevices) return { inputs: [], outputs: [] };
-        const all = await navigator.mediaDevices.enumerateDevices();
-        const map = (kind, fallback) => all
-            .filter(d => d.kind === kind && d.deviceId !== 'communications')
-            .map((d, i) => ({ id: d.deviceId === 'default' ? '' : d.deviceId, label: d.label || `${fallback} ${i + 1}` }));
-        return { inputs: map('audioinput', 'Microphone'), outputs: map('audiooutput', 'Speaker') };
-    }
+    // The picker and the headset hot-swap go through window.ipopCallDevices, which calls these two
+    // through `pipe`. They report failure (never throw) and leave the choice untouched when they fail.
 
     /// Switch microphone mid-call without renegotiating (replaceTrack on the audio sender).
-    async function setInputDevice(deviceId) {
-        inputDeviceId = deviceId || null;
+    async function switchInput(deviceId) {
         if (!localStream && !peerConnection) return { ok: true };
         try {
-            const fresh = await openMic(inputDeviceId);
+            const fresh = await openMic(deviceId || null, true);
             const track = fresh.getAudioTracks()[0];
             const wasMuted = localStream ? !localStream.getAudioTracks().some(t => t.enabled) : false;
             track.enabled = !wasMuted;
@@ -248,18 +260,16 @@
             return { ok: true };
         } catch (e) {
             const err = micErrorMessage(e);
-            reportError(err.message);
+            console.warn('[IPop Calls] microphone switch failed:', err.message);
             return { ok: false, code: err.code, message: err.message };
         }
     }
 
-    async function setOutputDevice(deviceId) {
-        outputDeviceId = deviceId || null;
-        if (remoteAudioEl && remoteAudioEl.setSinkId) {
-            try { await remoteAudioEl.setSinkId(outputDeviceId || ''); }
-            catch (e) { reportError('Couldn\'t select the speaker: ' + e.message); return false; }
-        }
-        return true;
+    async function switchOutput(deviceId) {
+        if (!devices().outputSupported()) return false;
+        if (!remoteAudioEl) return true;   // applied when the other side's audio arrives (ensureRemoteAudio)
+        try { await remoteAudioEl.setSinkId(deviceId || ''); return true; }
+        catch (e) { console.warn('[IPop Calls] speaker switch failed:', e && e.message); return false; }
     }
 
     // ── Device test (no call needed) ─────────────────────────────────────────
@@ -349,7 +359,8 @@
         remoteAudioEl.srcObject = stream;
         remoteAudioEl.volume = 1.0;
         remoteAudioEl.muted = false;
-        if (outputDeviceId && remoteAudioEl.setSinkId) remoteAudioEl.setSinkId(outputDeviceId).catch(() => { });
+        // Always set it: the element outlives the call, so without this the speaker of the last call sticks.
+        if (remoteAudioEl.setSinkId) remoteAudioEl.setSinkId(devices().selected().output || '').catch(() => { });
 
         const playPromise = remoteAudioEl.play();
         if (playPromise !== undefined) {
@@ -387,10 +398,39 @@
         }, CONNECT_TIMEOUT_MS);
     }
 
+    // Every offer carries an id ("n") and its answer says which offer it answers ("re"). An answer to an older offer (a
+    // resent copy answered twice, an offer of a connection that is gone) is dropped quietly instead of hitting the newer
+    // offer ("The order of m-lines in answer doesn't match"). Older clients ignore both fields; their answers must at least
+    // have our offer's m-line count.
+    let offerId = null;
+    const mLines = sdp => ((sdp || '').match(/^m=/gm) || []).length;
+    const offerJson = d => JSON.stringify({ type: d.type, sdp: d.sdp, n: offerId });
+    function staleAnswer(desc) {
+        const mine = peerConnection.localDescription;
+        return desc.re ? desc.re !== offerId : mLines(desc.sdp) !== mLines(mine && mine.sdp);
+    }
+
     async function sendOffer(options) {
         const offer = await peerConnection.createOffer(options);
         await peerConnection.setLocalDescription(offer);
-        notify('OnOfferGenerated', currentCallId, JSON.stringify(offer));
+        offerId = Math.random().toString(36).slice(2, 10);
+        notify('OnOfferGenerated', currentCallId, offerJson(offer));
+    }
+
+    /// Both sides came back at once and the other side may have missed our offer (it was still loading): the same offer
+    /// again on the same connection. An answer to either copy fits; a copy that arrives twice is just answered twice.
+    async function resendOffer(callId) {
+        if (initPromise) await initPromise;
+        if (!peerConnection || currentCallId !== callId || peerConnection.signalingState !== 'have-local-offer') return false;
+        notify('OnOfferGenerated', callId, offerJson(peerConnection.localDescription));
+        return true;
+    }
+
+    /// webrtc-video.js added its video slots (the answerer can do video): one more offer on the same connection.
+    function offerVideo(pc) {
+        if (pc !== peerConnection || pc.signalingState !== 'stable') return false;
+        sendOffer().catch(e => console.warn('[IPop WebRTC] video offer failed:', e));
+        return true;
     }
 
     function clearRestartTimer() {
@@ -482,6 +522,7 @@
 
                 const mic = await prepareMic();
                 if (gen !== generation) return { success: false, error: 'ended' };   // hung up meanwhile
+                devices().attach(pipe);   // listen-only calls too: the speaker can still change
                 if (!mic.ok) {
                     // Keep the call alive in listen-only mode; tell the user why they can't be heard.
                     reportError(mic.message + ' (You can still listen.)');
@@ -493,6 +534,7 @@
 
                 if (peerConnection) { peerConnection.close(); peerConnection = null; }
                 peerConnection = new RTCPeerConnection(rtcConfig);
+                offerId = null;
 
                 if (localStream) {
                     localStream.getAudioTracks().forEach(track => peerConnection.addTrack(track, localStream));
@@ -500,7 +542,9 @@
                     peerConnection.addTransceiver('audio', { direction: 'recvonly' });
                 }
 
+                video().onPeer(peerConnection, callId, isCaller, notify, offerVideo);
                 peerConnection.ontrack = (event) => {
+                    if (event.track && event.track.kind === 'video') { video().onTrack(event, peerConnection); return; }
                     const stream = (event.streams && event.streams[0]) ? event.streams[0] : new MediaStream([event.track]);
                     ensureRemoteAudio(stream);
                     attachMeter(stream, 'remote');
@@ -514,7 +558,7 @@
 
                 armConnectTimer();
                 startStats();
-                if (isCaller) await sendOffer({ offerToReceiveAudio: true, offerToReceiveVideo: false });
+                if (isCaller) await sendOffer({ offerToReceiveAudio: true });   // video: the transceivers onPeer added
                 return { success: true };
             } catch (err) {
                 const msg = err.message || 'Couldn\'t start audio.';
@@ -532,8 +576,12 @@
         }
     }
 
-    async function handleSignal(callId, type, payload) {
+    /// polite (offers only): .NET's tie-break when two offers cross (CallState.Glare.cs). false = keep ours and drop theirs
+    /// (the other side answers ours); true or null (no tab id) = drop ours and answer theirs.
+    async function handleSignal(callId, type, payload, polite) {
         try {
+            // Only SDP and ICE here: any other signal (a newer client's "media") must never start a peer connection.
+            if (type !== 'offer' && type !== 'answer' && type !== 'candidate') return;
             if (!peerConnection && !initPromise) {
                 if (type === 'candidate') {
                     candidateQueue.push(JSON.parse(payload));
@@ -546,21 +594,39 @@
             if (!peerConnection || callId !== currentCallId) return;
 
             if (type === 'offer') {
-                // Both sides restarted ICE at once: roll ours back and take theirs.
+                // Both sides offered at once (both came back from a reload, two ICE restarts). Only one side may roll back:
+                // when both did, each dropped the other's answer and the call hung on "Connecting audio…".
                 if (peerConnection.signalingState === 'have-local-offer') {
-                    try { await peerConnection.setLocalDescription({ type: 'rollback' }); } catch { }
+                    if (polite === false) return;
+                    if (peerConnection.currentRemoteDescription) {
+                        try { await peerConnection.setLocalDescription({ type: 'rollback' }); } catch { }
+                    } else {
+                        // Our offer was this connection's first: answer theirs on a fresh connection, as the callee (video
+                        // then waits for our "cap"). Chromium gathered no ICE candidates for an answer after rolling back
+                        // a first offer, so a rolled-back connection never connected. Their queued candidates stay (same call).
+                        try { peerConnection.close(); } catch { }
+                        peerConnection = null;
+                        await initCall(callId, false, dotNetRef);
+                        if (!peerConnection || callId !== currentCallId) return;
+                    }
                 }
-                await peerConnection.setRemoteDescription(new RTCSessionDescription(JSON.parse(payload)));
+                const desc = JSON.parse(payload);
+                await peerConnection.setRemoteDescription(new RTCSessionDescription({ type: desc.type, sdp: desc.sdp }));
                 await drainCandidateQueue();
+                await video().onRemoteOffer(peerConnection);
                 const answer = await peerConnection.createAnswer();
                 await peerConnection.setLocalDescription(answer);
-                notify('OnAnswerGenerated', callId, JSON.stringify(answer));
+                notify('OnAnswerGenerated', callId, JSON.stringify(desc.n ? { type: answer.type, sdp: answer.sdp, re: desc.n } : answer));
+                video().onNegotiated(peerConnection);
             } else if (type === 'answer') {
                 // Only an answer to our own pending offer applies; a late or duplicate
                 // answer (already "stable") is harmless and must not surface as an error.
                 if (peerConnection.signalingState !== 'have-local-offer') return;
-                await peerConnection.setRemoteDescription(new RTCSessionDescription(JSON.parse(payload)));
+                const desc = JSON.parse(payload);
+                if (staleAnswer(desc)) { console.debug('[IPop WebRTC] answer to an older offer dropped'); return; }
+                await peerConnection.setRemoteDescription(new RTCSessionDescription({ type: desc.type, sdp: desc.sdp }));
                 await drainCandidateQueue();
+                video().onNegotiated(peerConnection);
             } else if (type === 'candidate') {
                 const candidate = JSON.parse(payload);
                 if (peerConnection.remoteDescription && peerConnection.remoteDescription.type) {
@@ -571,7 +637,9 @@
             }
         } catch (err) {
             console.error('[IPop WebRTC] Error handling signal:', type, err);
-            reportError(`Couldn't process the call signal (${type}): ${err.message}`);
+            // A late answer or candidate of a connection that moved on is not the person's problem: the connect timer
+            // still says so if the call really does not connect. A broken offer stays visible.
+            if (type === 'offer') reportError(`Couldn't process the call signal (${type}): ${err.message}`);
         }
     }
 
@@ -579,7 +647,8 @@
         if (localStream) localStream.getAudioTracks().forEach(track => { track.enabled = !isMuted; });
     }
 
-    function endCall() {
+    /// keep = true while the same call carries on (media rebuilt, call upgraded to a group call).
+    function endCall(keep) {
         generation++;
         stopAudioTones();
         clearConnectTimer();
@@ -597,6 +666,8 @@
         levels.remote = 0;
         document.querySelectorAll('.avatar-local-speaker, .avatar-remote-speaker').forEach(el => el.classList.remove('speaking'));
         currentCallId = null;
+        video().onEnd(!!keep);
+        devices().detach(pipe, !!keep);
     }
 
     // ── Link quality (getStats every 5 s) ────────────────────────────────────
@@ -644,28 +715,6 @@
         return 'good';
     }
 
-    // ── Headset plugged / unplugged mid-call ─────────────────────────────────
-    // The mic in use disappeared (USB headset pulled): fall back to the default microphone
-    // without renegotiating (replaceTrack), and tell the user once.
-    async function onDeviceChange() {
-        if (!peerConnection || !localStream) return;
-        const track = localStream.getAudioTracks()[0];
-        const ended = !track || track.readyState === 'ended';
-        let present = true;
-        if (inputDeviceId) {
-            try {
-                const all = await navigator.mediaDevices.enumerateDevices();
-                present = all.some(d => d.kind === 'audioinput' && d.deviceId === inputDeviceId);
-            } catch { }
-        }
-        if (!ended && present) return;
-        const r = await setInputDevice(present ? inputDeviceId : '');
-        if (r.ok) notify('OnDeviceFallback', present ? 'restarted' : 'unplugged');
-    }
-    if (navigator.mediaDevices && navigator.mediaDevices.addEventListener) {
-        navigator.mediaDevices.addEventListener('devicechange', () => { onDeviceChange().catch(() => { }); });
-    }
-
     /// "Reconnect audio" after a failure: fresh ICE over the same peer connection, attempts reset.
     function reconnect() {
         if (!peerConnection) return false;
@@ -696,12 +745,10 @@
         initCall,
         handleSignal,
         resetPeer,
+        resendOffer,
         setMute,
         endCall,
         getLevels,
-        listDevices,
-        setInputDevice,
-        setOutputDevice,
         startMicTest,
         stopMicTest,
         playTestTone

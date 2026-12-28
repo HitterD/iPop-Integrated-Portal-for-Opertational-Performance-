@@ -11,6 +11,7 @@
   <ItemGroup>
     <PackageReference Include="bunit" Version="2.9.0" />
     <PackageReference Include="FsCheck.Xunit" Version="3.4.0" />
+    <PackageReference Include="Microsoft.Extensions.TimeProvider.Testing" Version="10.1.0" />
     <PackageReference Include="Microsoft.NET.Test.Sdk" Version="18.0.1" />
     <PackageReference Include="xunit" Version="2.9.3" />
     <PackageReference Include="xunit.runner.visualstudio" Version="3.1.5" />
@@ -31,9 +32,19 @@
     <Compile Include="..\..\src\IPop.Notifier\Core\IPopAppLauncher.cs" Link="Notifier\IPopAppLauncher.cs" />
     <Compile Include="..\..\src\IPop.Notifier\Core\StartupPlan.cs" Link="Notifier\StartupPlan.cs" />
     <Compile Include="..\..\src\IPop.Notifier\Core\TicketLinks.cs" Link="Notifier\TicketLinks.cs" />
+    <Compile Include="..\..\src\IPop.Notifier\Core\ChatReadEvent.cs" Link="Notifier\ChatReadEvent.cs" />
+    <Compile Include="..\..\src\IPop.Notifier\Core\ChatStack.cs" Link="Notifier\ChatStack.cs" />
+    <Compile Include="..\..\src\IPop.Notifier\Core\CatchUpPoint.cs" Link="Notifier\CatchUpPoint.cs" />
+    <Compile Include="..\..\src\IPop.Notifier\Core\PopupSync.cs" Link="Notifier\PopupSync.cs" />
+    <Compile Include="..\..\src\IPop.Notifier\Core\QuietRules.cs" Link="Notifier\QuietRules.cs" />
+    <Compile Include="..\..\src\IPop.Notifier\Core\ReconnectDelay.cs" Link="Notifier\ReconnectDelay.cs" />
+    <Compile Include="..\..\src\IPop.Notifier\Core\PopupPolicy.cs" Link="Notifier\PopupPolicy.cs" />
+    <Compile Include="..\..\src\IPop.Notifier\Core\DigestText.cs" Link="Notifier\DigestText.cs" />
+    <Compile Include="..\..\src\IPop.Notifier\Core\TokenUser.cs" Link="Notifier\TokenUser.cs" />
     <Compile Include="..\..\src\IPop.Notifier\Remote\RemotePermissions.cs" Link="Notifier\RemotePermissions.cs" />
     <Compile Include="..\..\src\IPop.Notifier\Remote\IncomingFiles.cs" Link="Notifier\IncomingFiles.cs" />
     <Compile Include="..\..\src\IPop.Notifier\Remote\RemoteRejoin.cs" Link="Notifier\RemoteRejoin.cs" />
+    <Compile Include="..\..\src\IPop.Notifier\Remote\MonitorSwitch.cs" Link="Notifier\MonitorSwitch.cs" />
   </ItemGroup>
 
 </Project>

@@ -24,7 +24,8 @@ public record TicketModuleDto(
     IReadOnlyList<string> Categories,
     string? DefaultCategory,
     IReadOnlyList<string> Priorities,
-    bool SupportsHardwareInstallation);
+    bool SupportsHardwareInstallation,
+    IReadOnlyDictionary<string, string>? CategoryDescriptions = null);   // helper text per category, when iDesk sends it
 
 public record TicketPersonDto(string Name);
 
@@ -101,6 +102,26 @@ public record IdeskTicketPreviewDto(
     string? AssigneeName,
     IReadOnlyList<TicketMessageDto> Messages,
     bool MessagesUnavailable = false);
+
+/// Notifier reading pane (BIGIS 71 v5): the facts of one ticket plus its latest public comment. Unit = the reporter's
+/// department in iPop; LastComment null when there is none or iDesk's chat could not be read (CommentsUnavailable).
+public record IdeskTicketDetailDto(
+    string Id,
+    string? TicketNumber,
+    string Title,
+    string Status,
+    string Priority,
+    DateTime? SlaDue,
+    string? Category,
+    string? Module,
+    string? Unit,
+    string? ReporterName,
+    DateTime CreatedAt,
+    string? Description,
+    string? AssigneeName,
+    TicketMessageDto? LastComment,
+    string? Url,
+    bool CommentsUnavailable = false);
 
 public record TicketListDto(
     IReadOnlyList<TicketListItemDto> Tickets,

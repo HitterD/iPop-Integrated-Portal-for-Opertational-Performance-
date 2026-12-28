@@ -12,6 +12,7 @@ public class MeetingRoomEndpointTests
     [Theory]
     [InlineData("unknown_room", 404)]
     [InlineData("room_full", 409)]
+    [InlineData("not_invited", 403)]
     [InlineData("media_unavailable", 503)]
     public void Join_errors_map_to_status(string code, int status) =>
         Assert.Equal(status, Status(MeetingRoomEndpoints.JoinResponse(new(null, code, ["kalosi"]))));

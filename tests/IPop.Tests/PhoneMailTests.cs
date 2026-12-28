@@ -69,7 +69,7 @@ public class PhoneMailTests
         Assert.Equal("HC", label);
         cut.Find(".m-mail-lbls-h button[aria-label='New label']").Click();
         foreach (var b in cut.FindAll(".m-mail-more .ph-row")) b.Click();
-        Assert.Equal(["labels", "rules", "signature"], settings);
+        Assert.Equal(["labels", "rules", ""], settings);   // "" = the settings home list
         cut.Find(".ph-sheet-trail button").Click();
         Assert.Equal(1, closed);
     }

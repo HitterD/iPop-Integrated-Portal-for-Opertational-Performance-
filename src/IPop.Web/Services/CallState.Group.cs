@@ -15,9 +15,6 @@ namespace IPop.Web.Services;
 public partial class CallState
 {
     private Guid? _groupMediaCallId;
-    private string? _groupInputDeviceId;
-    /// The microphone picked in a call (device picker); meeting rooms open the same one.
-    public string? InputDeviceId => _groupInputDeviceId;
     private readonly SemaphoreSlim _groupGate = new(1, 1);
     private CancellationTokenSource? _groupRingCts;
 
@@ -27,6 +24,30 @@ public partial class CallState
     /// The current call runs on LiveKit with group semantics: a chat-group call or an ad-hoc
     /// call (a 1:1 someone added a person to).
     public bool IsGroup => CallKind.IsLiveKit(Current?.Kind);
+
+    /// The call the native Android app is in call mode for (window.ipopNative: call audio route, "on a call"
+    /// notification, volume keys on the call stream). One callStarted per call: an upgrade 1:1 -> LiveKit or a
+    /// rejoin of the same call keeps it; callEnded clears it.
+    private Guid? _nativeCallId;
+
+    /// The call's media is really up: tell the native app once per call (no-op in a browser).
+    private async Task NativeCallStartedAsync(CallRoomDto room, string name)
+    {
+        if (_nativeCallId == room.Id) return;
+        _nativeCallId = room.Id;
+        try { await _js.InvokeVoidAsync("ipopNative.callStarted", name); } catch (JSException) { }
+    }
+
+    /// After the media is closed. Always sent (a reloaded page may not know the app is still in call mode); the
+    /// callers run only when no other call is live, and a Meeting Room never overlaps a call (MediaStarting).
+    private async Task NativeCallEndedAsync()
+    {
+        _nativeCallId = null;
+        try { await _js.InvokeVoidAsync("ipopNative.callEnded"); } catch (JSException) { }
+    }
+
+    private static string GroupCallName(CallRoomDto room) =>
+        room.Title is { Length: > 0 } t ? t : room.Kind == CallKind.AdHoc ? "Call" : "Group call";
 
     /// An ad-hoc multi-party call (no chat group behind it).
     public bool IsAdHoc => Current?.Kind == CallKind.AdHoc;
@@ -39,7 +60,7 @@ public partial class CallState
     private string AdHocName(CallRoomDto room)
     {
         var names = room.Participants
-            .Where(p => p.Nik != _auth.Me?.Nik && p.Status is CallParticipantStatus.Accepted or CallParticipantStatus.Invited)
+            .Where(p => !IsMe(p) && p.Status is CallParticipantStatus.Accepted or CallParticipantStatus.Invited)
             .Select(p => FirstNameOf(p.Name)).ToList();
         if (names.Count == 0) return "Call";
         var shown = string.Join(", ", names.Take(2));
@@ -77,12 +98,13 @@ public partial class CallState
 
     /// "Add person": ring a directory user into the current call. Null on success, else the error
     /// to show. Adding to a 1:1 call switches it to LiveKit (the response carries my token).
-    public async Task<string?> InviteAsync(string nik)
+    /// key: the person's user id (a NIK still works for an older caller); it travels as "nik" for contract compatibility.
+    public async Task<string?> InviteAsync(string key)
     {
         if (Current is not { } room || IsMeeting) return "There is no call to add people to.";
         try
         {
-            using var res = await _auth.SendAsync(HttpMethod.Post, $"/api/calls/{room.Id}/invite", new { nik });
+            using var res = await _auth.SendAsync(HttpMethod.Post, $"/api/calls/{room.Id}/invite", new { nik = key });
             if (!res.IsSuccessStatusCode)
             {
                 try
@@ -118,13 +140,14 @@ public partial class CallState
     private async Task UpgradeToLiveKitCoreAsync(CallRoomDto room)
     {
         var wasMuted = ActiveMe?.IsMuted == true;
+        await StopVideoForGroupAsync(room.Id);   // group calls are audio only: the camera closes, the screen says why
         Current = room;
         _webRtcActiveCallId = null;
         _peerConnection = null;
         _peerCallId = null;
         WebRtcState = "connecting";
         StateChanged?.Invoke();
-        try { await _js.InvokeVoidAsync("ipopAudio.endCall"); } catch (JSException) { }
+        try { await _js.InvokeVoidAsync("ipopAudio.endCall", true); } catch (JSException) { }   // same call: keep the devices
 
         var joined = room;
         if (string.IsNullOrEmpty(room.LiveKitToken))
@@ -141,6 +164,7 @@ public partial class CallState
         {
             WebRtcState = "failed";
             LastError = "Could not switch the call to multi-party audio.";
+            await NativeCallEndedAsync();   // the P2P media is already closed
             StateChanged?.Invoke();
             return;
         }
@@ -149,15 +173,20 @@ public partial class CallState
         _selfRef ??= DotNetObjectReference.Create(this);
         try
         {
-            var ok = await _js.InvokeAsync<bool>("ipopGroupCall.join", joined.LiveKitUrl, joined.LiveKitToken, _selfRef, _groupInputDeviceId);
-            if (!ok) WebRtcState = "failed";
-            else if (wasMuted) await _js.InvokeVoidAsync("ipopGroupCall.setMuted", true);
+            var ok = await _js.InvokeAsync<bool>("ipopGroupCall.join", joined.LiveKitUrl, joined.LiveKitToken, _selfRef);
+            if (!ok) { WebRtcState = "failed"; await NativeCallEndedAsync(); }
+            else
+            {
+                await NativeCallStartedAsync(room, GroupCallName(room));   // same call id as the 1:1: no second callStarted
+                if (wasMuted) await _js.InvokeVoidAsync("ipopGroupCall.setMuted", true);
+            }
             StartHeartbeat(room.Id);
         }
         catch (JSException ex)
         {
             WebRtcState = "failed";
             LastError = "Could not switch the call to multi-party audio: " + ex.Message;
+            await NativeCallEndedAsync();
         }
         StateChanged?.Invoke();
     }
@@ -169,7 +198,7 @@ public partial class CallState
         if (!await _groupGate.WaitAsync(0)) return;
         try
         {
-            var wasMuted = room.Participants.FirstOrDefault(p => p.Nik == _auth.Me?.Nik)?.IsMuted == true;
+            var wasMuted = room.Participants.FirstOrDefault(IsMe)?.IsMuted == true;
             Current = room;
             LastError = null;
             LastEndReason = null;
@@ -186,13 +215,14 @@ public partial class CallState
             TrackGroupCall(joined);
             _groupMediaCallId = joined.Id;
             _selfRef ??= DotNetObjectReference.Create(this);
-            var ok = await _js.InvokeAsync<bool>("ipopGroupCall.join", joined.LiveKitUrl, joined.LiveKitToken, _selfRef, _groupInputDeviceId);
+            var ok = await _js.InvokeAsync<bool>("ipopGroupCall.join", joined.LiveKitUrl, joined.LiveKitToken, _selfRef);
             StartHeartbeat(joined.Id);
-            if (!ok) WebRtcState = "failed";
-            else if (wasMuted)
+            if (!ok) WebRtcState = "failed";   // still in the call (retries / Leave end it): call mode stays
+            else await NativeCallStartedAsync(joined, GroupCallName(joined));   // no-op unless the page was reloaded
+            if (ok && wasMuted)
             {
                 await _js.InvokeVoidAsync("ipopGroupCall.setMuted", true);
-                if (joined.Participants.FirstOrDefault(p => p.Nik == _auth.Me?.Nik)?.IsMuted != true)
+                if (joined.Participants.FirstOrDefault(IsMe)?.IsMuted != true)
                     await SignalAsync(joined.Id, "update", muted: true);
             }
         }
@@ -212,7 +242,7 @@ public partial class CallState
     public bool IsInGroupCall =>
         IsGroup && HasLiveCall && ActiveMe?.Status == CallParticipantStatus.Accepted;
 
-    /// LiveKit participants keyed by identity (NIK): speaking / muted / level.
+    /// LiveKit participants keyed by identity (the user id; see MediaKey): speaking / muted / level.
     public IReadOnlyDictionary<string, GroupMediaParticipant> GroupMedia => _groupMedia;
     private Dictionary<string, GroupMediaParticipant> _groupMedia = [];
 
@@ -297,8 +327,9 @@ public partial class CallState
                 _selfRef ??= DotNetObjectReference.Create(this);
                 WebRtcState = "connecting";
                 StateChanged?.Invoke();
-                var ok = await _js.InvokeAsync<bool>("ipopGroupCall.join", room.LiveKitUrl, room.LiveKitToken, _selfRef, _groupInputDeviceId);
+                var ok = await _js.InvokeAsync<bool>("ipopGroupCall.join", room.LiveKitUrl, room.LiveKitToken, _selfRef);
                 if (!ok) WebRtcState = "failed";
+                else await NativeCallStartedAsync(room, GroupCallName(room));
                 StartHeartbeat(room.Id);
             }
             else
@@ -338,6 +369,7 @@ public partial class CallState
         if (IsMeeting) return await LeaveMeetingAsync();
         var room = Current!;
         await LeaveGroupMediaAsync();
+        await NativeCallEndedAsync();   // media closed first, like HandleCallEndedAsync
         StopHeartbeat();
         Current = null;
         WebRtcState = null;
@@ -378,8 +410,7 @@ public partial class CallState
     private async Task HandleGroupRoomAsync(CallRoomDto room)
     {
         TrackGroupCall(room);
-        var myNik = _auth.Me?.Nik;
-        var me = room.Participants.FirstOrDefault(p => p.Nik == myNik);
+        var me = room.Participants.FirstOrDefault(IsMe);
         var live = room.Status is CallStatus.Ringing or CallStatus.Active;
 
         if (Current?.Id == room.Id)
@@ -434,7 +465,7 @@ public partial class CallState
         _groupRingCts = new CancellationTokenSource();
         var token = _groupRingCts.Token;
         var left = TimeSpan.FromSeconds(RingTimeoutSeconds)
-            - (DateTime.UtcNow - RingStart(room, room.Participants.FirstOrDefault(p => p.Nik == _auth.Me?.Nik)));
+            - (DateTime.UtcNow - RingStart(room, room.Participants.FirstOrDefault(IsMe)));
         if (left < TimeSpan.Zero) left = TimeSpan.Zero;
         _ = Task.Delay(left, token).ContinueWith(async t =>
         {
@@ -470,6 +501,8 @@ public partial class CallState
             _ = RetryGroupMediaAsync(room.Id);
             return;
         }
+        // A meeting does not reconnect: the room was closed or I was removed, so the media is gone.
+        if (state == "disconnected" && IsMeeting && _nativeCallId == Current!.Id) _ = NativeCallEndedAsync();
         WebRtcState = state switch { "disconnected" => "failed", _ => state };
         if (state == "connected") LastError = null;
         if (state == "disconnected") LastError = "Disconnected from the group call media server.";
@@ -527,5 +560,5 @@ public partial class CallState
     }
 }
 
-/// One LiveKit participant as reported by livekit-call.js (identity = NIK).
+/// One LiveKit participant as reported by livekit-call.js (identity = the user id; a NIK in a scheduled meeting until its server sends ids).
 public record GroupMediaParticipant(string Identity, string Name, bool IsLocal, bool Speaking, bool Muted, double Level);

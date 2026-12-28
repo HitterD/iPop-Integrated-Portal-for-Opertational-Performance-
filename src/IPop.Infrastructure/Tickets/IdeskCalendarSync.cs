@@ -4,6 +4,8 @@ using IPop.Application.Notifications;
 using IPop.Application.Realtime;
 using IPop.Application.Tickets;
 using IPop.Core.Entities;
+using IPop.Infrastructure.Meetings;
+using IPop.Infrastructure.Notifications;
 using IPop.Infrastructure.Persistence;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
@@ -27,6 +29,7 @@ public sealed class IdeskCalendarSync(
     public static readonly TimeSpan DefaultVisitLength = TimeSpan.FromHours(1);
     /// iDesk books in WIB (UTC+7, no DST).
     private static readonly TimeSpan Wib = TimeSpan.FromHours(7);
+    private const string RetiredKey = "-moved-";
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
     private readonly ILogger _log = logger ?? NullLogger<IdeskCalendarSync>.Instance;
 
@@ -62,6 +65,7 @@ public sealed class IdeskCalendarSync(
         var moved = new List<Guid>();
         var dropped = rows.Where(r => !owners.Contains(r.OwnerId)).ToList();
         db.CalendarEvents.RemoveRange(dropped);
+        await CalendarNotifications.StageZoomRemovedAsync(db, b.BookingId, dropped, ct);
         foreach (var owner in owners)
         {
             var row = rows.FirstOrDefault(r => r.OwnerId == owner);
@@ -77,16 +81,16 @@ public sealed class IdeskCalendarSync(
             }
             FillBooking(row, b, people);
         }
-        await db.SaveChangesAsync(ct);
+        await TargetNotifications.SaveSkippingDeletedAsync(db, ct);
 
         var when = Local(b.Start);
         var url = (Guid owner) => $"/calendar?date={when:yyyy-MM-dd}";
         var booker = people.FirstOrDefault(p => p.Booker)?.Name ?? "Someone";
         await PublishAsync("calendar.idesk_zoom_invited", $"{booker} invited you to a Zoom meeting",
-            $"{b.Title} · {when:ddd d MMM, HH:mm}. Added to your calendar.", invited, url(Guid.Empty), ct);
+            $"{b.Title} · {when:ddd d MMM, HH:mm}. Added to your calendar.", invited, url(Guid.Empty), ct, b.BookingId);
         if (isUpdate)
             await PublishAsync("calendar.idesk_zoom_moved", "Zoom meeting moved",
-                $"{b.Title} · now {when:ddd d MMM, HH:mm}.", moved, url(Guid.Empty), ct);
+                $"{b.Title} · now {when:ddd d MMM, HH:mm}.", moved, url(Guid.Empty), ct, b.BookingId);
         await DroppedAsync(dropped, bookerId, ct);
         await ChangedAsync(owners.Concat(dropped.Select(d => d.OwnerId)), ct);
     }
@@ -99,7 +103,8 @@ public sealed class IdeskCalendarSync(
         if (rows.Count == 0) return;
         var bookerId = People(rows[0].ExternalPeople).FirstOrDefault(p => p.Booker)?.UserId;
         db.CalendarEvents.RemoveRange(rows);
-        await db.SaveChangesAsync(ct);
+        await CalendarNotifications.StageZoomCancelledAsync(db, bookingId, rows, ct);
+        await TargetNotifications.SaveSkippingDeletedAsync(db, ct);
         await DroppedAsync(rows, bookerId, ct);
         await ChangedAsync(rows.Select(r => r.OwnerId), ct);
     }
@@ -120,6 +125,8 @@ public sealed class IdeskCalendarSync(
         var changed = false;
         foreach (var gone in held.Where(h => !listed.ContainsKey(h.ExternalId!)))
         {
+            // Dropped from it or cancelled: iDesk does not say which, so only this person's copies go.
+            await CalendarNotifications.StageZoomRemovedAsync(db, gone.ExternalId!, [gone], ct);
             db.CalendarEvents.Remove(gone); changed = true;
         }
         foreach (var b in listed.Values)
@@ -133,15 +140,16 @@ public sealed class IdeskCalendarSync(
             changed |= before != (row.Title, row.StartAt, row.EndAt, row.Link, row.Notes, row.ExternalPeople);
         }
         if (!changed) return true;
-        await db.SaveChangesAsync(ct);
+        await TargetNotifications.SaveSkippingDeletedAsync(db, ct);
         await ChangedAsync([userId], ct);
         return true;
     }
 
     // ── ICT visits ───────────────────────────────────────────────────────
 
-    /// Keeps the requester's visit entry in line with the ticket (call before saving the ticket).
-    /// A cancelled or removed ticket loses it; a closed one keeps it as history.
+    /// Keeps the requester's visit entry in line with the ticket (call before saving the ticket, with
+    /// TargetNotifications.SaveSkippingDeletedAsync). A cancelled or removed ticket loses it and its reminder
+    /// reads "Message deleted"; a resolved or closed one keeps both as history and is reminded no more.
     public async Task<bool> SyncVisitAsync(Ticket ticket, CancellationToken ct = default)
     {
         var key = ticket.IdeskTicketId ?? ticket.Id.ToString();
@@ -152,15 +160,21 @@ public sealed class IdeskCalendarSync(
         {
             if (row is null) return false;
             db.CalendarEvents.Remove(row);
+            await CalendarNotifications.StageEventDeletedAsync(db, row.Id, row.OwnerId, ct);
             return true;
         }
         if (row is null) db.CalendarEvents.Add(row = NewRow(ticket.UserId, CalendarSources.IdeskVisit, key));
+        else if (row.StartAt != visit.Value.Start) await RetractRemindersAsync(row.Id, ct);
         var before = (row.Title, row.StartAt, row.EndAt, row.Notes, row.ExternalUrl, row.ExternalId);
         row.ExternalId = key;
-        row.Title = Trim(string.IsNullOrWhiteSpace(ticket.HardwareType) ? "ICT visit" : $"{Humanize(ticket.HardwareType)} installation", 300);
+        // Every slot is still the requester's wish: iDesk has no point yet where ICT confirms one.
+        row.Title = Trim((string.IsNullOrWhiteSpace(ticket.HardwareType) ? "ICT visit" : $"{Humanize(ticket.HardwareType)} installation")
+            + " (requested time)", 300);
         if (row.StartAt != visit.Value.Start) row.ReminderSentAt = null;
         row.StartAt = visit.Value.Start;
         row.EndAt = visit.Value.End;
+        // A finished job keeps its entry but is not reminded; reopening brings the reminder back.
+        row.ReminderMinutes = ticket.Status is TicketStatus.Resolved or TicketStatus.Closed ? null : DefaultReminderMinutes;
         row.Location = "ICT visit";
         row.Notes = Trim(string.Join("\n", new[]
         {
@@ -169,6 +183,17 @@ public sealed class IdeskCalendarSync(
         }.OfType<string>()), 4000);
         row.ExternalUrl = $"/tickets/{ticket.Id}";
         return before != (row.Title, row.StartAt, row.EndAt, row.Notes, row.ExternalUrl, row.ExternalId);
+    }
+
+    /// The visit moved: reminders of the old time read "Message deleted". Their keys are retired too, or a visit
+    /// moved back to an earlier time would be taken for already reminded (MeetingReminderWorker keys by start time).
+    private async Task RetractRemindersAsync(Guid eventId, CancellationToken ct)
+    {
+        var source = $"event-reminder-{eventId:N}";
+        await NotificationCleanup.StageMessageDeletedAsync(db, CalendarNotifications.ClientSlug, source, ct);
+        var prefix = $"{CalendarNotifications.ClientSlug}-{source}-";
+        foreach (var r in db.NotificationRequests.Local.Where(r => r.IdempotencyKey.StartsWith(prefix) && !r.IdempotencyKey.Contains(RetiredKey)))
+            r.IdempotencyKey += $"{RetiredKey}{Guid.NewGuid():N}"[..(RetiredKey.Length + 8)];
     }
 
     /// iDesk's visit, else the slot picked in iPop (date + "HH:mm", one hour, WIB) until iDesk reports one.
@@ -237,13 +262,15 @@ public sealed class IdeskCalendarSync(
         }
     }
 
-    private async Task PublishAsync(string eventType, string title, string message, IReadOnlyList<Guid> users, string url, CancellationToken ct)
+    private async Task PublishAsync(string eventType, string title, string message, IReadOnlyList<Guid> users, string url, CancellationToken ct,
+        string? bookingId = null)
     {
         if (notify is null || users.Count == 0) return;
         try
         {
             await notify.PublishInternalAsync("meetings", eventType, title, message,
-                new NotificationTarget(UserIds: users.ToList()), "normal", url, ct);
+                new NotificationTarget(UserIds: users.ToList()), actorUserId: null,
+                idempotencyKey: bookingId is null ? null : CalendarNotifications.ZoomKey(bookingId), "normal", url, ct);
         }
         catch (Exception ex) { _log.LogWarning(ex, "iDesk calendar notification {Event} failed", eventType); }
     }

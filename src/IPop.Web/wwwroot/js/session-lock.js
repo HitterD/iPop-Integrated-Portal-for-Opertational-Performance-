@@ -88,7 +88,7 @@ window.ipopSession = {
         // and the fresh tab closes itself — ten messages must not leave ten iPop tabs behind.
         if (this._state !== "active" || !m.url || !m.from) return;
         this._ch.postMessage({ type: "handoff-ok", from: this._id, to: m.from });
-        this.openHere(window.ipopOpenTarget ? ipopOpenTarget(m.url) : m.url);
+        this.openHere(m.url);
         return;
     }
   },
@@ -97,6 +97,7 @@ window.ipopSession = {
   /// marks its title "● New in iPop · …": the Notifier looks for that mark to select this exact tab and bring its
   /// window to the front, and a person sees it on the tab strip. The mark goes when the tab is looked at.
   openHere(url) {
+    url = ipopOpenTarget(url);
     try { window.focus(); } catch { }
     try { Blazor.navigateTo(url); } catch { location.href = url; }
     this._mark();

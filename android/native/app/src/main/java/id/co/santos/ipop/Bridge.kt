@@ -12,6 +12,27 @@ class Bridge(private val a: MainActivity) {
 
     @JavascriptInterface fun getAppVersion(): String = if (allowed()) BuildConfig.VERSION_NAME else ""
 
+    /**
+     * 2.2.0+: this app supports 1:1 video calls (camera service type, isMetered). The page switches 1:1 video on for
+     * the app with it (webrtc-video.js); an older app has no such method, so the page keeps video off there.
+     */
+    @JavascriptInterface fun supportsVideo(): Boolean = allowed()
+
+    /** The page's 1:1 camera is on: the ongoing-call service gets the camera type (kept when the app goes to the back). */
+    @JavascriptInterface fun cameraStarted() {
+        if (!allowed()) return
+        a.runOnUiThread { OngoingCallService.setCamera(a, true) }
+    }
+
+    /** ...and off again: back to a microphone-only service. callEnded / sign-out reset it too. */
+    @JavascriptInterface fun cameraStopped() {
+        if (!allowed()) return
+        a.runOnUiThread { OngoingCallService.setCamera(a, false) }
+    }
+
+    /** Mobile data (or another metered network): the page lowers its video quality and shows "Low data". */
+    @JavascriptInterface fun isMetered(): Boolean = allowed() && Net.isMetered(a)
+
     @JavascriptInterface fun getFcmToken(): String = if (allowed()) Push.token(a) else ""
 
     @JavascriptInterface fun setSession(accessToken: String?, expiresAtEpochMs: Double) {
@@ -28,10 +49,12 @@ class Bridge(private val a: MainActivity) {
         if (!allowed()) return
         val bearer = Session.token(a)
         Push.unregister(a, bearer)
+        a.runOnUiThread { a.resetAudio() }
         Session.clear(a)
         ChatStore.clearAll(a)
         a.getSystemService(NotificationManager::class.java).cancelAll()
         OngoingCallService.stop(a)
+        Updater.onCallEnded() // signed out: no call any more, a mandatory block may return
     }
 
     @JavascriptInterface fun openSettings(kind: String?) {
@@ -46,12 +69,26 @@ class Bridge(private val a: MainActivity) {
 
     @JavascriptInterface fun callStarted(name: String?) {
         if (!allowed()) return
-        a.runOnUiThread { OngoingCallService.start(a, name ?: "") }
+        a.runOnUiThread { OngoingCallService.start(a, name ?: ""); a.audio.begin(); Notifier.stopRinging(a) }
+        Updater.onCallStarted() // a mandatory update block steps aside for the call
     }
 
     @JavascriptInterface fun callEnded() {
         if (!allowed()) return
-        a.runOnUiThread { OngoingCallService.stop(a) }
+        a.runOnUiThread { OngoingCallService.stop(a); a.resetAudio() }
+        Updater.onCallEnded() // ...and comes back once it is over
+    }
+
+    /** JSON `[{"id","type":"earpiece|speaker|bluetooth|headset","label","active"}]`: where call audio can go now. */
+    @JavascriptInterface fun getAudioRoutes(): String = if (allowed()) a.audio.routesJson() else "[]"
+
+    /** [type] = a route id from getAudioRoutes, or a bare type (`speaker`). false = not available / refused. */
+    @JavascriptInterface fun setAudioRoute(type: String?): Boolean = allowed() && a.audio.set(type.orEmpty())
+
+    /** Call over: give audio back to the system and restore the audio mode (callEnded does this too). */
+    @JavascriptInterface fun resetAudioRoute() {
+        if (!allowed()) return
+        a.runOnUiThread { a.resetAudio() }
     }
 
     /**

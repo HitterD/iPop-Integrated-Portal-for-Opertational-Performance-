@@ -34,6 +34,7 @@
                 <div class="m-project-views">
                     <button type="button" aria-pressed="@(tab == 0 ? "true" : "false")" @onclick="() => SwitchTab(0)">Board</button>
                     <button type="button" aria-pressed="@(tab == 1 ? "true" : "false")" @onclick="() => SwitchTab(1)">List</button>
+                    <button type="button" aria-pressed="@(tab == 7 ? "true" : "false")" @onclick="() => SwitchTab(7)">Timeline</button>
                     <button type="button" aria-pressed="@(tab == 5 ? "true" : "false")" @onclick="() => SwitchTab(5)">Reports</button>
                 </div>
                 @if (selectedProject is null || kanban is null)
@@ -44,16 +45,19 @@
                 {
                     <div class="m-project-reports"><ProjectReportsPanel PhoneLayout="true" ReadOnly="@(!CanWriteTasks)" Project="selectedProject" AllTasks="AllCurrentTasks" Members="projectMembers" OnViewOverdue="ViewOverdueFromReports" /></div>
                 }
+                else if (tab == 7)
+                {
+                    <TimelinePhone ProjectId="selectedProjectId" GroupId="selectedGroupId" SearchQuery="@taskSearchQuery" MyTasksOnly="myTasksOnly" OverdueOnly="overdueOnly"
+                                   PriorityFilter="@priorityFilter" CurrentUserId="@currentUserId" Version="ganttVersion" OnOpen="OpenTaskById" />
+                }
                 else if (tab == 1)
                 {
-                    @foreach (var task in AllCurrentTasks.Where(MatchesTaskFilters))
-                    {
-                        <ListRow Title="@task.Title" Subtitle="@($"{task.Status} · {task.Priority}")" OnClick="() => OpenTaskEditor(task)" Chevron="true" />
-                    }
+                    <TaskListPhone Tasks="AllCurrentTasks.Where(MatchesTaskFilters).ToList()" AllTasks="AllCurrentTasks" Groups="projectGroups" StatusOptions="statusOptions"
+                                   CurrentUserId="@currentUserId" MyTasksOnly="myTasksOnly" OverdueOnly="overdueOnly" OnQuick="SetPhoneQuickFilter" OnFilter="() => phoneMenu = true" OnOpen="OpenTaskEditor" />
                 }
                 else
                 {
-                    <BoardPhone Tasks="AllCurrentTasks.Where(MatchesTaskFilters).ToList()" ReadOnly="@(!CanWriteTasks)" OnOpen="OpenTaskEditor" OnMove="HandleTaskMove" />
+                    <BoardPhone Tasks="AllCurrentTasks.Where(MatchesTaskFilters).ToList()" StatusOptions="statusOptions" ReadOnly="@(!CanWriteTasks)" OnOpen="OpenTaskEditor" OnMove="HandleTaskMoveWithOption" />
                 }
             </ChildContent>
         </PhoneScreen>
@@ -190,7 +194,7 @@ else
                 @if (tab == -1 && viewKey == "form")
                 {
                     <ProjectFormBuilder ProjectId="selectedProjectId" CanManage="CanManageMembers" ProjectName="@selectedProject.Name" ProjectColor="@selectedProject.Color"
-                                        Members="projectMembers" Fields="projectFields" OnSaved="LoadAutomations" />
+                                        Members="projectMembers" Fields="projectFields" Groups="projectGroups" StatusOptions="statusOptions" OnSaved="LoadAutomations" />
                 }
                 else if (tab == -1)
                 {
@@ -210,8 +214,11 @@ else
                         <div class="proj-canvas-split-main">
                             @if (tab == 0)
                             {
-                                <ProjectViewGate RenderKey="@((kanban, statusOptions, projectMembers, projectGroups, taskSearchQuery, myTasksOnly, overdueOnly, priorityFilter, currentUserNik, highlightTaskId, CanWriteTasks))">
-                                <ProjectKanbanBoard ReadOnly="@(!CanWriteTasks)"
+                                <ProjectViewGate RenderKey="@((kanban, statusOptions, projectMembers, projectGroups, taskSearchQuery, myTasksOnly, overdueOnly, priorityFilter, currentUserId, highlightTaskId, CanWriteTasks, viewUi))">
+                                <ProjectKanbanBoard ReadOnly="@(!CanWriteTasks)" ViewUi="viewUi"
+                                    ProjectId="selectedProjectId"
+                                    CanManage="CanManageMembers"
+                                    OnStatusesSaved="HandleStatusesSaved"
                                     Kanban="kanban"
                                     StatusOptions="statusOptions"
                                     Members="projectMembers"
@@ -221,7 +228,7 @@ else
                                     MyTasksOnly="myTasksOnly"
                                     OverdueOnly="overdueOnly"
                                     PriorityFilter="@priorityFilter"
-                                    CurrentUserNik="@currentUserNik"
+                                    CurrentUserId="@currentUserId"
                                     HighlightTaskId="highlightTaskId"
                                     OnTaskClick="OpenTaskEditor"
                                     OnTaskMove="HandleTaskMoveWithOption"
@@ -233,8 +240,8 @@ else
                             }
                             else if (tab == 1)
                             {
-                                <ProjectViewGate RenderKey="@((taskList, statusOptions, projectMembers, projectGroups, projectFields, taskFieldValues, taskSearchQuery, myTasksOnly, overdueOnly, priorityFilter, currentUserNik, listStatusFilter, selectedTaskIds, CanWriteTasks, CanManageMembers))">
-                                <ProjectTableView @ref="tableView" ReadOnly="@(!CanWriteTasks)"
+                                <ProjectViewGate RenderKey="@((taskList, statusOptions, projectMembers, projectGroups, projectFields, taskFieldValues, taskSearchQuery, myTasksOnly, overdueOnly, priorityFilter, currentUserId, listStatusFilter, selectedTaskIds, CanWriteTasks, CanManageMembers, viewUi))">
+                                <ProjectTableView @ref="tableView" ViewUi="viewUi" ReadOnly="@(!CanWriteTasks)"
                                     StatusOptions="statusOptions"
                                     CanEditStatuses="CanManageMembers"
                                     OnEditStatuses="OpenStatusModal"
@@ -246,7 +253,7 @@ else
                                     FieldValues="taskFieldValues"
                                     OnSetFieldValue="SetFieldValue"
                                     OnDeleteField="DeleteField"
-                                    PrefKey="@($"projects.cols.{currentUserNik}.{selectedProjectId}")"
+                                    PrefKey="@(currentUserId is { } colsUser ? $"projects.cols.{colsUser}.{selectedProjectId}" : null)" LegacyPrefKey="@(string.IsNullOrEmpty(currentUserNik) ? null : $"projects.cols.{currentUserNik}.{selectedProjectId}")"
                                     CanManageGroups="CanManageMembers"
                                     OnCreateGroup="CreateGroup"
                                     OnUpdateGroup="UpdateGroup"
@@ -257,7 +264,7 @@ else
                                     MyTasksOnly="myTasksOnly"
                                     OverdueOnly="overdueOnly"
                                     PriorityFilter="@priorityFilter"
-                                    CurrentUserNik="@currentUserNik"
+                                    CurrentUserId="@currentUserId"
                                     StatusFilter="@listStatusFilter"
                                     OnTaskClick="OpenTaskEditor"
                                     OnFilterChanged="s => listStatusFilter = s"
@@ -289,13 +296,13 @@ else
                                     MyTasksOnly="myTasksOnly"
                                     OverdueOnly="overdueOnly"
                                     PriorityFilter="@priorityFilter"
-                                    CurrentUserNik="@currentUserNik"
+                                    CurrentUserId="@currentUserId"
                                     OnTaskClick="OpenTimelineTaskEditor"
                                     OnAddTask='() => HandleQuickAdd(("todo", "New Task"))' />
                             }
                             else if (tab == 7)
                             {
-                                <ProjectGanttView ProjectId="selectedProjectId"
+                                <ProjectGanttView ProjectId="selectedProjectId" ViewUi="viewUi"
                                     ReadOnly="@(!CanWriteTasks)"
                                     CanManage="CanManageMembers"
                                     GroupId="selectedGroupId"
@@ -303,7 +310,7 @@ else
                                     MyTasksOnly="myTasksOnly"
                                     OverdueOnly="overdueOnly"
                                     PriorityFilter="@priorityFilter"
-                                    CurrentUserNik="@currentUserNik"
+                                    CurrentUserId="@currentUserId"
                                     Version="ganttVersion"
                                     DependentsFollow="@(automations?.DependentsFollow ?? true)"
                                     OnOpenTask="OpenTaskById"
@@ -345,10 +352,11 @@ else
             {
                 <ProjectTaskPage Task="editingTask" Subtasks="subtasks" Members="projectMembers" Groups="projectGroups" Options="statusOptions"
                     AllTasks="AllCurrentTasks" NavTasks="DrawerNavTasks" ProjectName="@(selectedProject?.Name ?? "Project")"
-                    ReadOnly="@(!CanWriteTasks)" CurrentUserNik="@currentUserNik"
+                    ReadOnly="@(!CanWriteTasks)" CurrentUserId="@currentUserId"
                     OnBackToPanel="BackToPanel" OnNavigate="OpenTaskEditor"
                     OnStatusChange="HandleStatusChangeDirect" OnToggleAssignee="HandleToggleAssignee"
                     OnToggleSubtask="HandleToggleSubtask" OnAddSubtask="HandleAddSubtask"
+                    OnDeleteSubtask="HandleDeleteSubtask" OnRenameSubtask="HandleRenameSubtask" OnReorderSubtasks="HandleReorderSubtasks" OnSubtaskMade="HandleSubtaskMade"
                     OnPriority="HandlePanelPriority" OnDue="HandlePanelDue" OnStart="HandlePanelStart"
                     OnMoveToGroup="HandleMoveTaskToGroup" OnRequestExtension="OpenExtensionModal" OnDelete="HandleDeleteTask"
                     OnTaskChanged="HandleDrawerTaskChanged" />
@@ -357,10 +365,11 @@ else
             {
                 <ProjectTaskPanel Task="editingTask" Subtasks="subtasks" Members="projectMembers" Groups="projectGroups" Options="statusOptions"
                     AllTasks="AllCurrentTasks" NavTasks="DrawerNavTasks" ProjectName="@(selectedProject?.Name ?? "Project")"
-                    ReadOnly="@(!CanWriteTasks)" CurrentUserNik="@currentUserNik"
+                    ReadOnly="@(!CanWriteTasks)" CurrentUserId="@currentUserId"
                     OnClose="CloseTaskEditor" OnOpenFull="OpenFullEditor" OnNavigate="OpenTaskEditor"
                     OnStatusChange="HandleStatusChangeDirect" OnToggleAssignee="HandleToggleAssignee"
                     OnToggleSubtask="HandleToggleSubtask" OnAddSubtask="HandleAddSubtask"
+                    OnDeleteSubtask="HandleDeleteSubtask" OnRenameSubtask="HandleRenameSubtask" OnReorderSubtasks="HandleReorderSubtasks" OnSubtaskMade="HandleSubtaskMade"
                     OnPriority="HandlePanelPriority" OnDue="HandlePanelDue" OnStart="HandlePanelStart" OnTaskChanged="HandleDrawerTaskChanged" />
             }
         }
@@ -426,6 +435,8 @@ else
         OnAddSubtask="HandleAddSubtask"
         OnToggleSubtask="HandleToggleSubtask"
         OnDeleteSubtask="HandleDeleteSubtask"
+        OnRenameSubtask="HandleRenameSubtask"
+        OnReorderSubtasks="HandleReorderSubtasks" OnSubtaskMade="HandleSubtaskMade"
         NavTasks="DrawerNavTasks"
         OnNavigate="OpenTaskEditor"
         OnStatusChange="HandleStatusChangeDirect"
@@ -593,7 +604,8 @@ else
     private bool overdueOnly = false;
     private string priorityFilter = "";
     private HashSet<Guid> criticalPathIds = [];
-    private string? currentUserNik;
+    private string? currentUserNik;   // own NIK: only to read the old column-pref key once
+    private Guid? currentUserId;
 
     private int VisibleTaskCount
     {
@@ -602,7 +614,7 @@ else
             var tasks = AllCurrentTasks.AsEnumerable();
             if (selectedGroupId.HasValue) tasks = tasks.Where(t => t.GroupId == selectedGroupId.Value);
             if (myTasksOnly)
-                tasks = tasks.Where(t => ProjectUiHelpers.IsAssignedToUser(t, currentUserNik));
+                tasks = tasks.Where(t => ProjectUiHelpers.IsAssignedToUser(t, currentUserId));
             if (overdueOnly)
                 tasks = tasks.Where(t => t.DueDate.HasValue && t.DueDate.Value.Date < DateTime.Today && t.Status != "done");
             if (!string.IsNullOrWhiteSpace(priorityFilter))
@@ -707,60 +719,35 @@ else
                 <div class="pv2-tbw">
                     <button type="button" class="pv2-chip" aria-haspopup="true" aria-expanded="@(openTb == "hide" ? "true" : "false")" @onclick='() => ToggleTb("hide")'>
                         <i data-lucide="eye"></i>Hide
-                        @if (tableView?.HiddenFieldCount > 0) { <span class="pv2-n">@tableView.HiddenFieldCount</span> }
+                        @if (tableView?.HiddenColumnCount > 0) { <span class="pv2-n">@tableView.HiddenColumnCount</span> }
                     </button>
                     @if (openTb == "hide")
                     {
                         <div class="pv2-tbback" @onclick="CloseTb"></div>
                         <div class="pv2-tbpop" role="menu" aria-label="Field columns">
                             <div class="pf-label">Columns</div>
-                            @if (projectFields.Count == 0) { <p class="pv2-tbnote">No custom fields yet.</p> }
-                            @foreach (var f in projectFields)
+                            @foreach (var c in tableView?.AllColumns ?? [])
                             {
-                                var fid = f.Id;
-                                <label class="pf-row"><input type="checkbox" checked="@(!(tableView?.IsFieldHidden(fid) ?? false))" @onchange="async () => { if (tableView is not null) await tableView.ToggleFieldColumnAsync(fid); }" /><span>@f.Name</span></label>
+                                var key = c.Key;
+                                <label class="pf-row @(c.Locked ? "locked" : "")" title="@(c.Locked ? c.Label + " is always shown" : "")"><input type="checkbox" checked="@(!(tableView?.IsColumnHidden(key) ?? false))" disabled="@c.Locked" @onchange="async () => { if (tableView is not null) await tableView.ToggleColumnAsync(key); }" /><span>@c.Label</span></label>
                             }
                             @if (CanManageMembers)
                             {
                                 <button type="button" class="pf-row add" @onclick="() => { addingField = true; CloseTb(); }"><i data-lucide="plus"></i>Add field</button>
                             }
-                            <p class="pv2-tbnote">Hidden columns still appear in task details.</p>
+                            <p class="pv2-tbnote">Hidden columns still appear in task details. Drag a column heading to move it.</p>
                         </div>
                     }
                 </div>
             }
             <span class="pv2-sp"></span>
-            <div class="pv2-tbw right">
-                <button type="button" class="pv2-chip @(ActiveSavedViewId is not null ? "on" : "")" aria-haspopup="true" aria-expanded="@(openTb == "views" ? "true" : "false")" @onclick='() => ToggleTb("views")'>
-                    <i data-lucide="save"></i>Save view
-                    @if (savedViews.Count > 0) { <span class="pv2-n">@savedViews.Count</span> }
-                </button>
-                @if (openTb == "views")
-                {
-                    <div class="pv2-tbback" @onclick="CloseTb"></div>
-                    <div class="pv2-tbpop views" role="dialog" aria-label="Saved views">
-                        <ProjectSavedViewsBar Views="savedViews" ActiveViewId="ActiveSavedViewId" CanSave="true"
-                                              CanManage="CanManageMembers" OnApply="ApplySavedView" OnSave="SaveCurrentView"
-                                              OnRename="RenameSavedView" OnShare="ToggleShareSavedView" OnDelete="DeleteSavedView" />
-                    </div>
-                }
-            </div>
+            <ProjectViewsMenu Views="savedViews" ActiveViewId="ActiveSavedViewId" Surface="@ViewSurface" CanSave="CanWriteTasks" CanShare="CanManageMembers"
+                              Context="ViewContext" FilterHints="ViewFilterHints" OnApply="ApplySavedView" OnSave="SaveViewAsync" OnRename="RenameSavedView"
+                              OnShare="ToggleShareSavedView" OnDelete="DeleteSavedView" OnDefault="SetDefaultView" />
             @if (addingField && CanManageMembers && tab == 1)
             {
                 <div class="pv2-tbback" @onclick="() => addingField = false"></div>
-                <div class="project-fields-create pv2-fieldform">
-                    <strong>Add field</strong>
-                    <div class="project-field-presets">
-                        <button type="button" @onclick="PresetBiaya">Cost · Rp</button>
-                        <button type="button" @onclick="PresetLokasi">Location · Text</button>
-                        <button type="button" @onclick="PresetVendor">Vendor · Dropdown</button>
-                    </div>
-                    <input aria-label="Field name" maxlength="100" placeholder="Field name" @bind="newFieldName" />
-                    <AppSelect Value="@newFieldType" ValueChanged="v => newFieldType = v ?? newFieldType" Options="FieldTypeOptions" Label="Field type" CssClass="project-field-type" />
-                    @if (newFieldType == "Dropdown") { <input aria-label="Dropdown options" placeholder="Options separated by commas" @bind="newFieldOptions" /> }
-                    <button type="button" @onclick="CreateField">Add field</button>
-                    <button type="button" @onclick="() => addingField = false">Cancel</button>
-                </div>
+                <ProjectAddFieldPanel OnCreate="CreateField" OnClose="() => addingField = false" />
             }
         </div>
     };
@@ -813,9 +800,6 @@ else
     private List<ProjectFieldDto> projectFields = [];
     private Dictionary<Guid, Dictionary<Guid, string>> taskFieldValues = [];
     private bool addingField;
-    private string newFieldName = "";
-    private string newFieldType = "Text";
-    private string newFieldOptions = "";
 
     private int tab = 0; // 0=Board, 1=Table, 2=Timeline, 3=Workload, 7=Gantt
     private string taskSearchQuery = "";
@@ -900,7 +884,7 @@ else
     private bool MatchesTaskFilters(ProjectTaskDto t)
     {
         if (selectedGroupId.HasValue && t.GroupId != selectedGroupId.Value) return false;
-        if (myTasksOnly && !ProjectUiHelpers.IsAssignedToUser(t, currentUserNik)) return false;
+        if (myTasksOnly && !ProjectUiHelpers.IsAssignedToUser(t, currentUserId)) return false;
         if (overdueOnly && !(t.DueDate.HasValue && t.DueDate.Value.Date < DateTime.Today && t.Status != "done")) return false;
         if (!string.IsNullOrWhiteSpace(priorityFilter) && !string.Equals(t.Priority, priorityFilter, StringComparison.OrdinalIgnoreCase)) return false;
         if (!string.IsNullOrWhiteSpace(taskSearchQuery)
@@ -916,14 +900,14 @@ else
     {
         get
         {
-            var key = (tab, taskList, kanban, timeline, taskSearchQuery, myTasksOnly, overdueOnly, priorityFilter, currentUserNik, selectedGroupId, listStatusFilter);
+            var key = (tab, taskList, kanban, timeline, taskSearchQuery, myTasksOnly, overdueOnly, priorityFilter, currentUserId, selectedGroupId, listStatusFilter);
             if (_navCache is not null && _navKey.Equals(key)) return _navCache;
             _navKey = key;
             return _navCache = BuildDrawerNavTasks();
         }
     }
     private List<ProjectTaskDto>? _navCache;
-    private (int, object?, object?, object?, string?, bool, bool, string?, string?, Guid?, string?) _navKey;
+    private (int, object?, object?, object?, string?, bool, bool, string?, Guid?, Guid?, string?) _navKey;
 
     private List<ProjectTaskDto> BuildDrawerNavTasks()
     {
@@ -960,8 +944,8 @@ else
         if (fresh is not null) editingTask = fresh;
     }
 
-    private bool CanWriteTasks => projectMembers.Any(m => m.Nik == currentUserNik && m.Role is "owner" or "manager" or "member");
-    private bool CanManageMembers => projectMembers.Any(m => m.Nik == currentUserNik && (m.Role == "owner" || m.Role == "manager"));
+    private bool CanWriteTasks => projectMembers.Any(m => m.UserId == currentUserId && m.Role is "owner" or "manager" or "member");
+    private bool CanManageMembers => projectMembers.Any(m => m.UserId == currentUserId && (m.Role == "owner" || m.Role == "manager"));
     private IReadOnlySet<Guid> OwnerMemberIds => projectMembers.Where(m => m.Role == "owner").Select(m => m.UserId).ToHashSet();
 
     protected override async Task OnInitializedAsync()
@@ -970,7 +954,7 @@ else
         try
         {
             var me = await Auth.GetAsync<DirectoryEmployeeDto>("/api/directory/me");
-            if (me is not null) currentUserNik = me.Nik;
+            if (me is not null) { currentUserNik = me.Nik; currentUserId = me.UserId; }
         }
         catch { }
 
@@ -1165,6 +1149,7 @@ else
                     _ = Notifs.MarkReadByTargetAsync("project", proj.Id);
                     await LoadProjectViewsAsync();
                     await LoadSavedViews();
+                    await ApplyDefaultViewOnOpenAsync();
                     StateHasChanged();
                 }
                 else
@@ -1362,6 +1347,7 @@ else
         await LoadProjectViewsAsync();
         if (tab == 3) await LoadWorkloadData();
         await LoadSavedViews();
+        await ApplyDefaultViewOnOpenAsync();
 
         StateHasChanged();
     }
@@ -1564,27 +1550,12 @@ else
         taskFieldValues.Clear();
     }
 
-    private void PresetBiaya() => SelectFieldPreset("Cost", "Number");
-    private void PresetLokasi() => SelectFieldPreset("Location", "Text");
-    private void PresetVendor() => SelectFieldPreset("Vendor", "Dropdown");
-
-    private void SelectFieldPreset(string name, string type)
-    {
-        newFieldName = name;
-        newFieldType = type;
-    }
-
-    private async Task CreateField()
+    private async Task CreateField(CreateProjectFieldRequest request)
     {
         if (selectedProjectId == Guid.Empty || !CanManageMembers) return;
-        var options = newFieldType == "Dropdown"
-            ? newFieldOptions.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).ToList()
-            : null;
-        var result = await Auth.SendAsync(HttpMethod.Post, $"/api/projects/{selectedProjectId}/fields", new CreateProjectFieldRequest(newFieldName, newFieldType, options));
+        var result = await Auth.SendAsync(HttpMethod.Post, $"/api/projects/{selectedProjectId}/fields", request);
         if (!result.IsSuccessStatusCode) { Toasts.Show("Couldn't create the field. Check the name and options.", ToastKind.Error); return; }
         addingField = false;
-        newFieldName = newFieldOptions = "";
-        newFieldType = "Text";
         await LoadFields();
         StateHasChanged();
     }
@@ -1621,8 +1592,6 @@ else
     private List<AppOption> GroupFilterOptions => [new("", "All groups"), .. projectGroups.Select(g => new AppOption(g.Id.ToString(), g.Name))];
     private static List<AppOption>? priorityFilterOptions;
     private static List<AppOption> PriorityFilterOptions => priorityFilterOptions ??= [new("", "All priorities"), new("urgent", "Urgent"), new("high", "High"), new("normal", "Normal"), new("low", "Low")];
-    private static List<AppOption>? fieldTypeOptions;
-    private static List<AppOption> FieldTypeOptions => fieldTypeOptions ??= new[] { "Text", "Number", "Date", "Dropdown", "Person", "Link" }.Select(t => new AppOption(t, t)).ToList();
 
     private async Task ChangeGroupFilter(string? value)
     {
@@ -1732,7 +1701,6 @@ else
         await InvokeAsync(StateHasChanged);
     }
 
-    private Task HandleTaskMove((Guid TaskId, string TargetStatus) arg) => MoveTo(arg.TaskId, arg.TargetStatus, null);
 
     /// Board/phone/checkbox moves. A stage-only move lands on the first status of that stage.
     private async Task MoveTo(Guid taskId, string targetStatus, Guid? optionId)
@@ -2275,234 +2243,6 @@ else
         await JS.InvokeVoidAsync("ipop.icons");
     }
 
-    // ---- Fase 2c: bulk actions on the List selection ----
-    private IReadOnlySet<Guid> selectedTaskIds = new HashSet<Guid>();
-    private bool bulkBusy;
-    private string? bulkEvidenceStatus;
-
-    private void ClearSelection() => selectedTaskIds = new HashSet<Guid>();
-
-    private async Task HandleBulkAction((string Action, string? Value) arg)
-    {
-        if (selectedTaskIds.Count == 0) return;
-        if (arg.Action == "status" && Guid.TryParse(arg.Value, out var bulkOptId) && OptionOf(bulkOptId) is { } bulkOpt)
-        {
-            if (bulkOpt.Stage is "doing" or "review" or "done")
-            {
-                var firstSel = AllCurrentTasks.FirstOrDefault(t => selectedTaskIds.Contains(t.Id));
-                if (firstSel is null) return;
-                bulkEvidenceStatus = arg.Value;
-                evidenceTargetStatus = bulkOpt.Stage;
-                evidenceTask = firstSel with { Id = Guid.Empty, Title = $"{selectedTaskIds.Count} selected {(selectedTaskIds.Count == 1 ? "task" : "tasks")}", Description = null };
-                showEvidenceModal = true;
-                return;
-            }
-            await RunBulk(arg.Action, arg.Value, null);
-            return;
-        }
-        if (arg.Action == "status" && arg.Value is "doing" or "review" or "done")
-        {
-            // One shared evidence for every selected task; the modal only needs a task to title itself.
-            var first = AllCurrentTasks.FirstOrDefault(t => selectedTaskIds.Contains(t.Id));
-            if (first is null) return;
-            bulkEvidenceStatus = arg.Value;
-            evidenceTargetStatus = arg.Value;
-            evidenceTask = first with { Id = Guid.Empty, Title = $"{selectedTaskIds.Count} selected {(selectedTaskIds.Count == 1 ? "task" : "tasks")}", Description = null };
-            showEvidenceModal = true;
-            return;
-        }
-        if (arg.Action == "delete"
-            && !await Confirm.AskAsync("Delete selected tasks?", $"{selectedTaskIds.Count} {(selectedTaskIds.Count == 1 ? "task" : "tasks")} and their subtasks will be deleted. You can undo this for 8 seconds.", "Delete"))
-            return;
-        await RunBulk(arg.Action, arg.Value, null);
-    }
-
-    private async Task RunBulk(string action, string? value, string? evidence)
-    {
-        if (!CanWriteTasks) return;
-        if (bulkBusy || selectedProjectId == Guid.Empty || selectedTaskIds.Count == 0) return;
-        bulkBusy = true;
-        var projectId = selectedProjectId;
-        try
-        {
-            var res = await Auth.SendAsync(HttpMethod.Post, $"/api/projects/{projectId}/tasks/bulk",
-                new BulkTaskRequest(selectedTaskIds.ToList(), action, value, evidence));
-            BulkTaskResultDto? result = null;
-            try { result = await res.Content.ReadFromJsonAsync<BulkTaskResultDto>(); } catch { }
-            if (!res.IsSuccessStatusCode || result is null || !result.Success)
-            {
-                Toasts.Show(result?.Error switch
-                {
-                    "forbidden" => "You don't have access to do this.",
-                    "invalid_tasks" => "Some tasks no longer exist. Reload and try again.",
-                    _ => "Couldn't run the bulk action.",
-                }, ToastKind.Error);
-                return;
-            }
-            if (action == "delete") await LeaveTasks(selectedTaskIds.ToList());
-            selectedTaskIds = new HashSet<Guid>();
-            await ReloadCurrentView();
-            RefreshEditingTask();
-            if (action == "delete" && result.BatchId is { } batchId)
-                Toasts.ShowUndo($"{result.Updated} {(result.Updated == 1 ? "task" : "tasks")} deleted.", () => RestoreTasks(projectId, batchId), "Undo", 8000);
-            else
-                Toasts.Show($"{result.Updated} {(result.Updated == 1 ? "task" : "tasks")} updated.", ToastKind.Success);
-            var blocked = result.Skipped.Count(x => x.Reason == "unmet_dependencies");
-            var tooLong = result.Skipped.Count(x => x.Reason == "description_too_long");
-            var parentFirst = result.Skipped.Count(x => x.Reason == "move_parent_instead");
-            if (blocked > 0) Toasts.Show($"{blocked} {(blocked == 1 ? "task" : "tasks")} skipped: waiting on other tasks.", ToastKind.Warning);
-            if (tooLong > 0) Toasts.Show($"{tooLong} {(tooLong == 1 ? "task" : "tasks")} skipped: description too long for evidence.", ToastKind.Warning);
-            if (parentFirst > 0) Toasts.Show($"{parentFirst} {(parentFirst == 1 ? "subtask" : "subtasks")} skipped: move the parent task instead.", ToastKind.Warning);
-        }
-        finally
-        {
-            bulkBusy = false;
-            StateHasChanged();
-            await JS.InvokeVoidAsync("ipop.icons");
-        }
-    }
-
-    // ---- Fase 2c: saved views ----
-    private List<ProjectSavedViewDto> savedViews = [];
-
-    private async Task LoadSavedViews()
-    {
-        if (selectedProjectId == Guid.Empty) { savedViews = []; return; }
-        var projectId = selectedProjectId;
-        var list = await Auth.GetAsync<List<ProjectSavedViewDto>>($"/api/projects/{projectId}/views");
-        if (projectId == selectedProjectId) savedViews = list ?? [];
-    }
-
-    private Dictionary<string, object> CurrentViewState()
-    {
-        var state = new Dictionary<string, object> { ["tab"] = tab.ToString() };
-        if (!string.IsNullOrWhiteSpace(priorityFilter)) state["priority"] = priorityFilter;
-        if (!string.IsNullOrWhiteSpace(taskSearchQuery)) state["search"] = taskSearchQuery.Trim();
-        if (myTasksOnly) state["myTasks"] = true;
-        if (overdueOnly) state["overdue"] = true;
-        if (selectedGroupId is { } g) state["groupId"] = g.ToString();
-        if (tab == 1 && listAssigneeId is { } a) state["assigneeId"] = a.ToString();
-        return state;
-    }
-
-    private static string StateKey(IDictionary<string, object> state) =>
-        string.Join("|", state.Where(kv => kv.Key != "tab").OrderBy(kv => kv.Key).Select(kv => $"{kv.Key}={kv.Value}".ToLowerInvariant()));
-
-    private bool FiltersDifferFromDefault => CurrentViewState().Count > 1;
-
-    private Guid? ActiveSavedViewId
-    {
-        get
-        {
-            var key = StateKey(CurrentViewState());
-            if (key.Length == 0) return null;
-            return savedViews.FirstOrDefault(v => ParseViewState(v.StateJson) is { } st && StateKey(st) == key
-                && (!st.TryGetValue("tab", out var t) || t.ToString() == tab.ToString()))?.Id;
-        }
-    }
-
-    private static Dictionary<string, object>? ParseViewState(string json)
-    {
-        try
-        {
-            using var doc = System.Text.Json.JsonDocument.Parse(json);
-            return doc.RootElement.EnumerateObject().ToDictionary(p => p.Name, p => (object)(p.Value.ValueKind switch
-            {
-                System.Text.Json.JsonValueKind.True => true,
-                System.Text.Json.JsonValueKind.False => false,
-                _ => p.Value.ToString(),
-            }));
-        }
-        catch { return null; }
-    }
-
-    private async Task ApplySavedView(ProjectSavedViewDto view)
-    {
-        if (ParseViewState(view.StateJson) is not { } st) return;
-        string Str(string k) => st.TryGetValue(k, out var v) ? v.ToString() ?? "" : "";
-        bool Flag(string k) => st.TryGetValue(k, out var v) && v is true;
-        Guid? Id(string k) => Guid.TryParse(Str(k), out var g) ? g : null;
-
-        priorityFilter = Str("priority");
-        taskSearchQuery = Str("search");
-        myTasksOnly = Flag("myTasks");
-        overdueOnly = Flag("overdue");
-        selectedGroupId = Id("groupId") is { } gid && projectGroups.Any(g => g.Id == gid) ? gid : null;
-        listUnassignedOnly = false;
-        listAssigneeId = Id("assigneeId") is { } aid && projectMembers.Any(m => m.UserId == aid) ? aid : null;
-        selectedTaskIds = new HashSet<Guid>();
-        if (int.TryParse(Str("tab"), out var t) && t is >= 0 and <= 7) { tab = t; viewKey = null; }
-        await LoadKanban();
-        await LoadTaskList();
-        await LoadTimeline();
-        if (tab == 3) await LoadWorkloadData();
-        await ReloadCalendar();
-        StateHasChanged();
-        await JS.InvokeVoidAsync("ipop.icons");
-    }
-
-    private static string SavedViewError(string? code) => code switch
-    {
-        "invalid_name" => "View name is required (max. 40 characters).",
-        "too_many_views" => "A project can have at most 20 views.",
-        "forbidden" => "You don't have access to change this view.",
-        "view_not_found" => "This view no longer exists.",
-        _ => "Couldn't save the view.",
-    };
-
-    /// The API answers 200 with the view itself, or 4xx with { code } (Phase2Error).
-    private async Task<ProjectSavedViewDto?> SendSavedView(HttpMethod method, string url, SaveProjectViewRequest req)
-    {
-        var res = await Auth.SendAsync(method, url, req);
-        if (!res.IsSuccessStatusCode)
-        {
-            string? code = null;
-            try { code = (await res.Content.ReadFromJsonAsync<System.Text.Json.JsonElement>()).GetProperty("code").GetString(); } catch { }
-            Toasts.Show(SavedViewError(code), ToastKind.Error);
-            return null;
-        }
-        ProjectSavedViewDto? view = null;
-        try { view = await res.Content.ReadFromJsonAsync<ProjectSavedViewDto>(); } catch { }
-        await LoadSavedViews();
-        StateHasChanged();
-        await JS.InvokeVoidAsync("ipop.icons");
-        return view ?? savedViews.FirstOrDefault(v => v.Name == req.Name);
-    }
-
-    private async Task SaveCurrentView(string name)
-    {
-        if (selectedProjectId == Guid.Empty) return;
-        var json = System.Text.Json.JsonSerializer.Serialize(CurrentViewState());
-        if (await SendSavedView(HttpMethod.Post, $"/api/projects/{selectedProjectId}/views", new SaveProjectViewRequest(name, json)) is not null)
-            Toasts.Show($"View \"{name}\" saved.", ToastKind.Success);
-    }
-
-    private Task RenameSavedView((ProjectSavedViewDto View, string Name) arg) =>
-        SendSavedView(HttpMethod.Put, $"/api/projects/views/{arg.View.Id}", new SaveProjectViewRequest(arg.Name, arg.View.StateJson, arg.View.IsShared));
-
-    private async Task ToggleShareSavedView(ProjectSavedViewDto view)
-    {
-        if (await SendSavedView(HttpMethod.Put, $"/api/projects/views/{view.Id}", new SaveProjectViewRequest(view.Name, view.StateJson, !view.IsShared)) is not null)
-            Toasts.Show(view.IsShared ? "View is now private." : "View shared with project members.", ToastKind.Success);
-    }
-
-    private async Task DeleteSavedView(ProjectSavedViewDto view)
-    {
-        var res = await Auth.SendAsync(HttpMethod.Delete, $"/api/projects/views/{view.Id}", null);
-        if (!res.IsSuccessStatusCode) { Toasts.Show("Couldn't delete the view.", ToastKind.Error); return; }
-        await LoadSavedViews();
-        StateHasChanged();
-        var projectId = view.ProjectId;
-        // Undo re-creates it (new id); only the owner's views can be restored this way.
-        if (view.IsMine)
-            Toasts.ShowUndo($"View \"{view.Name}\" deleted.", async () =>
-            {
-                await SendSavedView(HttpMethod.Post, $"/api/projects/{projectId}/views", new SaveProjectViewRequest(view.Name, view.StateJson, view.IsShared));
-            }, "Undo", 8000);
-        else
-            Toasts.Show($"View \"{view.Name}\" deleted.", ToastKind.Success);
-    }
-
     // Drawer saved dependencies/recurrence itself: show the fresh task and refresh the views
     // (blocked badges and timeline arrows depend on it).
     private async Task HandleDrawerTaskChanged(ProjectTaskDto? fresh)
@@ -2526,8 +2266,7 @@ else
     {
         if (myTasksOnly)
         {
-            var me = projectMembers.FirstOrDefault(m => m.Nik.Equals(currentUserNik ?? "", StringComparison.OrdinalIgnoreCase));
-            if (me is null || !t.AssigneeUserIds.Contains(me.UserId)) return false;
+            if (currentUserId is not { } myId || !t.AssigneeUserIds.Contains(myId)) return false;
         }
         if (overdueOnly && !(t.DueDate.HasValue && t.DueDate.Value.Date < DateTime.Today && t.Status != "done")) return false;
         if (!string.IsNullOrWhiteSpace(priorityFilter) && !string.Equals(t.Priority, priorityFilter, StringComparison.OrdinalIgnoreCase)) return false;
@@ -2748,14 +2487,14 @@ else
                 {
                     templateId, name = m.Name, goal = m.Goal, year = m.Year, startDate = m.StartDate,
                     deadline = m.Deadline is { } d ? DateTime.SpecifyKind(d.Date, DateTimeKind.Utc) : (DateTime?)null,
-                    ownerNik = m.OwnerNik, color = m.Color, roleAssignments = m.RoleAssignments,
+                    ownerId = m.OwnerId, color = m.Color, roleAssignments = m.RoleAssignments,
                 });
             }
             else
             {
                 var create = new CreateProjectRequest(
-                    m.Name, null, m.Year, Guid.Empty,
-                    m.StartDate, m.Deadline, null, null, m.OwnerNik, m.Color, m.Goal);
+                    m.Name, null, m.Year, m.OwnerId ?? Guid.Empty,
+                    m.StartDate, m.Deadline, null, null, null, m.Color, m.Goal, m.StatusSetId);
                 res = await Auth.SendAsync(HttpMethod.Post, "/api/projects", create);
             }
             if (!res.IsSuccessStatusCode)

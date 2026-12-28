@@ -305,7 +305,7 @@ public class ChatComponentsRenderTests
             .Add(m => m.IsOpen, true)
             .Add(m => m.Query, "al")
             .Add(m => m.Candidates, members)
-            .Add(m => m.CurrentUserNik, "ME")
+            .Add(m => m.CurrentUserId, ChatTestIds.Of("ME"))
             .Add(m => m.ShowAll, false));
 
         Assert.Contains("Alice", cut.Markup);

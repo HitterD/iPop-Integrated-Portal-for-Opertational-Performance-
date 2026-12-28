@@ -1,0 +1,171 @@
+@using IPop.Application.Projects
+@inject IPop.Web.Services.AuthState Auth
+@inject IJSRuntime JS
+
+@* "Status set" row at the top of the Statuses modal (mockup: Projects monday theme A, desk-statuses): pick a set to
+   apply to this project, or save the current statuses as a team set. Applying goes through the same server save as
+   the rest of the modal; tasks of a status that goes away move to the closest status of their group. *@
+<div class="pa-setbar">
+    <div class="pa-set">
+        <i data-lucide="layout-template"></i><span>Status set</span>
+        <AppSelect Value="@CurrentKey" ValueChanged="Choose" Options="SelectOptions" Label="Status set" Disabled="@(!CanEdit || busy)" />
+        <span class="pv2-sp"></span>
+        @if (CanEdit)
+        {
+            <button type="button" class="pv2-btn sm" disabled="@busy" @onclick="OpenSave"><i data-lucide="bookmark-plus"></i>Save as a set</button>
+        }
+    </div>
+    @if (pending is { } set)
+    {
+        <div class="pa-setpanel" role="group" aria-label="Apply @set.Name">
+            @if (confirmDelete)
+            {
+                <p>Delete “<b>@set.Name</b>”? Projects that already use it keep their statuses.</p>
+                <div class="pa-row">
+                    <button type="button" class="pv2-btn sm danger" disabled="@busy" @onclick="DeleteSet">Delete set</button>
+                    <button type="button" class="pv2-btn sm" @onclick="() => confirmDelete = false">Keep it</button>
+                </div>
+            }
+            else
+            {
+                <p>Apply “<b>@set.Name</b>”? Statuses with the same name stay. The rest are replaced, and tasks move to the closest status in their group.
+                    @if (affected > 0) { <b> @affected @(affected == 1 ? "task" : "tasks") will show a different status.</b> } else { <span>No task changes status.</span> }</p>
+                <div class="pa-row">
+                    <button type="button" class="pv2-btn pri sm" disabled="@busy" @onclick="ApplyPending">Apply set</button>
+                    <button type="button" class="pv2-btn sm" @onclick="CancelPending">Cancel</button>
+                    <span class="pv2-sp"></span>
+                    @if (set.Mine) { <button type="button" class="pv2-btn ghost sm" @onclick="() => confirmDelete = true">Delete set</button> }
+                </div>
+            }
+        </div>
+    }
+    @if (saving)
+    {
+        <div class="pa-setpanel" role="group" aria-label="Save as a set" @onkeydown="OnSaveKey">
+            <input class="pa-in" placeholder="Set name, e.g. ICT standard" aria-label="Set name" maxlength="@ProjectStatusSetCatalog.MaxNameLength"
+                   value="@name" @oninput="e => name = e.Value?.ToString() ?? string.Empty" @ref="nameInput" />
+            <small>Visible to you and the people in your department. Projects that use it keep their own copy.</small>
+            <div class="pa-row">
+                <button type="button" class="pv2-btn pri sm" disabled="@busy" @onclick="SaveSet">Save set</button>
+                <button type="button" class="pv2-btn sm" @onclick="() => saving = false">Cancel</button>
+            </div>
+        </div>
+    }
+    @if (error is not null) { <div class="pv2-err" role="alert">@error</div> }
+</div>
+
+@code {
+    private const string CustomKey = "custom";
+
+    [Parameter, EditorRequired] public Guid ProjectId { get; set; }
+    [Parameter] public bool CanEdit { get; set; }
+    /// The statuses as the modal shows them right now (display order), to name the matching set and to save as a set.
+    [Parameter] public IReadOnlyList<ProjectStatusOptionDto> Current { get; set; } = [];
+    /// Saves pending edits and returns the project's saved statuses (with ids and task counts).
+    [Parameter] public Func<Task<IReadOnlyList<ProjectStatusOptionDto>>>? Flush { get; set; }
+    [Parameter] public EventCallback<List<ProjectStatusOptionDto>> OnApplied { get; set; }
+
+    private List<ProjectStatusSetDto> sets = [];
+    private ProjectStatusSetDto? pending;
+    private int affected;
+    private string name = "";
+    private string? error;
+    private bool busy, saving, confirmDelete, focusName, loaded;
+    private ElementReference nameInput;
+
+    private ProjectStatusSetDto? MatchingSet => sets.FirstOrDefault(s => ProjectStatusSetUi.Matches(Current, s));
+    private string CurrentKey => MatchingSet?.Id.ToString() ?? CustomKey;
+    private List<AppOption> SelectOptions => [new(CustomKey, $"Custom ({Current.Count})", Disabled: true),
+        .. sets.Select(s => new AppOption(s.Id.ToString(), s.Name, ProjectStatusSetUi.Tag(s)))];
+
+    protected override async Task OnInitializedAsync()
+    {
+        try { sets = await Auth.GetAsync<List<ProjectStatusSetDto>>("/api/projects/status-sets") ?? []; }
+        catch { sets = []; }
+        loaded = true;
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        try
+        {
+            await JS.InvokeVoidAsync("ipop.icons");
+            if (focusName) { focusName = false; await nameInput.FocusAsync(); }
+        }
+        catch { /* prerender / disposed circuit */ }
+    }
+
+    private async Task Choose(string? key)
+    {
+        error = null; saving = false; confirmDelete = false;
+        if (!Guid.TryParse(key, out var id) || sets.FirstOrDefault(s => s.Id == id) is not { } set || MatchingSet?.Id == id) { pending = null; return; }
+        pending = set;
+        // The preview counts tasks against the saved statuses (the same rows the server will match).
+        var saved = Flush is null ? [] : await Flush();
+        affected = ProjectStatusSetPlan.Build(saved, set.Statuses).AffectedTasks;
+    }
+
+    private void CancelPending() { pending = null; confirmDelete = false; error = null; }
+
+    private async Task ApplyPending()
+    {
+        if (pending is not { } set || busy) return;
+        busy = true; error = null;
+        try
+        {
+            if (Flush is not null) await Flush();
+            var res = await Auth.SendAsync(HttpMethod.Post, $"/api/projects/{ProjectId}/statuses/apply", new ApplyStatusSetRequest(set.Id));
+            if (!res.IsSuccessStatusCode) { error = ProjectStatusSetUi.FriendlyError(await ReadAsync(res)); return; }
+            var saved = await res.Content.ReadFromJsonAsync<List<ProjectStatusOptionDto>>() ?? [];
+            pending = null;
+            await OnApplied.InvokeAsync(saved);
+        }
+        catch { error = "Couldn't apply the set. Check your connection and try again."; }
+        finally { busy = false; }
+    }
+
+    private async Task DeleteSet()
+    {
+        if (pending is not { Mine: true } set || busy) return;
+        busy = true; error = null;
+        try
+        {
+            var res = await Auth.SendAsync(HttpMethod.Delete, $"/api/projects/status-sets/{set.Id}");
+            if (!res.IsSuccessStatusCode) { error = ProjectStatusSetUi.FriendlyError(await ReadAsync(res)); return; }
+            sets.RemoveAll(s => s.Id == set.Id);
+            pending = null; confirmDelete = false;
+        }
+        catch { error = "Couldn't delete the set. Check your connection and try again."; }
+        finally { busy = false; }
+    }
+
+    private void OpenSave() { pending = null; error = null; name = ""; saving = true; focusName = true; }
+
+    private async Task OnSaveKey(KeyboardEventArgs e)
+    {
+        if (e.Key == "Enter") await SaveSet();
+        else if (e.Key == "Escape") saving = false;
+    }
+
+    private async Task SaveSet()
+    {
+        if (busy) return;
+        busy = true; error = null;
+        try
+        {
+            var rows = Current.OrderBy(o => o.SortOrder).Select(o => new SaveStatusOptionRequest(null, o.Label, o.Color, o.Stage)).ToList();
+            var res = await Auth.SendAsync(HttpMethod.Post, "/api/projects/status-sets", new SaveStatusSetRequest(name.Trim(), rows));
+            if (!res.IsSuccessStatusCode) { error = ProjectStatusSetUi.FriendlyError(await ReadAsync(res)); return; }
+            var made = await res.Content.ReadFromJsonAsync<ProjectStatusSetDto>();
+            if (made is not null) sets.Add(made);
+            saving = false;
+        }
+        catch { error = "Couldn't save the set. Check your connection and try again."; }
+        finally { busy = false; }
+    }
+
+    private static async Task<string> ReadAsync(HttpResponseMessage res)
+    {
+        try { return await res.Content.ReadAsStringAsync(); } catch { return ""; }
+    }
+}

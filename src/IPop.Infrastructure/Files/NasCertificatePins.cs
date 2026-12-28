@@ -27,6 +27,7 @@ public sealed class NasCertificatePins
             var set = (s.Value ?? "").Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).ToHashSet();
             if (set.Count > 0) _pins[host] = set;
         }
+        _all = _pins.Values.SelectMany(v => v).ToHashSet();
     }
 
     public int Count => _pins.Count;
@@ -40,9 +41,11 @@ public sealed class NasCertificatePins
         if (!string.IsNullOrEmpty(host) && _pins.TryGetValue(host, out var pins)) return pins.Contains(PinOf(cert));
         // The NAS are addressed by IP, and .NET leaves SslStream.TargetHostName empty for an IP (no SNI), so the host
         // is often unknown here: then the key must be one of the configured NAS keys (any host), or the chain valid.
-        if (string.IsNullOrEmpty(host) && _pins.Count > 0) return _all.Value.Contains(PinOf(cert)) || errors == SslPolicyErrors.None;
+        if (string.IsNullOrEmpty(host) && _pins.Count > 0) return _all.Contains(PinOf(cert)) || errors == SslPolicyErrors.None;
         return errors == SslPolicyErrors.None;
     }
 
-    private Lazy<HashSet<string>> _all => new(() => _pins.Values.SelectMany(v => v).ToHashSet());
+    /// Every configured key, built once (B9: it was a property returning a new Lazy, so the set was rebuilt on
+    /// every TLS handshake without SNI).
+    private readonly HashSet<string> _all;
 }

@@ -12,6 +12,8 @@ public static class ProjectTimeEndpoints
     public static IEndpointRouteBuilder MapProjectTime(this IEndpointRouteBuilder app)
     {
         var g = app.MapGroup("/api/projects").RequireAuthorization().RequirePermission("projects.read");
+        // NIK and position are admin-only: every response here is masked for everyone else.
+        g.AddEndpointFilter(ProjectNikPrivacy.Filter);
 
         g.MapGet("/timer", async (HttpContext http, IPopDbContext db, IProjectTimeService svc, CancellationToken ct) =>
         {

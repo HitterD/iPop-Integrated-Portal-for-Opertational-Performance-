@@ -129,6 +129,9 @@
    held: a transformed ancestor became the containing block of the fixed popup and threw it to the
    top-left. The row itself must not scale. */
 .inline-reply-box .ra:active { transform: none; }
+/* The popup lives in the top layer (emoji-picker.js), where :focus-within on the reply box no longer sees the search
+   box: keep the box's green focus ring while the picker holds the focus. */
+.mqr-e:has(.quick-emoji-pop :focus) { box-shadow: 0 0 0 1.5px var(--mlx-green), 0 10px 30px -12px rgba(0, 0, 0, .25); }
 /* Mail quick reply: above the smile button. */
 .quick-emoji-pop {
   position: absolute; bottom: calc(100% + 6px); left: 0; z-index: 60;

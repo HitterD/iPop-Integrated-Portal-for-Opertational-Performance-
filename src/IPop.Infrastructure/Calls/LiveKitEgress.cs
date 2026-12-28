@@ -10,6 +10,7 @@ public interface ILiveKitEgress
     bool IsConfigured { get; }
     Task<string> StartRoomCompositeAsync(string room, string filepath, string templateUrl, CancellationToken ct);
     Task StopAsync(string egressId, CancellationToken ct);
+    /// Null only when LiveKit itself says it does not know this egress; any other failure throws.
     Task<LiveKitEgressInfo?> GetAsync(string egressId, CancellationToken ct);
     Task<IReadOnlyList<(string Id, LiveKitEgressInfo Info)>> ListForRoomAsync(string room, CancellationToken ct) =>
         throw new NotSupportedException("Room Egress reconciliation is unavailable.");
@@ -30,6 +31,9 @@ public sealed class LiveKitEgress(HttpClient http, ILiveKitTokenService tokens) 
         using var req = new HttpRequestMessage(HttpMethod.Post, new Uri(Base, method)) { Content = JsonContent.Create(body, options: Json) };
         req.Headers.Authorization = new("Bearer", tokens.GenerateAdminToken(room, record: true));
         using var res = await http.SendAsync(req, ct);
+        // Twirp's own "not_found", not the 404 of a proxy or a wrong route.
+        if (res.StatusCode == System.Net.HttpStatusCode.NotFound && (await res.Content.ReadAsStringAsync(ct)).Contains("\"not_found\"", StringComparison.Ordinal))
+            throw new UnknownEgressException();
         res.EnsureSuccessStatusCode();
         return await res.Content.ReadFromJsonAsync<JsonElement>(Json, ct);
     }
@@ -59,7 +63,10 @@ public sealed class LiveKitEgress(HttpClient http, ILiveKitTokenService tokens) 
 
     public async Task<LiveKitEgressInfo?> GetAsync(string egressId, CancellationToken ct)
     {
-        var r = await CallAsync("ListEgress", null, new { egress_id = egressId }, ct);
+        JsonElement r;
+        // LiveKit lost its data (its Redis keeps nothing on disk): an unknown id answers 404, not an empty list.
+        try { r = await CallAsync("ListEgress", null, new { egress_id = egressId }, ct); }
+        catch (UnknownEgressException) { return null; }
         if (!r.TryGetProperty("items", out var items) || items.GetArrayLength() == 0) return null;
         return Parse(items[0]);
     }
@@ -72,6 +79,8 @@ public sealed class LiveKitEgress(HttpClient http, ILiveKitTokenService tokens) 
         return items.EnumerateArray().Select(e => (e.GetProperty("egress_id").GetString()
             ?? throw new InvalidOperationException("Egress id missing"), Parse(e))).ToList();
     }
+
+    private sealed class UnknownEgressException() : HttpRequestException("LiveKit does not know this egress", null, System.Net.HttpStatusCode.NotFound);
 
     private static LiveKitEgressInfo Parse(JsonElement e)
     {

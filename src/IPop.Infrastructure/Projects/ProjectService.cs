@@ -2,12 +2,14 @@ using IPop.Application.Notifications;
 using IPop.Application.Projects;
 using IPop.Core.Entities;
 using static IPop.Application.UtcDates;
+using IPop.Infrastructure.Notifications;
 using IPop.Infrastructure.Persistence;
 using Microsoft.EntityFrameworkCore;
 
 namespace IPop.Infrastructure.Projects;
 
-public sealed partial class ProjectService(IPopDbContext db, INotificationGatewayService? notificationGateway = null) : IProjectService
+public sealed partial class ProjectService(IPopDbContext db, INotificationGatewayService? notificationGateway = null,
+    Microsoft.Extensions.Logging.ILogger<ProjectService>? log = null, INotificationNeeds? needs = null) : IProjectService
 {
     private Task<bool> CanMutateTasksAsync(Guid actorId, Guid projectId, CancellationToken ct) =>
         db.ProjectMembers.AnyAsync(m => m.ProjectId == projectId && m.UserId == actorId
@@ -24,8 +26,9 @@ public sealed partial class ProjectService(IPopDbContext db, INotificationGatewa
         if (req.Year < 2000 || req.Year > 2100)
             return new ProjectResultDto(false, null, "invalid_year");
 
+        // The owner's user id wins; OwnerNik is the legacy key (older clients send OwnerId = empty with it).
         var ownerId = req.OwnerId == Guid.Empty ? actorId : req.OwnerId;
-        if (!string.IsNullOrWhiteSpace(req.OwnerNik))
+        if (req.OwnerId == Guid.Empty && !string.IsNullOrWhiteSpace(req.OwnerNik))
         {
             var owner = await db.Users.AsNoTracking()
                 .FirstOrDefaultAsync(u => u.Nik == req.OwnerNik.Trim() && u.IsActive, ct);
@@ -107,10 +110,11 @@ public sealed partial class ProjectService(IPopDbContext db, INotificationGatewa
                     message: $"You have been assigned as the owner of project {project.Name}.",
                     target: new NotificationTarget(UserId: ownerId),
                     actorUserId: actorId,
-                    idempotencyKey: null,
+                    idempotencyKey: ProjectNotifications.MemberKey(project.Id, ownerId, now),
                     priority: "normal",
                     targetUrl: $"/projects/{project.Id}",
                     ct: ct);
+                await ProjectNotifications.RecheckAsync(db, project.Id, ownerId, ct);
             }
             catch
             {
@@ -190,18 +194,19 @@ public sealed partial class ProjectService(IPopDbContext db, INotificationGatewa
             project.Year = req.Year.Value;
         }
         var previousOwnerId = project.OwnerId;
-        if (!string.IsNullOrWhiteSpace(req.OwnerNik))
+        // The owner's user id wins; OwnerNik stays for older clients.
+        if (req.OwnerId.HasValue)
+        {
+            if (req.OwnerId.Value == Guid.Empty || !await db.Users.AsNoTracking().AnyAsync(u => u.Id == req.OwnerId.Value && u.IsActive, ct))
+                return new ProjectResultDto(false, null, "invalid_owner");
+            project.OwnerId = req.OwnerId.Value;
+        }
+        else if (!string.IsNullOrWhiteSpace(req.OwnerNik))
         {
             var owner = await db.Users.AsNoTracking()
                 .FirstOrDefaultAsync(u => u.Nik == req.OwnerNik.Trim() && u.IsActive, ct);
             if (owner is null) return new ProjectResultDto(false, null, "invalid_owner");
             project.OwnerId = owner.Id;
-        }
-        else if (req.OwnerId.HasValue)
-        {
-            if (req.OwnerId.Value == Guid.Empty || !await db.Users.AsNoTracking().AnyAsync(u => u.Id == req.OwnerId.Value && u.IsActive, ct))
-                return new ProjectResultDto(false, null, "invalid_owner");
-            project.OwnerId = req.OwnerId.Value;
         }
         if (req.StartDate.HasValue) project.StartDate = AsUtcDate(req.StartDate);
         if (req.Deadline.HasValue) project.Deadline = AsUtcDate(req.Deadline);
@@ -255,7 +260,7 @@ public sealed partial class ProjectService(IPopDbContext db, INotificationGatewa
             if (pr is not null)
             {
                 var room = await db.ChatRooms.FirstOrDefaultAsync(r => r.Id == pr.RoomId, ct);
-                if (room is not null) room.Name = project.Name;
+                if (room is not null) room.Name = NotificationText.Cut(project.Name, ProjectRoom.NameMax);
             }
         }
 
@@ -285,7 +290,8 @@ public sealed partial class ProjectService(IPopDbContext db, INotificationGatewa
             if (room is not null) room.IsActive = false;
         }
 
-        await db.SaveChangesAsync(ct);
+        await ProjectNotifications.StageProjectDeletedAsync(db, projectId, pr?.RoomId, ct);
+        await TargetNotifications.SaveSkippingDeletedAsync(db, ct);
         return new MemberResultDto(true, null);
     }
 
@@ -452,12 +458,13 @@ public sealed partial class ProjectService(IPopDbContext db, INotificationGatewa
         var role = string.IsNullOrWhiteSpace(req.Role) ? "member" : req.Role.Trim();
         if (!validRoles.Contains(role)) return new MemberResultDto(false, "invalid_role");
 
+        var joinedAt = DateTime.UtcNow;
         db.ProjectMembers.Add(new ProjectMember
         {
             ProjectId = projectId,
             UserId = targetUserId,
             Role = role,
-            JoinedAt = DateTime.UtcNow
+            JoinedAt = joinedAt
         });
 
         await db.SaveChangesAsync(ct);
@@ -479,10 +486,11 @@ public sealed partial class ProjectService(IPopDbContext db, INotificationGatewa
                     message: $"You have been added as {role} to project {projectName}.",
                     target: new NotificationTarget(UserId: targetUserId),
                     actorUserId: actorId,
-                    idempotencyKey: null,
+                    idempotencyKey: ProjectNotifications.MemberKey(projectId, targetUserId, joinedAt),
                     priority: "normal",
                     targetUrl: $"/projects/{projectId}",
                     ct: ct);
+                await ProjectNotifications.RecheckAsync(db, projectId, targetUserId, ct);
             }
             catch
             {
@@ -509,15 +517,17 @@ public sealed partial class ProjectService(IPopDbContext db, INotificationGatewa
             if (ownerCount <= 1) return new MemberResultDto(false, "cannot_remove_last_owner");
         }
 
-        // Stage all three changes together; one SaveChanges transaction prevents a
-        // removed member retaining task assignments or access to the linked room.
+        // Stage all changes together; one SaveChanges transaction prevents a removed member
+        // retaining task assignments, access to the linked room or old notifications about either.
         var assignments = await db.ProjectTaskAssignees
             .Where(a => a.UserId == userId && a.Task.ProjectId == projectId)
             .ToListAsync(ct);
         db.ProjectTaskAssignees.RemoveRange(assignments);
         db.ProjectMembers.Remove(member);
-        await RemoveMemberFromProjectRoomAsync(projectId, userId, ct);
-        await db.SaveChangesAsync(ct);
+        var room = await RemoveMemberFromProjectRoomAsync(projectId, userId, ct);
+        await ProjectNotifications.StageMemberRemovedAsync(db, projectId, userId, ct);
+        await TargetNotifications.SaveSkippingDeletedAsync(db, ct);
+        if (room is { } left) await IPop.Infrastructure.Notes.NoteService.ClearRoomNotificationsAsync(db, left, [userId], log);
 
         return new MemberResultDto(true, null);
     }
@@ -590,7 +600,8 @@ public sealed partial class ProjectService(IPopDbContext db, INotificationGatewa
 
         var now = DateTime.UtcNow;
         var maxSort = await db.ProjectTasks
-            .Where(t => t.ProjectId == req.ProjectId && t.Status == status && t.ParentTaskId == req.ParentTaskId)
+            // A checklist item goes to the end of its checklist whatever the status of its neighbours.
+            .Where(t => t.ProjectId == req.ProjectId && (req.ParentTaskId != null || t.Status == status) && t.ParentTaskId == req.ParentTaskId)
             .Select(t => (int?)t.SortOrder)
             .MaxAsync(ct) ?? 0;
 
@@ -790,7 +801,9 @@ public sealed partial class ProjectService(IPopDbContext db, INotificationGatewa
         task.UpdatedAt = DateTime.UtcNow;
 
         if (activityRows.Count > 0) db.ProjectTaskActivities.AddRange(activityRows);
+        var settled = ProjectNeeds.Before(db);
         await db.SaveChangesAsync(ct);
+        await ProjectNeeds.ResolveAsync(db, needs, settled, log);
         await RecalculateProgressAsync(task.ProjectId, ct);
         if (hookOldStage is not null) await ProjectTaskHooks.AfterStatusChangeAsync(db, notificationGateway, task, hookOldStage, hookOldOption, actorId, ct);
 
@@ -816,12 +829,13 @@ public sealed partial class ProjectService(IPopDbContext db, INotificationGatewa
         var already = await db.ProjectTaskAssignees.AnyAsync(a => a.TaskId == taskId && a.UserId == userId, ct);
         if (already) return new MemberResultDto(true, null);
 
+        var assignedAt = DateTime.UtcNow;
         db.ProjectTaskAssignees.Add(new ProjectTaskAssignee
         {
             TaskId = taskId,
             UserId = userId,
             Role = role?.Trim(),
-            AssignedAt = DateTime.UtcNow
+            AssignedAt = assignedAt
         });
         db.ProjectTaskActivities.Add(new ProjectTaskActivity
         {
@@ -846,10 +860,11 @@ public sealed partial class ProjectService(IPopDbContext db, INotificationGatewa
                     message: $"You have been assigned to task \"{task.Title}\" in {projectName}.",
                     target: new NotificationTarget(UserId: userId),
                     actorUserId: actorId,
-                    idempotencyKey: null,
+                    idempotencyKey: ProjectNotifications.AssignKey(task.Id, userId, assignedAt),
                     priority: "normal",
                     targetUrl: $"/projects/{task.ProjectId}?task={task.Id}",
                     ct: ct);
+                await ProjectNotifications.RecheckAsync(db, task.ProjectId, userId, ct);
             }
             catch
             {
@@ -878,7 +893,9 @@ public sealed partial class ProjectService(IPopDbContext db, INotificationGatewa
             Action = "assignee_removed", OldValue = (await db.Users.AsNoTracking().Where(u => u.Id == userId).Select(u => u.Name).FirstOrDefaultAsync(ct)) ?? userId.ToString(),
             CreatedAt = DateTime.UtcNow
         });
+        var settled = ProjectNeeds.Before(db);
         await db.SaveChangesAsync(ct);
+        await ProjectNeeds.ResolveAsync(db, needs, settled, log);
         return new MemberResultDto(true, null);
     }
 
@@ -967,7 +984,8 @@ public sealed partial class ProjectService(IPopDbContext db, INotificationGatewa
                 .Where(t => t.ProjectId == task.ProjectId && t.Status == newStatus && t.ParentTaskId == task.ParentTaskId)
                 .Select(t => (int?)t.SortOrder)
                 .MaxAsync(ct) ?? 0;
-            task.SortOrder = req.SortOrder ?? (maxSort + 100);
+            // Ticking a checklist item must not reshuffle the checklist: it keeps its place.
+            if (req.SortOrder.HasValue || task.ParentTaskId is null) task.SortOrder = req.SortOrder ?? (maxSort + 100);
             if (newStatus == "done") nextRecurringId = await QueueNextRecurrenceAsync(task, actorId, ct);
             SetStatus(task, newStatus, DateTime.UtcNow);
         }
@@ -977,7 +995,9 @@ public sealed partial class ProjectService(IPopDbContext db, INotificationGatewa
         }
 
         task.UpdatedAt = DateTime.UtcNow;
+        var settled = ProjectNeeds.Before(db);
         await db.SaveChangesAsync(ct);
+        await ProjectNeeds.ResolveAsync(db, needs, settled, log);
         await RecalculateProgressAsync(task.ProjectId, ct);
 
         await ProjectTaskHooks.AfterStatusChangeAsync(db, notificationGateway, task, moveOldStage, moveOldOption, actorId, ct);
@@ -1446,7 +1466,7 @@ public sealed partial class ProjectService(IPopDbContext db, INotificationGatewa
         {
             Id = Guid.NewGuid(),
             Type = "group",
-            Name = project.Name,
+            Name = NotificationText.Cut(project.Name, ProjectRoom.NameMax),
             Description = $"Project room: {project.Name}",
             IsActive = true,
             CreatedAt = now,
@@ -1499,16 +1519,17 @@ public sealed partial class ProjectService(IPopDbContext db, INotificationGatewa
     }
 
     /// Removes a member from the linked chat room (soft-leave, no-op if room missing).
-    private async Task RemoveMemberFromProjectRoomAsync(Guid projectId, Guid userId, CancellationToken ct)
+    /// Returns the project's room, if it has one.
+    private async Task<Guid?> RemoveMemberFromProjectRoomAsync(Guid projectId, Guid userId, CancellationToken ct)
     {
         var pr = await db.ProjectRooms.FirstOrDefaultAsync(r => r.ProjectId == projectId, ct);
-        if (pr is null) return;
+        if (pr is null) return null;
 
+        await ChatNotificationCleanup.StageRoomLeftAsync(db, pr.RoomId, userId, ct);
         var link = await db.ChatRoomMembers
             .FirstOrDefaultAsync(m => m.RoomId == pr.RoomId && m.UserId == userId && m.LeftAt == null, ct);
-        if (link is null) return;
-
-        link.LeftAt = DateTime.UtcNow;
+        if (link is not null) link.LeftAt = DateTime.UtcNow;
+        return pr.RoomId;
     }
 
     public async Task<ProjectChatRoomDto?> GetProjectChatRoomAsync(Guid projectId, Guid userId, CancellationToken ct)
@@ -1547,7 +1568,7 @@ public sealed partial class ProjectService(IPopDbContext db, INotificationGatewa
         {
             Id = Guid.NewGuid(),
             Type = "group",
-            Name = project.Name,
+            Name = NotificationText.Cut(project.Name, ProjectRoom.NameMax),
             Description = $"Project room: {project.Name}",
             IsActive = true,
             CreatedAt = now,

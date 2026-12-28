@@ -91,7 +91,9 @@ public class AuthWorkflowTests
         using var t = new TestDb();
         t.AddUser("20140312", active: false);
         var r = await NewWorkflow(t).LoginAsync(LoginReq("1234"), null, default);
-        Assert.Equal(401, r.Item3);
+        // The right password is told the account is inactive (403), never given a session.
+        Assert.Equal(403, r.Item3);
+        Assert.Null(r.Item1);
     }
 
     [Fact]
@@ -162,7 +164,7 @@ public class AuthWorkflowTests
     }
 
     [Fact]
-    public async Task Refresh_Rotates_OldTokenDiesImmediately()
+    public async Task Refresh_Rotates_OldTokenDiesAfterTheGrace()
     {
         using var t = new TestDb();
         t.AddUser("20140312");
@@ -171,7 +173,10 @@ public class AuthWorkflowTests
         var rotated = await NewWorkflow(t).RefreshAsync(new RefreshRequest(login.RefreshToken), null, default);
         Assert.Equal(200, rotated.Item3);
 
-        // Reusing the rotated-out token must fail.
+        // Reusing the rotated-out token must fail once the rotation grace (AuthRefreshGraceTests) is over.
+        var spent = Tokens.HashRefreshToken(login.RefreshToken);
+        var past = DateTime.UtcNow - AuthWorkflow.RotationGrace - TimeSpan.FromSeconds(1);
+        await t.Verify().AuthSessions.Where(s => s.RefreshTokenHash == spent).ExecuteUpdateAsync(s => s.SetProperty(x => x.RevokedAt, past));
         var reuse = await NewWorkflow(t).RefreshAsync(new RefreshRequest(login.RefreshToken), null, default);
         Assert.Equal(401, reuse.Item3);
 

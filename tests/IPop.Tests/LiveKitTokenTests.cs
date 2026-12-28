@@ -100,6 +100,17 @@ public class LiveKitTokenTests
     }
 
     [Fact]
+    public void An_empty_source_list_means_no_tracks_at_all_but_data_still_flows()
+    {
+        // Remote help viewer: LiveKit reads an empty canPublishSources as "any source", so it must be canPublish=false.
+        var v = Payload(CreateService().GenerateToken("r", "helper:x", "ICT", sources: [])).GetProperty("video");
+        Assert.False(v.GetProperty("canPublish").GetBoolean());
+        Assert.False(v.TryGetProperty("canPublishSources", out _));
+        Assert.True(v.GetProperty("canPublishData").GetBoolean());
+        Assert.True(v.GetProperty("canSubscribe").GetBoolean());
+    }
+
+    [Fact]
     public void Admin_token_grants_room_admin_and_optionally_record()
     {
         var svc = CreateService();

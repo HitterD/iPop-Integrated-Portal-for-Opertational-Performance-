@@ -42,6 +42,16 @@ public class LiveKitEgressTests
     }
 
     [Fact]
+    public async Task Get_is_null_only_when_livekit_itself_does_not_know_the_egress()
+    {
+        static LiveKitEgress Client(string body, HttpStatusCode status) =>
+            new(new HttpClient(new Handler(body, status)), new MeetingRoomServiceTests.FakeTokens());
+        Assert.Null(await Client("{\"code\":\"not_found\",\"msg\":\"egress does not exist\"}", HttpStatusCode.NotFound).GetAsync("EG_1", default));
+        await Assert.ThrowsAsync<HttpRequestException>(() => Client("<html>404 page not found</html>", HttpStatusCode.NotFound).GetAsync("EG_1", default));
+        await Assert.ThrowsAsync<HttpRequestException>(() => Client("{\"code\":\"unavailable\"}", HttpStatusCode.ServiceUnavailable).GetAsync("EG_1", default));
+    }
+
+    [Fact]
     public async Task Start_posts_room_composite_mp4_to_the_https_twirp_endpoint()
     {
         var handler = new Handler("{\"egress_id\":\"EG_test\"}");

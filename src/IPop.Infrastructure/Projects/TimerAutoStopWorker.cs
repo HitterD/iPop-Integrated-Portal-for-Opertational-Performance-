@@ -54,13 +54,11 @@ public sealed class TimerAutoStopWorker(IServiceScopeFactory scopeFactory, ILogg
             try
             {
                 if (gateway is not null)
-                    await gateway.PublishInternalAsync(
-                        clientSlug: "projects",
+                    await ProjectNotifications.PublishAsync(db, gateway, s.ProjectId, s.UserId,
                         eventType: "project.timer_auto_stopped",
                         title: $"Timer auto-stopped: {s.TaskTitle}",
                         message: $"The timer for \"{s.TaskTitle}\" ran for more than 10 hours, so 10 hours were logged. Correct the duration on the task if needed.",
-                        target: new NotificationTarget(UserId: s.UserId),
-                        priority: "normal",
+                        key: ProjectNotifications.TimerKey(s.EntryId),
                         targetUrl: $"/projects/{s.ProjectId}",
                         ct: ct);
                 if (realtime is not null && niks.TryGetValue(s.UserId, out var nik))

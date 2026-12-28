@@ -102,11 +102,12 @@
             <div class="field" style="margin-top:16px">
                 <label>Audience</label>
                 <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:10px">
+                    @{ var twins = NewsUiHelper.TwinNames(formTargets.Where(x => x.Kind == "user").Select(UserName)); }
                     @foreach (var t in formTargets)
                     {
                         var target = t;
                         <span class="tag-target-chip" style="display:inline-flex;align-items:center;gap:6px">
-                            @(target.Kind == "user" ? $"Employee: {userNames.GetValueOrDefault(target.Value ?? "", "…")}" : $"{target.Kind}:{target.Value ?? "all"}")
+                            @(target.Kind == "user" ? $"Employee: {NewsUiHelper.PersonLabel(UserName(target), target.Hint, twins)}" : $"{target.Kind}:{target.Value ?? "all"}")
                             <button type="button" aria-label="Remove target" @onclick="() => formTargets.Remove(target)" style="background:none;border:none;cursor:pointer;padding:0;color:inherit"><i data-lucide="x" style="width:11px;height:11px"></i></button>
                         </span>
                     }
@@ -199,11 +200,14 @@
     private string targetValue = "";
     private readonly Dictionary<string, string> userNames = new(StringComparer.OrdinalIgnoreCase);
 
+    /// "user" targets carry the user id; the server sends the name with it, older rows fall back to a lookup.
     protected override async Task OnParametersSetAsync()
     {
-        foreach (var t in formTargets.Where(t => t.Kind == "user" && t.Value is not null && !userNames.ContainsKey(t.Value)).ToList())
-            userNames[t.Value!] = await PLinks.NameAsync(Auth, t.Value!);
+        foreach (var t in formTargets.Where(t => t.Kind == "user" && t.Label is null && t.Value is not null && !userNames.ContainsKey(t.Value)).ToList())
+            userNames[t.Value!] = Guid.TryParse(t.Value, out var id) ? await PLinks.NameAsync(Auth, id.ToString("D")) : "Unknown person";
     }
+
+    private string UserName(NewsTargetInput t) => t.Label ?? userNames.GetValueOrDefault(t.Value ?? "", "…");
     private string when = "now";
     private bool uploading;
     private (bool, Guid?)? initFor;
@@ -223,7 +227,7 @@
             formAckDueAt = Detail.AckDueAt?.ToLocalTime();
             formRequiresAck = Detail.RequiresAcknowledgement;
             formIsPinned = Detail.IsPinned;
-            formTargets = Detail.Targets.Select(t => new NewsTargetInput(t.Kind, t.Value)).ToList();
+            formTargets = Detail.Targets.Select(t => new NewsTargetInput(t.Kind, t.Value, t.Label, t.Hint)).ToList();
             attachments = (Detail.Attachments ?? []).ToList();
         }
         else
@@ -258,9 +262,12 @@
 
     private void OnPickMember(MemberSearchRow r)
     {
-        userNames[r.Nik] = r.Name;
-        PLinks.RememberName(r.Nik, r.Name);
-        if (formTargets.All(t => t.Kind != "user" || t.Value != r.Nik)) formTargets.Add(new NewsTargetInput("user", r.Nik));
+        // Keyed by user id (item 241): the NIK never goes into the audience.
+        if (r.UserId is not { } id) return;
+        var key = id.ToString("D");
+        userNames[key] = r.Name;
+        if (formTargets.All(t => t.Kind != "user" || !string.Equals(t.Value, key, StringComparison.OrdinalIgnoreCase)))
+            formTargets.Add(new NewsTargetInput("user", key, r.Name, NewsUiHelper.Hint(r.Email, r.Site)));
         _ = JS.InvokeVoidAsync("ipop.icons");
     }
 

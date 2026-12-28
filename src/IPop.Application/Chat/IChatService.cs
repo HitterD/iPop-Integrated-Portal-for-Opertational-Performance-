@@ -3,11 +3,12 @@ namespace IPop.Application.Chat;
 public interface IChatService
 {
     // Room management
-    Task<ChatRoomDto> CreateDirectRoomAsync(Guid creatorId, Guid recipientId, CancellationToken ct);
-    Task<ChatRoomDto> CreateGroupRoomAsync(Guid creatorId, CreateGroupRequest req, CancellationToken ct);
-    Task<ChatRoomDto?> GetRoomAsync(Guid roomId, Guid userId, CancellationToken ct);
+    // includePosition: true only when the CALLER is an Admin (office policy: job titles are admin-only). Default false = never sent.
+    Task<ChatRoomDto> CreateDirectRoomAsync(Guid creatorId, Guid recipientId, CancellationToken ct, bool includePosition = false);
+    Task<ChatRoomDto> CreateGroupRoomAsync(Guid creatorId, CreateGroupRequest req, CancellationToken ct, bool includePosition = false);
+    Task<ChatRoomDto?> GetRoomAsync(Guid roomId, Guid userId, CancellationToken ct, bool includePosition = false);
     Task<PagedResult<RoomListDto>> GetRoomsAsync(Guid userId, RoomTab tab, int page, int pageSize, CancellationToken ct);
-    Task<ChatRoomDto?> FindExistingDmAsync(Guid userId1, Guid userId2, CancellationToken ct);
+    Task<ChatRoomDto?> FindExistingDmAsync(Guid userId1, Guid userId2, CancellationToken ct, bool includePosition = false);
 
     // Messages
     Task<MessageResultDto> SendMessageAsync(Guid senderId, SendMessageRequest req, CancellationToken ct);
@@ -22,6 +23,8 @@ public interface IChatService
     Task<PagedResult<MessageDto>> GetMessagesBeforeAsync(Guid roomId, Guid userId, DateTime before, int pageSize, CancellationToken ct, int beforeSkip = 0);
     /// All attachments shared in a room that are visible to the caller (respects membership, ClearedAt, and non-deleted messages).
     Task<IReadOnlyList<AttachmentDto>> GetRoomAttachmentsAsync(Guid roomId, Guid userId, CancellationToken ct, int take = 200);
+    /// Visual media (image/* and video/*) in a room with message + sender context for gallery lightbox & filmstrip.
+    Task<IReadOnlyList<RoomMediaItemDto>> GetRoomMediaAsync(Guid roomId, Guid userId, CancellationToken ct, int take = 300);
 
     // Threads
     Task<MessageResultDto> SendThreadReplyAsync(Guid senderId, Guid parentMessageId, SendMessageRequest req, CancellationToken ct);
@@ -74,6 +77,8 @@ public interface IChatService
 
     // Mute & Archive (return result for failure surfacing)
     Task<RoomSettingsResultDto> MuteRoomAsync(Guid userId, Guid roomId, MuteDuration duration, CancellationToken ct);
+    /// Mute with the resulting state. extendOnly never shortens a longer mute (one conditional UPDATE, so two devices cannot race it shorter).
+    Task<MuteResultDto> SetMuteAsync(Guid userId, Guid roomId, MuteDuration duration, bool extendOnly, CancellationToken ct);
     Task<RoomSettingsResultDto> UnmuteRoomAsync(Guid userId, Guid roomId, CancellationToken ct);
     Task<RoomSettingsResultDto> ArchiveRoomAsync(Guid userId, Guid roomId, CancellationToken ct);
     Task<RoomSettingsResultDto> UnarchiveRoomAsync(Guid userId, Guid roomId, CancellationToken ct);

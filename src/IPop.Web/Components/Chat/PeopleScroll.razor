@@ -1,0 +1,93 @@
+@implements IAsyncDisposable
+@inject IJSRuntime JS
+
+@* A People list: sticky "People · N" header, the rows the host renders, a "Loading…" line and an invisible
+   end marker that asks the host for the next page (20 at a time) when the reader scrolls near the end.
+   Shared by Ctrl+K, the phone search and the chat sidebar; each host brings its own row markup. *@
+<div class="ppl @Class" @ref="root" role="group" aria-label="People">
+    <div class="ppl-head">
+        <span aria-hidden="true">People · @Total</span>
+        @* The announcement: a live region that is in the DOM (empty) before its text appears, and says nothing while the
+           host is still loading (a new Ctrl+K query starts at 0), so a screen reader hears "People · N" once, with the final N. *@
+        <span class="visually-hidden" aria-live="polite" aria-atomic="true">@announced</span>
+    </div>
+    @ChildContent
+    @if (Loading) { <div class="ppl-loading" role="status"><span class="ppl-spin" aria-hidden="true"></span>Loading…</div> }
+    @if (HasMore && !Loading) { <div class="ppl-end" @ref="sentinel" aria-hidden="true"></div> }
+</div>
+
+@code {
+    /// Every match on the server, not only the rows loaded so far.
+    [Parameter] public int Total { get; set; }
+    [Parameter] public bool HasMore { get; set; }
+    [Parameter] public bool Loading { get; set; }
+    /// Extra classes: ppl-bounded (own scroll box), ppl-cp (Ctrl+K), ppl-side (chat sidebar), ppl-phone.
+    [Parameter] public string? Class { get; set; }
+    [Parameter] public RenderFragment? ChildContent { get; set; }
+    [Parameter] public EventCallback OnLoadMore { get; set; }
+    /// Bump to scroll the active row into view (keyboard arrows in Ctrl+K). Mouse hover must not bump it.
+    [Parameter] public int RevealTick { get; set; }
+    /// CSS selector of the active row inside this list.
+    [Parameter] public string ActiveSelector { get; set; } = ".ppl-on";
+
+    private ElementReference root, sentinel;
+    private IJSObjectReference? module;
+    private DotNetObjectReference<PeopleScroll>? self;
+    /// False while the host is still loading the first page; nothing is announced until it is true.
+    [Parameter] public bool Ready { get; set; } = true;
+
+    private string announced = "";
+    private bool watching, disposed;
+    private int revealed;
+
+    [JSInvokable] public Task NearEnd() => HasMore && !Loading ? OnLoadMore.InvokeAsync() : Task.CompletedTask;
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (disposed) return;
+        var want = Ready ? $"People · {Total}" : "";
+        if (want != announced)
+        {
+            // First pass: the empty live region is already in the DOM; a short pause, then its text changes.
+            if (announced.Length == 0) await Task.Delay(150);
+            if (disposed) return;
+            announced = Ready ? $"People · {Total}" : "";
+            StateHasChanged();
+        }
+        try
+        {
+            if (HasMore && !Loading)
+            {
+                // Observing again after every render also re-checks a short page that did not fill the box.
+                module ??= await JS.InvokeAsync<IJSObjectReference>("import", "./js/people-scroll.js?v=20261218-polish");
+                self ??= DotNetObjectReference.Create(this);
+                await module.InvokeVoidAsync("observe", root, sentinel, self);
+                watching = true;
+            }
+            else if (watching && module is not null)
+            {
+                await module.InvokeVoidAsync("stop", root);   // last page (or loading): nothing left to watch
+                watching = false;
+            }
+            if (RevealTick != revealed)
+            {
+                revealed = RevealTick;
+                module ??= await JS.InvokeAsync<IJSObjectReference>("import", "./js/people-scroll.js?v=20261218-polish");
+                await module.InvokeVoidAsync("reveal", root, ActiveSelector);
+            }
+        }
+        catch (JSDisconnectedException) { }
+        catch (ObjectDisposedException) { }
+        catch (InvalidOperationException) { }   // prerender / circuit gone
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        disposed = true;
+        self?.Dispose();
+        if (module is null) return;
+        try { if (watching) await module.InvokeVoidAsync("stop", root); await module.DisposeAsync(); }
+        catch (JSDisconnectedException) { }
+        catch (Exception) { }
+    }
+}

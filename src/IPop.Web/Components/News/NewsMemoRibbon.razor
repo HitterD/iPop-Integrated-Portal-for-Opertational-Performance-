@@ -1,0 +1,86 @@
+@* A3: the soft yellow "memo to acknowledge" ribbon at the top of News & Memos (desktop and phone).
+   One required-reading memo at a time, "1 of N" with arrows. "I've read this" stays disabled until the reader has
+   opened that memo (at its current content version), so nobody confirms a memo they never saw. *@
+@using IPop.Web.Models
+@inject IJSRuntime JS
+
+@if (Current is { } m)
+{
+    var ready = IsOpened(m);
+    <div class="nm-ribbon @(Phone ? "ph" : "")" role="region" aria-label="Memo waiting for your acknowledgement">
+        <span class="rb-ic" aria-hidden="true"><i data-lucide="clipboard-check"></i></span>
+        <span class="rb-tx">
+            <span class="rb-k">@Kicker(m)</span>
+            <b title="@m.Title">@m.Title</b>
+        </span>
+        @if (!Phone && Count > 1)
+        {
+            <span class="rb-n" aria-live="polite">@(Index + 1) of @Count</span>
+            <button type="button" class="rb-nav" aria-label="Previous memo" @onclick="() => Step(-1)"><i data-lucide="chevron-left"></i></button>
+            <button type="button" class="rb-nav" aria-label="Next memo" @onclick="() => Step(1)"><i data-lucide="chevron-right"></i></button>
+        }
+        @if (Phone)
+        {
+            <span class="rb-row">
+                @if (Count > 1)
+                {
+                    <button type="button" class="rb-nav" aria-label="Previous memo" @onclick="() => Step(-1)"><i data-lucide="chevron-left"></i></button>
+                    <button type="button" class="rb-nav" aria-label="Next memo" @onclick="() => Step(1)"><i data-lucide="chevron-right"></i></button>
+                }
+                <span class="rb-gap"></span>
+                @Buttons(m, ready)
+            </span>
+        }
+        else { @Buttons(m, ready) }
+    </div>
+}
+
+@code {
+    /// Unacknowledged required-reading posts, most urgent first.
+    [Parameter, EditorRequired] public IReadOnlyList<NewsSummaryDto> Items { get; set; } = [];
+    /// Every pending memo on the server (Items can hold fewer).
+    [Parameter] public int Total { get; set; }
+    [Parameter] public bool Phone { get; set; }
+    [Parameter] public bool Busy { get; set; }
+    /// True once the reader opened this memo at its current content version.
+    [Parameter, EditorRequired] public Func<NewsSummaryDto, bool> IsOpened { get; set; } = _ => false;
+    [Parameter] public EventCallback<Guid> OnOpen { get; set; }
+    [Parameter] public EventCallback<NewsSummaryDto> OnAck { get; set; }
+
+    private int index;
+    private int Count => Math.Max(Total, Items.Count);
+    private int Index => Items.Count == 0 ? 0 : Math.Clamp(index, 0, Items.Count - 1);
+    private NewsSummaryDto? Current => Items.Count == 0 ? null : Items[Index];
+
+    // Defence in depth: the button is disabled until the memo was opened, and the handler refuses too.
+    private Task Acknowledge(NewsSummaryDto m) => IsOpened(m) && !Busy ? OnAck.InvokeAsync(m) : Task.CompletedTask;
+
+    private void Step(int dir) => index = (Index + dir + Items.Count) % Items.Count;
+
+    private RenderFragment Buttons(NewsSummaryDto m, bool ready) => @<text>
+        <button type="button" class="rb-open" @onclick="() => OnOpen.InvokeAsync(m.Id)">Open memo</button>
+        <button type="button" class="rb-ack" disabled="@(!ready || Busy)" title="@(ready ? null : "Open the memo first")"
+                aria-describedby="@(ready ? null : "rb-ack-hint")" @onclick="() => Acknowledge(m)">
+            <i data-lucide="check"></i>I've read this
+        </button>
+        @if (!ready) { <span id="rb-ack-hint" class="visually-hidden">Open the memo first to enable this button.</span> }
+    </text>;
+
+    private string Kicker(NewsSummaryDto m)
+    {
+        var kind = NewsHome.Label(m.Type);
+        var due = m.AckDueAt?.ToLocalTime();
+        var overdue = m.AckDueAt is { } d && d < DateTime.UtcNow;
+        var when = due is null ? "" : overdue ? $"overdue since {due:ddd d MMM}" : Phone ? $"by {due:ddd d MMM}" : $"acknowledge by {due:ddd d MMM}";
+        var parts = new List<string> { kind };
+        if (when.Length > 0) parts.Add(when);
+        else if (!Phone) parts.Add("please acknowledge");
+        if (Phone && Count > 1) parts.Add($"{Index + 1} of {Count}");
+        return string.Join(" · ", parts);
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        try { await JS.InvokeVoidAsync("ipop.icons"); } catch (Exception) { /* prerender / tests */ }
+    }
+}

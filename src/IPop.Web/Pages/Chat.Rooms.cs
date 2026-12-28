@@ -50,7 +50,7 @@ public partial class Chat
         roomSearchCts?.Dispose();
         roomSearchCts = null;
         roomSearchQuery = "";
-        searchPeople = [];
+        searchPeopleTotal = 0;
         ChatSvc.ClearRoomSearch();
     }
 
@@ -67,52 +67,31 @@ public partial class Chat
         try { await Task.Delay(250, t.Token); }
         catch (OperationCanceledException) { return; }
         if (t.IsCancellationRequested) return;
-        await Task.WhenAll(ChatSvc.SearchRoomsAsync(roomSearchQuery), SearchPeopleAsync(roomSearchQuery, t.Token));
+        await ChatSvc.SearchRoomsAsync(roomSearchQuery);
     }
 
     // ---- "People" under the search results: colleagues you have no DM with yet ----
+    // The list itself (server query, ranking, 20-per-page paging, sticky header) is SidebarPeople.
 
-    private const int MaxSearchPeople = 8;
-    private List<NewChatPerson> searchPeople = [];
+    private int searchPeopleTotal;
     private Guid? startingSearchDm;
 
-    /// Directory matches for the room search. Rooms are filtered later (PeopleWithoutDm) so
-    /// a DM that shows up in the conversation results is never offered twice.
-    private async Task SearchPeopleAsync(string query, CancellationToken ct)
+    private void OnSidebarPeopleTotal(int total)
     {
-        var q = query.Trim();
-        if (q.Length < 2) { searchPeople = []; return; }
-        try
-        {
-            var rows = await Auth.GetAsync<List<NewChatPerson>>($"/api/chat/users/directory?q={Uri.EscapeDataString(q)}", ct);
-            if (!ct.IsCancellationRequested) searchPeople = rows ?? [];
-        }
-        catch (OperationCanceledException) { }
-        catch { searchPeople = []; }
-    }
-
-    private IReadOnlyList<NewChatPerson> PeopleWithoutDm
-    {
-        get
-        {
-            if (!searchActive || searchPeople.Count == 0) return [];
-            var dmNiks = ChatSvc.DirectRooms.Concat(ChatSvc.RoomSearchResults ?? []).Concat(ChatSvc.ArchivedRooms)
-                .Where(r => r.Type == "dm" && r.RecipientNik is not null)
-                .Select(r => r.RecipientNik!)
-                .ToHashSet(StringComparer.OrdinalIgnoreCase);
-            return searchPeople.Where(p => !dmNiks.Contains(p.Nik)).Take(MaxSearchPeople).ToList();
-        }
+        if (total == searchPeopleTotal) return;
+        searchPeopleTotal = total;
+        StateHasChanged();
     }
 
     /// "Chat now": opens (or creates — the endpoint is idempotent) the DM and leaves search.
-    private async Task ChatNow(NewChatPerson p)
+    private async Task ChatNow(IPop.Application.Search.PeoplePersonDto p)
     {
         if (startingSearchDm is not null) return;
         startingSearchDm = p.Id;
         try
         {
             LeaveRoomSearch();
-            await CreateDmWith(new UserSearchResult(p.Id, p.Nik, p.Name, p.Email));
+            await CreateDmWith(new UserSearchResult(p.Id, p.Nik ?? "", p.Name, p.Email));
         }
         finally { startingSearchDm = null; }
     }
@@ -121,6 +100,24 @@ public partial class Chat
     /// logic lives on ChatState.LoadMoreDirectRoomsAsync / LoadMoreGroupRoomsAsync).
     private Task LoadMoreDirectRooms() => ChatSvc.LoadMoreDirectRoomsAsync();
     private Task LoadMoreGroupRooms() => ChatSvc.LoadMoreGroupRoomsAsync();
+
+    /// Unread chats that mention the viewer (the empty pane's "1 mentions you").
+    private int UnreadMentionCount => ChatSvc.DirectRooms.Concat(ChatSvc.GroupRooms).GroupBy(r => r.Id).Select(g => g.First()).Count(r => r.HasUnreadMention);
+
+    private bool focusFirstRoomPending;
+
+    /// "Show unread" on the empty pane: filter the list and move to its first chat.
+    private void ShowUnreadRooms()
+    {
+        if (searchActive) LeaveRoomSearch();
+        SetFilter(RoomFilter.Unread);
+        focusFirstRoomPending = true;
+    }
+
+    private void OnRoomKeyDown(Microsoft.AspNetCore.Components.Web.KeyboardEventArgs e, Guid roomId)
+    {
+        if (e.Key is "Enter" or " ") OpenRoom(roomId);
+    }
 
     /// Chips: All / Unread / Groups filter the list; Mentions opens its own drawer, so
     /// picking a list filter closes it again.
@@ -189,7 +186,7 @@ public partial class Chat
     }
 
     private Task StartDmFromPanel(NewChatPerson p) =>
-        CreateDmWith(new UserSearchResult(p.Id, p.Nik, p.Name, p.Email));
+        CreateDmWith(new UserSearchResult(p.Id, p.Nik ?? "", p.Name, p.Email));
 
     private async Task<bool> CreateGroupFromPanel(NewGroupDraft draft)
     {
@@ -200,8 +197,7 @@ public partial class Chat
     private void ClearPendingPreviews()
     {
         foreach (var p in pendingAttachments)
-            if (!string.IsNullOrEmpty(p.PreviewUrl))
-                _ = JS.InvokeVoidAsync("ipop.revokeBlob", p.PreviewUrl);
+            RevokePendingBlobs(p);
     }
 
     /// Selecting a room only changes the URL. The route parameter is the single source of
@@ -214,6 +210,7 @@ public partial class Chat
     /// of truth the two can no longer disagree.
     private void OpenRoom(Guid roomId)
     {
+        pickTicket++;   // also the chat already open: it is now the latest choice
         if (roomId == openedRoomId) return;
         mobileRoomsOpen = false;
         var target = $"/chat/{roomId}";
@@ -229,18 +226,38 @@ public partial class Chat
 
     private async Task OpenRoomCore(Guid roomId)
     {
-        if (openingRoom || roomId == openedRoomId) return;
+        // Only the same room is refused. Another one supersedes an open still loading: refusing it left the URL on one
+        // chat and the screen (and the composer's send) on the other.
+        if (roomId == openedRoomId) return;
         openingRoom = true;
+        var ticket = ++openTicket;
+        ResetPerChatState();
         var previousRoomId = openedRoomId;
+        var jump = jumpAfterOpen;   // this open's jump: it dies with the open if another chat is picked first
+        jumpAfterOpen = null;
+        // Unsaved changes were asked about before the navigation (OnBeforeNavigation).
+        EndEdit();
+        afterDiscard = null;
+        threadMenu = null;
         openedRoomId = roomId;
-        _ = Notifs.MarkReadByTargetAsync("chat", roomId);
+        // ipop-38: persist the outgoing room's half-typed composer text BEFORE clearing. Both before the first await:
+        // an open that supersedes this one must not find this composer's text under this room's id.
+        if (previousRoomId is not null)
+            FlushComposerDraft(previousRoomId.Value);
+        messageText = "";
+        draftPendingRoom = roomId;
         CancelComposerUpload();
         ClearPendingPreviews();
         pendingAttachments = [];
+        composerOverlayOpen = false;
+        overlaySelectedIndex = 0;
+        roomMediaItems = [];
+        roomMediaLoadedFor = null;
         uploadError = null;
         failedUpload = null;
         composerPasteBoundId = null;
         composerKeyBoundId = null;
+        overlayCaptionKeyBoundId = null;
         mobileRoomsOpen = false;
         CloseAttachment();
         showJumpToLatest = false;
@@ -260,17 +277,11 @@ public partial class Chat
         unreadDividerMsgId = null;
         // The messages element is replaced on room switch, so re-bind the scroll watcher.
         try { await JS.InvokeVoidAsync("ipop.unbindScrollWatch", messagesRef); } catch { }
+        if (ticket != openTicket) return;
         scrollWatchBoundId = null;
         newBelowCount = 0;
         showJumpToLatest = false;
         // Attachment blobs stay cached (LRU-bounded in ChatAttachments) so coming back is instant.
-        // ipop-38: persist the outgoing room's half-typed composer text BEFORE clearing,
-        // and restore the incoming room's draft. Both draft ops are fire-safe (store
-        // swallows storage failures); messageText clears synchronously here so a slow
-        // LoadAsync can never leave room B showing room A's text.
-        if (previousRoomId is not null)
-            FlushComposerDraft(previousRoomId.Value);
-        messageText = "";
         ResetComposerLink();
         replyToMsg = null;
         plusMenuOpen = false;
@@ -282,15 +293,18 @@ public partial class Chat
         try
         {
             await ChatSvc.OpenRoomAsync(roomId);
-            if (ChatSvc.ActiveRoomId != roomId) return; // superseded by a newer open
+            if (ticket != openTicket || ChatSvc.ActiveRoomId != roomId) return; // left, or the room is gone
             // ipop-38: superseded-request guard before assigning — a second room switch
             // during OpenRoomAsync must not paste this room's draft into that one.
             if (roomId == openedRoomId)
                 {
                     var draft = await SafeLoadDraftAsync(roomId);
-                    if (openedRoomId == roomId && ChatSvc.ActiveRoomId == roomId && ChatSvc.RoomError != IPop.Web.Services.ChatLoadError.Gone)
+                    // Never over an edit: its text is in the composer and the draft is with the session.
+                    if (ticket == openTicket && edit is null && openedRoomId == roomId && ChatSvc.ActiveRoomId == roomId && ChatSvc.RoomError != IPop.Web.Services.ChatLoadError.Gone)
                         LoadComposerFromWire(draft);
                 }
+            if (ticket != openTicket) return;
+            draftPendingRoom = null;
             scrollToBottom = true;
             focusComposerPending = true;
             // Must run before MarkReadAsync: marking read zeroes the room's UnreadCount,
@@ -305,15 +319,19 @@ public partial class Chat
             dmUserBlocked = false;
             if (ChatSvc.ActiveRoom?.Type == "dm")
             {
-                var other = ChatSvc.ActiveRoom.Members.FirstOrDefault(m => m.Nik != GetCurrentUserNik());
+                var other = ChatSvc.ActiveRoom.Members.FirstOrDefault(m => m.UserId != GetCurrentUserId());
                 if (other is not null)
                 {
                     var blocked = await Auth.GetAsync<List<Guid>>("/api/chat/blocked-users");
+                    if (ticket != openTicket) return;
                     dmUserBlocked = blocked?.Contains(other.UserId) == true;
                 }
             }
+            // The bell too only now: a chat left before it loaded, or that failed to load, was not read.
+            if (ChatSvc.RoomError == IPop.Web.Services.ChatLoadError.None) _ = Notifs.MarkReadByTargetAsync("chat", roomId);
             // No-ops if the hub is still connecting (fresh tab); ChatState re-runs it on connect.
             await ChatSvc.MarkActiveRoomReadAsync();
+            if (ticket != openTicket) return;
             // Entry point for cross-page jumps (e.g. /chat/pins "open in chat"):
             // ?jump=<messageId> scrolls to that message, pulling older pages as needed.
             var jumpRaw = QueryValue("jump");
@@ -321,11 +339,10 @@ public partial class Chat
             {
                 _ = JumpToMessage(jumpId);
             }
-            else if (jumpAfterOpen is { } pendingJump)
+            else if (jump is { } pendingJump)
             {
                 // Set by a global-drawer card that targeted a different room: the room
                 // switch and the scroll land together instead of two competing navigations.
-                jumpAfterOpen = null;
                 _ = JumpToMessage(pendingJump);
             }
             // Old /chat/group/{id}/settings links land here as ?panel=settings.
@@ -337,7 +354,7 @@ public partial class Chat
         }
         finally
         {
-            openingRoom = false;
+            if (ticket == openTicket) openingRoom = false;
             await InvokeAsync(StateHasChanged);
         }
     }
@@ -399,11 +416,13 @@ public partial class Chat
     private double? anchorFromBottom;
     private int anchorBaseCount;
 
-    private async Task OpenDmByNik(string nik)
+    /// key: a user id (current links) or, for an old link, a NIK.
+    private async Task OpenDmWith(string key)
     {
-        var user = await LookupUserAsync(nik);
-        if (user is not null)
-            await CreateDmWith(user);
+        var pick = NewPick();
+        var user = await LookupUserAsync(key);
+        if (user is not null && StillWanted(pick))
+            await CreateDmWith(user, pick);
     }
 
     /// Directory bulk "Create group" lands here with ?new=group&members=nik1,nik2 —
@@ -412,13 +431,14 @@ public partial class Chat
     {
         StartNewGroup();
         var found = new List<NewChatPerson>();
-        var niks = PLinks.Niks(QueryValue("members"));
-        foreach (var nik in niks)
+        // Ids first; a NIK from an old link still resolves.
+        foreach (var key in PLinks.Niks(QueryValue("members")))
         {
-            if (nik == GetCurrentUserNik()) continue;
-            var user = await LookupUserAsync(nik);
+            if (Guid.TryParse(key, out var keyId) && keyId == GetCurrentUserId()) continue;
+            if (key.Equals(Auth.Me?.Nik, StringComparison.OrdinalIgnoreCase)) continue;
+            var user = await LookupUserAsync(key);
             if (user is not null && newChatPreselected.All(m => m.Id != user.Id))
-                found.Add(new NewChatPerson(user.Id, user.Nik, user.Name, user.Email, null, null, "off"));
+                found.Add(new NewChatPerson(user.Id, user.Nik, user.Name, user.Email, null, null, "off", user.PhotoId, user.AvatarColor));
         }
         // New list instance so the panel's parameter change is noticed.
         newChatPreselected = [.. newChatPreselected, .. found];
@@ -426,12 +446,13 @@ public partial class Chat
     }
 
     /// Exact lookup (search no longer matches NIKs for non-admins).
-    private async Task<UserSearchResult?> LookupUserAsync(string nik)
+    private async Task<UserSearchResult?> LookupUserAsync(string key)
     {
         try
         {
-            var d = await Auth.GetAsync<IPop.Web.Services.DirectoryEmployeeDto>($"/api/chat/users/{Uri.EscapeDataString(nik)}");
-            return d?.UserId is { } id ? new UserSearchResult(id, d.Nik, d.Name, d.Email) : null;
+            var d = await Auth.GetAsync<IPop.Web.Services.DirectoryEmployeeDto>($"/api/chat/users/{Uri.EscapeDataString(key)}");
+            if (d?.UserId is not { } id) return null;
+            return new UserSearchResult(id, d.Nik ?? "", d.Name, d.Email, d.PhotoPath, d.AvatarColor);
         }
         catch { return null; }
     }

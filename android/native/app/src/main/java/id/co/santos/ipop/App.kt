@@ -111,9 +111,11 @@ object ChatStore {
 
 /** Tiny HttpURLConnection helper. TLS uses the app's network security config (system CAs + SJA root). */
 object Http {
-    class Res(val code: Int, val body: String) { val ok get() = code in 200..299 }
+    /** [truncated] = the body was longer than maxBytes; [body] is then empty and must not be used. */
+    class Res(val code: Int, val body: String, val truncated: Boolean = false) { val ok get() = code in 200..299 }
 
-    fun request(method: String, url: String, json: String? = null, bearer: String? = null, timeoutMs: Int = 15_000): Res {
+    fun request(method: String, url: String, json: String? = null, bearer: String? = null, timeoutMs: Int = 15_000,
+                maxBytes: Int = Int.MAX_VALUE): Res {
         val c = URL(url).openConnection() as HttpURLConnection
         try {
             c.requestMethod = method
@@ -130,8 +132,16 @@ object Http {
             }
             val code = c.responseCode
             val stream = if (code >= 400) c.errorStream else c.inputStream
-            val body = stream?.bufferedReader()?.use { it.readText() } ?: ""
-            return Res(code, body)
+            val bytes = java.io.ByteArrayOutputStream()
+            stream?.use { input ->
+                val buf = ByteArray(8 * 1024)
+                while (true) {
+                    val n = input.read(buf); if (n < 0) break
+                    bytes.write(buf, 0, n)
+                    if (bytes.size() > maxBytes) return Res(code, "", truncated = true)
+                }
+            }
+            return Res(code, bytes.toString("UTF-8"))
         } finally {
             c.disconnect()
         }

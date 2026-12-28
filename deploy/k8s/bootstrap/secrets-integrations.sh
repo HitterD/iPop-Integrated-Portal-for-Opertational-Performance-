@@ -22,6 +22,7 @@ IDESK=$(pick "$(ask 'IDesk:ClientSecret')" IDesk__ClientSecret)
 HRIS=$(pick "$(ask 'Hris:ApiKey')" Hris__ApiKey)
 OIDC=$(pick "$(ask 'Oidc:Clients:0:ClientSecret (Sign in with iPop for iDesk)')" Oidc__Clients__0__ClientSecret)
 FCM=$(pick "$(ask 'Fcm:ApiKey (Android push)')" Fcm__ApiKey)
+GCAL=$(pick "$(ask 'GoogleCalendar:ClientSecret (Connect Google, #110; ClientId goes in config.yaml)')" GoogleCalendar__ClientSecret)
 
 args=()
 add() { [ -n "$2" ] && args+=(--from-literal="$1=$2"); return 0; }
@@ -33,6 +34,7 @@ add Push__VapidPrivateKey "$VAPID_PRIV"
 add IDesk__ClientSecret "$IDESK"
 add Hris__ApiKey "$HRIS"
 add Fcm__ApiKey "$FCM"
+add GoogleCalendar__ClientSecret "$GCAL"
 if [ -n "$OIDC" ]; then
   add Oidc__Clients__0__ClientId idesk
   add Oidc__Clients__0__DisplayName iDesk

@@ -21,6 +21,28 @@ public class SlowRequestLogTests
         public string EnvironmentName { get; set; } = "Test";
     }
 
+    // The writer creates the file and appends to it in two steps and keeps it open while writing,
+    // so "the file exists" is not "the line is there": a plain read can see an empty file or hit a
+    // sharing violation. Wait for the condition itself (a complete line, read without locking the
+    // writer out); the 10 s limit only stops a genuinely broken writer from hanging the run.
+    private static async Task<string[]> ReadLinesWhenWrittenAsync(string file)
+    {
+        var deadline = DateTime.UtcNow.AddSeconds(10);
+        while (true)
+        {
+            try
+            {
+                using var fs = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+                using var reader = new StreamReader(fs);
+                var text = await reader.ReadToEndAsync();
+                if (text.EndsWith('\n')) return text.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+            }
+            catch (Exception e) when (e is FileNotFoundException or DirectoryNotFoundException or IOException) { }
+            if (DateTime.UtcNow > deadline) throw new TimeoutException("slow-requests.log never received the line");
+            await Task.Delay(20);
+        }
+    }
+
     [Theory]
     [InlineData("/hubs/chat", true)]
     [InlineData("/api/news/videos/1/stream", true)]
@@ -47,8 +69,7 @@ public class SlowRequestLogTests
             log.Record(ctx, TimeSpan.FromMilliseconds(7512));
 
             var file = Path.Combine(root, "logs", "slow-requests.log");
-            for (var i = 0; i < 50 && !File.Exists(file); i++) await Task.Delay(50);
-            var line = Assert.Single(await File.ReadAllLinesAsync(file));
+            var line = Assert.Single(await ReadLinesWhenWrittenAsync(file));
             Assert.Contains("\t7512ms\t200\tGET\t/api/dashboard", line);
         }
         finally

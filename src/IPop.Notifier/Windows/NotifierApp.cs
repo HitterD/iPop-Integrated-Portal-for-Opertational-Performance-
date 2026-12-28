@@ -10,6 +10,7 @@ public sealed partial class NotifierApp : ApplicationContext
     private readonly LocalState state = LocalState.Load();
     private readonly IPopClient api;
     private readonly SettingsService settings;
+    private readonly SoundPrefsService soundPrefs;
     private readonly DeviceReporter device;
     private readonly PopupManager popups;
     private readonly Leaders leaders;
@@ -45,6 +46,8 @@ public sealed partial class NotifierApp : ApplicationContext
         Integration.Api = api;
         settings = new SettingsService(api, state);
         settings.ApplyStartWithWindows();
+        soundPrefs = new SoundPrefsService(api, state);
+        soundPrefs.ApplyCached();
         Theme.LargeText = settings.Current.TextSize == "large";
         Theme.Mode = settings.Current.Theme;
         Theme.ReducedMotion = settings.Current.Animations == "reduced";
@@ -68,6 +71,7 @@ public sealed partial class NotifierApp : ApplicationContext
             return result.Task;
         };
         popups.CountChanged += UpdateTray;
+        popups.OpenInbox += () => Post(ShowInbox);
         device.Beat += () => Post(() => { api.WebBaseOverride = device.WebBase; devicesItem!.Visible = device.IctTools; UpdateTray(); });
         settings.Changed += s => Post(() =>
         {
@@ -118,6 +122,7 @@ public sealed partial class NotifierApp : ApplicationContext
         tick.Start();
         unreadSoon.Tick += (_, _) => { unreadSoon.Stop(); _ = RefreshUnreadAsync(); };
         inboxSoon.Tick += (_, _) => { inboxSoon.Stop(); if (inbox is { IsDisposed: false, Visible: true }) inbox.Refresh(); };
+        syncSoon.Tick += (_, _) => { syncSoon.Stop(); _ = SyncElsewhereAsync(); };
 
         // Sign-in depends on the saved session only: an update restart (--updated) or a Start menu start keeps it.
         var plan = StartupPlan.Decide(args, api.IsSignedIn);
@@ -153,6 +158,7 @@ public sealed partial class NotifierApp : ApplicationContext
         var generation = api.Generation;
         Toasts.Account = api.Session?.Server + "|" + api.Session?.Nik + "|" + generation;
         await settings.LoadAsync(ct);
+        await soundPrefs.LoadAsync(ct);
         if (ct.IsCancellationRequested || generation != api.Generation || !api.IsSignedIn) return;
         // Before the feed: the first live notification and the backlog already know who is a leader.
         await leaders.LoadAsync(ct);
@@ -161,8 +167,12 @@ public sealed partial class NotifierApp : ApplicationContext
         feed = new Feed(api, state);
         feed.Received += n => Post(() => { if (generation != api.Generation || ct.IsCancellationRequested) return; popups.Show(n); RefreshUnreadSoon(); });
         feed.Backlog += items => Post(() => { if (generation != api.Generation || ct.IsCancellationRequested) return; popups.ShowBacklog(items); RefreshUnreadSoon(); });
-        feed.TicketChatRead += refs => Post(() => { foreach (var r in refs) Toasts.RemoveTicket(r); RefreshUnreadSoon(); });
-        feed.ReadElsewhere += () => Post(RefreshUnreadSoon);
+        feed.TicketChatRead += refs => Post(() => { foreach (var r in refs) Toasts.RemoveTicket(r); RefreshUnreadSoon(); SyncSoon(); });
+        feed.ChatRead += room => Post(() => { if (generation != api.Generation || ct.IsCancellationRequested) return; popups.ChatRead(room); Toasts.RemoveChat(room); state.Toasts.RemoveAll(t => t.Room == room); RefreshUnreadSoon(); SyncSoon(); });
+        feed.ReadElsewhere += () => Post(() => { RefreshUnreadSoon(); SyncSoon(); });
+        feed.SoundsChanged += () => _ = soundPrefs.LoadAsync(ct);
+        feed.Digest += d => _ = ShowDigestAsync(d, generation, ct);
+        feed.FocusChanged += () => Post(() => { if (inbox is { IsDisposed: false, Visible: true }) inbox.Refresh(); });
         feed.ChatToast += t => Post(() => { if (generation == api.Generation && !ct.IsCancellationRequested) OnChatToast(t); });
         feed.Remote += (ev, n) => Post(() => { if (generation == api.Generation && !ct.IsCancellationRequested) OnRemote(ev, n); });
         feed.ReleasePublished += OnReleasePublished;
@@ -171,8 +181,10 @@ public sealed partial class NotifierApp : ApplicationContext
             if (generation != api.Generation || ct.IsCancellationRequested) return;
             if (c) lastConnectedAt = DateTime.Now;
             connected = c; UpdateTray(); if (inbox is { IsDisposed: false }) inbox.Connection(c);
+            if (c) SyncSoon(); // what happened while the connection was down
         });
         try { await feed.StartAsync(ct); } catch (OperationCanceledException) { }
+        SyncSoon(); // toasts from before a restart
         await RefreshUnreadAsync();
     }
 
@@ -182,16 +194,19 @@ public sealed partial class NotifierApp : ApplicationContext
     {
         var s = settings.Effective(DateTime.UtcNow);
         var emergency = t.RequireInteraction || t.Tag.StartsWith("emergency:", StringComparison.Ordinal);
+        if (!popups.ChatAlertAllowed(t.Url, t.MessageId, emergency)) { Log.Info("chat", "same chat event already shown; skipped"); return; } // a retry, or its @mention / emergency notification
         var n = new Notice(ChatNoticeId(t), "chat", emergency ? "chat.emergency" : "chat.message", t.Title, t.Body,
-            emergency ? "high" : "normal", t.Url, DateTime.UtcNow, t.SenderId).Classified(s, leaders);
+            emergency ? "high" : "normal", t.Url, DateTime.UtcNow, t.SenderId) { Synthetic = true }.Classified(s, leaders);
         if (n.NeedsAction) { popups.ShowChat(n); return; }
         if (s.HideMessageToasts) return;
         if (s.Popups != "on" || popups.Held(n, s)) return;
         Toasts.ShowChat(t);
-        Sounds.Play(t.Title.Contains(" · ") ? "group" : "dm", s);
+        ToastRecord.Remember(state.Toasts, new ToastRecord { Tag = Toasts.TagOf(t.Tag), Room = Toasts.RoomOf(t.Url), At = DateTime.UtcNow });
+        state.Save();
+        Sounds.Play(Sounds.ForModule(t.Title.Contains(" · ") ? "group" : "dm"), s);
     }
 
-    /// A stable id per chat toast (PopupManager keeps one window per conversation anyway).
+    /// A stable id per chat toast (PopupManager keeps one window per conversation anyway). Not a request id: Synthetic.
     private static Guid ChatNoticeId(ToastPayload t) =>
         new(System.Security.Cryptography.MD5.HashData(System.Text.Encoding.UTF8.GetBytes("chat|" + t.Tag + "|" + t.Url)));
 
@@ -235,7 +250,9 @@ public sealed partial class NotifierApp : ApplicationContext
             else
             {
                 var s = settings.Effective(DateTime.UtcNow);
-                act = InboxThreads.CountNeedsAction(page.Items.Select(i => (i.Id, i.TargetUrl, Notice.From(i).Classified(s, leaders).NeedsAction)));
+                // Unread only: in the act tier, or the server says something is owed (an URGENT from a colleague).
+                act = InboxThreads.CountNeedsAction(page.Items.Select(i => (i.Id, i.TargetKey, i.TargetUrl, InboxThreads.CountsAsAction(i.TargetKey,
+                    i.EventType, Notice.From(i).Classified(s, leaders).NeedsAction, InboxThreads.Owes(i.Needs, i.NeedsResolvedAt, i.NeedsUntil, i.Body, DateTime.UtcNow)))));
             }
         }
         Post(() => { actUnread = act; popups.ActCount = act; UpdateTray(); });
@@ -261,6 +278,7 @@ public sealed partial class NotifierApp : ApplicationContext
         signIn.SignedIn += () => Post(() => { EndBrowserSignIn(); _ = StartSessionAsync(); tray.ShowBalloonTip(3000, "iPop Notifier", "You're signed in. Notifications will appear here.", ToolTipIcon.Info); });
         signIn.WithBrowser += (again, server) => Post(() => { if (!api.IsSignedIn) api.SignInServer = server; OpenBrowserSignIn(again); });
         signIn.PastedCode += code => Post(() => OnPastedCode(code));
+        signIn.BrowserCancelled += () => Post(() => { if (browser is not null) Log.Info("signin", "browser: cancelled, back to employee ID"); EndBrowserSignIn(); });
         signIn.Show();
         signIn.Activate();
     }
@@ -302,7 +320,8 @@ public sealed partial class NotifierApp : ApplicationContext
                 devicesItem.Visible = false;
                 device.Reset();
                 unread = 0; connected = false;
-                state.Shown.Clear(); state.Held.Clear(); state.LastShownAt = null; state.SettingsJson = null;
+                state.Shown.Clear(); state.Held.Clear(); state.Toasts.Clear(); state.LastShownAt = null; state.SettingsJson = null; state.HideContent = null;
+                soundPrefs.Reset();
                 state.Save();
                 UpdateTray();
                 done.TrySetResult();
@@ -387,8 +406,9 @@ public sealed partial class NotifierApp : ApplicationContext
         return new
         {
             name = device.DisplayName ?? api.Session?.Name ?? "",
-            // The maximized Inbox's chat pane tells my own messages apart (MessageDto.SenderNik), as the popups do.
+            // The maximized Inbox's chat pane tells my own messages apart (MessageDto.SenderId, else SenderNik), as the popups do.
             nik = api.Session?.Nik,
+            userId = api.UserId,
             unread,
             act = actUnread,
             tiers = c.Tiers,
@@ -467,7 +487,7 @@ public sealed partial class NotifierApp : ApplicationContext
         if (devices is { IsDisposed: false }) { devices.Activate(); return; }
         devices = new DevicesWindow(api);
         devices.RemoteRequested += (id, mode) => _ = StartRemoteAsync(id, mode);
-        devices.OpenRemoteRequested += ShowRemoteBook;
+        devices.OpenRemoteRequested += () => { if (device.CanRemote) ShowRemoteBook(); };
         devices.Show();
     }
 
@@ -510,10 +530,10 @@ public sealed partial class NotifierApp : ApplicationContext
             case "inbox": ShowInbox(); break;
             case "settings": ShowSettings(); break;
             case "devices": ShowDevices(); break;
-            case "remote" when device.IctTools && q["device"] is null: ShowRemoteBook(); break;
+            case "remote" when device.CanRemote && q["device"] is null: ShowRemoteBook(); break;
             // ipop-notifier://remote?device=<id>&mode=view — same as Devices → Remote help (the server still checks
             // the ICT role, and the user still has to allow it).
-            case "remote" when device.IctTools && Guid.TryParse(q["device"], out var dev):
+            case "remote" when device.CanRemote && Guid.TryParse(q["device"], out var dev):
                 _ = StartRemoteAsync(dev, q["mode"] == "view" ? "view" : "control");
                 break;
         }
@@ -562,7 +582,8 @@ public sealed partial class NotifierApp : ApplicationContext
                     }
                 }
                 // A call in iPop (browser or phone) counts as busy too: no restart in the middle of it.
-                if (updater.Pending is not null) inCall = await InCallAsync();
+                if (updater.Pending is not null)
+                    inCall = await IPop.Application.Notifier.NotifierUpdatePolicy.CallStatusIfNeededAsync(updater.NextStep(RemoteBusy()), InCallAsync);
                 Post(StepUpdate);
             }
             catch (Exception ex) when (ex is not OperationCanceledException)

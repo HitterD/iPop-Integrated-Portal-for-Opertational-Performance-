@@ -129,7 +129,7 @@ public class HtmlWindow : Form
         Native.DarkTitle(Handle, Theme.IsDark);
         try
         {
-            await WebHost.InitAsync(View, page, (type, msg) => BeginInvoke(() => HandleMessage(type, msg)));
+            await WebHost.InitAsync(View, page, (type, msg) => BeginInvoke(() => HandleMessage(type, msg)), CaptureSource);
         }
         catch (Exception ex)
         {
@@ -162,6 +162,9 @@ public class HtmlWindow : Form
 
     protected virtual void OnReady() { }
 
+    /// Remote host page only (hotfix 1.8.3): which screen its WebView2 environment shares ("Screen 2"…); null = normal.
+    protected virtual string? CaptureSource => null;
+
     /// The page could not be created at all (WebView2 refused): windows without a visible UI (the remote host) end
     /// their work here instead of waiting for a "ready" that never comes.
     public event Action<Exception>? WebViewFailed;
@@ -188,12 +191,28 @@ public class HtmlWindow : Form
 
     protected int Scale(int logical) => (int)Math.Round(logical * DeviceDpi / 96.0);
 
+    /// The working area of the screen the person is working on (where the cursor is).
+    protected static Rectangle WorkArea() => Screen.FromPoint(Cursor.Position).WorkingArea;
+
     /// Opens at a fixed logical size scaled to this screen's DPI, never larger than the working area.
     protected void FitStandardSize(Size logical)
     {
-        var area = Screen.FromPoint(Cursor.Position).WorkingArea;
-        var gap = Scale(12);
-        ClientSize = new Size(Math.Min(Scale(logical.Width), area.Width - 2 * gap), Math.Min(Scale(logical.Height), area.Height - 2 * gap));
+        var (w, h) = IPop.Application.Notifier.WindowFit.Standard(logical.Width, logical.Height, DeviceDpi, WorkArea().Width, WorkArea().Height);
+        ClientSize = new Size(w, h);
+    }
+
+    /// Bottom-right corner of the working area, a small inset from the edges (small notices: update, help request).
+    protected void PlaceBottomRight(Rectangle area)
+    {
+        var (x, y) = IPop.Application.Notifier.WindowFit.BottomRight(Width, Height, area.Left, area.Top, area.Width, area.Height, DeviceDpi);
+        Location = new Point(x, y);
+    }
+
+    /// Centre of the working area.
+    protected void PlaceCentered(Rectangle area)
+    {
+        var (x, y) = IPop.Application.Notifier.WindowFit.Center(Width, Height, area.Left, area.Top, area.Width, area.Height);
+        Location = new Point(x, y);
     }
 
     protected override void Dispose(bool disposing)

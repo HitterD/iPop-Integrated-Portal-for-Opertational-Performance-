@@ -4,7 +4,13 @@ namespace IPop.Application.Realtime;
 /// server cannot drift. Keep it dependency-free.
 public static class RealtimeEvents
 {
+    // Legacy (NIK): only to the PresenceLegacyGroup, i.e. admins by default (item 261, Api PresenceLegacyPolicy).
     public const string PresenceChanged = "presenceChanged";   // (nik, status)
+    public const string PresenceChangedById = "presenceChangedById"; // (userId, status) — no NIK, to everyone
+    // Non-admin connections join this group only under Presence:ClientIdOnly=false (rollback) or, when unmarked
+    // (no ?idOnly=1 on the hub URL), Presence:LegacyForUnmarkedClients=true. PresenceIdOnly leaves it (backup).
+    public const string PresenceLegacyGroup = "presence-legacy";
+    public const string PresenceIdOnlyMethod = "PresenceIdOnly";
     public const string DirectoryChanged = "directoryChanged"; // ()
     public const string AuditChanged = "auditChanged";         // ()
     public const string BadgeChanged = "badgeChanged";         // (key, count)

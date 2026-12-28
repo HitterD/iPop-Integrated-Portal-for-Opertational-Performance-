@@ -38,6 +38,13 @@ jobs:
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: 10.0.x
+      # The runner image ships the Microsoft apt repo, which intermittently returns 403 "no longer signed". Nothing here
+      # installs from it (dotnet comes from setup-dotnet, the rest from Ubuntu), so drop it before any apt-get update.
+      - name: Drop the Microsoft apt source (flaky 403, not needed)
+        run: |
+          sudo find /etc/apt/sources.list.d -maxdepth 1 -type f \( -name '*microsoft*' -o -name '*packages-microsoft*' \) -print -delete
+          sudo sed -i '/packages\.microsoft\.com/d' /etc/apt/sources.list 2>/dev/null || true
+          grep -rl 'packages\.microsoft\.com' /etc/apt 2>/dev/null || echo "no packages.microsoft.com source left"
       - name: Fonts for DevExpress PDF rendering
         run: sudo apt-get update -qq && sudo apt-get install -y -qq libfontconfig1 libfreetype6 fonts-dejavu-core fonts-liberation
       - uses: actions/cache@v4
@@ -101,11 +108,144 @@ jobs:
         run: |
           set -e
           for f in tests/*.test.cjs tests/*.test.mjs; do echo "== $f"; node "$f"; done
-      - name: Mail upload admission in Chromium (synthetic origin, single browser)
+      # The runner image ships the Microsoft apt repo, which intermittently returns 403 "no longer signed". Nothing here
+      # installs from it (dotnet comes from setup-dotnet, the rest from Ubuntu), so drop it before any apt-get update.
+      - name: Drop the Microsoft apt source (flaky 403, not needed)
+        run: |
+          sudo find /etc/apt/sources.list.d -maxdepth 1 -type f \( -name '*microsoft*' -o -name '*packages-microsoft*' \) -print -delete
+          sudo sed -i '/packages\.microsoft\.com/d' /etc/apt/sources.list 2>/dev/null || true
+          grep -rl 'packages\.microsoft\.com' /etc/apt 2>/dev/null || echo "no packages.microsoft.com source left"
+      - name: Mail upload admission, real-file drop, New Message window, emoji picker placement, chat toolbar hover and Files list real input in Chromium (synthetic origin, single browser)
         run: |
           npm install --prefix "$RUNNER_TEMP/upload-browser" --no-save --package-lock=false playwright@1.56.1
           "$RUNNER_TEMP/upload-browser/node_modules/.bin/playwright" install --with-deps chromium
           NODE_PATH="$RUNNER_TEMP/upload-browser/node_modules" node tests/mail-upload-admission.browser.cjs
+          NODE_PATH="$RUNNER_TEMP/upload-browser/node_modules" node tests/mail-drop.browser.cjs
+          # New Message window: real-mouse corner resize, size remembered per device, Reset size, phone untouched, real-file drop zone (BIGIS 209).
+          NODE_PATH="$RUNNER_TEMP/upload-browser/node_modules" node tests/mail-compose-window.browser.cjs
+          NODE_PATH="$RUNNER_TEMP/upload-browser/node_modules" node tests/emoji-picker.browser.cjs
+          # Chat message toolbar: real mouse from bubble to button never drops the bar; 32px buttons; app tooltips (BIGIS 97).
+          NODE_PATH="$RUNNER_TEMP/upload-browser/node_modules" node tests/chat-toolbar.browser.cjs
+          # Chat message runs: real Blazor markup (tests/fixtures) in real CSS - photo/name only on the first bubble, 2px/10px rhythm, break rules, 390px.
+          NODE_PATH="$RUNNER_TEMP/upload-browser/node_modules" node tests/chat-message-runs.browser.cjs
+          # Chat "On leave" (item 232): ring dot, pill, status line, thread strip, member row from real Blazor markup; light/dark/Christmas, 820 and 390 px.
+          NODE_PATH="$RUNNER_TEMP/upload-browser/node_modules" node tests/chat-on-leave.browser.cjs
+          # Files list: real wheel over 5,000 virtual rows keeps every icon right; keys, lasso, native drag-and-drop, scroll memory.
+          NODE_PATH="$RUNNER_TEMP/upload-browser/node_modules" node tests/files-list.browser.cjs
+          # Phone row swipe: real CDP touch - no page error, the next tap is not swallowed, action buttons work (item 645).
+          NODE_PATH="$RUNNER_TEMP/upload-browser/node_modules" node tests/swipe-rows.browser.cjs
+      - name: Chat popup waits behind an open sheet or dialog on phones, closed dialogs never hide it (real stylesheet, no server)
+        run: |
+          NODE_PATH="$RUNNER_TEMP/upload-browser/node_modules" node tests/chat-popup-over-sheet.browser.cjs
+
+  android-publish:
+    name: Android publish tooling (PowerShell 7)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      # Throwaway key + fake apksigner/aapt2; the signature is checked by Java (SHA256withECDSA DER) and openssl.
+      - name: Publish scripts
+        shell: pwsh
+        run: ./tests/android-publish.Tests.ps1
+
+  shell-browser:
+    name: Shell sidebar in Chromium (serves the Web app, API mocked)
+    runs-on: ubuntu-24.04
+    env:
+      DOTNET_NOLOGO: "1"
+      DevExpress_License: ${{ secrets.DEVEXPRESS_LICENSE }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - uses: actions/cache@v4
+        with:
+          path: ~/.nuget/packages
+          key: nuget-${{ runner.os }}-${{ hashFiles('**/*.csproj') }}
+          restore-keys: nuget-${{ runner.os }}-
+      - name: DevExpress package feed
+        env:
+          DX_FEED: ${{ secrets.DEVEXPRESS_NUGET_FEED }}
+        run: |
+          if [ -z "$DX_FEED" ]; then echo "::error::Secret DEVEXPRESS_NUGET_FEED is not set (see docs/deploy/k3s/03-github-secrets.md)"; exit 1; fi
+          dotnet nuget add source "$DX_FEED" -n devexpress
+      - name: Build and serve the Web app
+        run: |
+          dotnet build src/IPop.WebHost/IPop.WebHost.csproj -c Release -o "$RUNNER_TEMP/webhost"
+          cd "$RUNNER_TEMP/webhost"
+          ASPNETCORE_URLS=http://127.0.0.1:5173 ASPNETCORE_ENVIRONMENT=Production nohup dotnet IPop.WebHost.dll > "$RUNNER_TEMP/webhost.log" 2>&1 &
+          for i in $(seq 1 60); do curl -fsS -o /dev/null http://127.0.0.1:5173/js/micro.js && break; sleep 1; done
+          curl -fsS -o /dev/null http://127.0.0.1:5173/js/micro.js
+      - name: Drop the Microsoft apt source (flaky 403, not needed)
+        run: |
+          sudo find /etc/apt/sources.list.d -maxdepth 1 -type f \( -name '*microsoft*' -o -name '*packages-microsoft*' \) -print -delete
+          sudo sed -i '/packages\.microsoft\.com/d' /etc/apt/sources.list 2>/dev/null || true
+      - name: Sidebar tab, labels and account menu (real clicks, light/dark, Christmas on/off)
+        run: |
+          npm install --prefix "$RUNNER_TEMP/shell-browser" --no-save --package-lock=false playwright@1.56.1
+          "$RUNNER_TEMP/shell-browser/node_modules/.bin/playwright" install --with-deps chromium
+          NODE_PATH="$RUNNER_TEMP/shell-browser/node_modules" BASE=http://127.0.0.1:5173 node tests/shell-sidebar-pill.browser.cjs
+      - name: Mail reading pane follows the picked message (real clicks, two unread messages in one thread, API mocked)
+        run: |
+          NODE_PATH="$RUNNER_TEMP/shell-browser/node_modules" BASE=http://127.0.0.1:5173 node tests/mail-thread-selected.browser.cjs
+      - name: Calendar page does not scroll document on source focus or view switches (API mocked)
+        run: |
+          NODE_PATH="$RUNNER_TEMP/shell-browser/node_modules" BASE=http://127.0.0.1:5173 node tests/calendar-page-scroll.browser.cjs
+      - name: A late failure of the page just left never replaces the new page (real sidebar click, API mocked)
+        run: |
+          NODE_PATH="$RUNNER_TEMP/shell-browser/node_modules" BASE=http://127.0.0.1:5173 node tests/shell-route-race.browser.cjs
+      - name: Calendar event detail drawer scrolls smoothly with 14+ invitees (API mocked)
+        run: |
+          NODE_PATH="$RUNNER_TEMP/shell-browser/node_modules" BASE=http://127.0.0.1:5173 node tests/calendar-detail-scroll.browser.cjs
+      - name: Calendar person page for a non-admin (nik null; Chat, Ask, Follow, Invite by id; API mocked)
+        run: |
+          NODE_PATH="$RUNNER_TEMP/shell-browser/node_modules" BASE=http://127.0.0.1:5173 node tests/calendar-person-nonadmin.browser.cjs
+      - name: People search in Ctrl+K, the phone search and the chat sidebar (real keyboard, wheel and touch; the search API is the real one over a seeded SQLite)
+        run: |
+          dotnet build tests/IPop.SearchApiHost/IPop.SearchApiHost.csproj -c Release -o "$RUNNER_TEMP/searchapi"
+          nohup dotnet "$RUNNER_TEMP/searchapi/IPop.SearchApiHost.dll" http://127.0.0.1:5290 > "$RUNNER_TEMP/searchapi.log" 2>&1 &
+          for i in $(seq 1 60); do curl -fsS -o /dev/null http://127.0.0.1:5290/api/search/modules && break; sleep 1; done
+          NODE_PATH="$RUNNER_TEMP/shell-browser/node_modules" BASE=http://127.0.0.1:5173 SEARCH_API=http://127.0.0.1:5290 node tests/chat-people-search.browser.cjs
+      - name: Chat users endpoints send no NIK to an ordinary user (New chat, Add member, mailto, profile drawer; the endpoints are the real ones over the seeded SQLite)
+        run: |
+          NODE_PATH="$RUNNER_TEMP/shell-browser/node_modules" BASE=http://127.0.0.1:5173 SEARCH_API=http://127.0.0.1:5290 node tests/chat-users-no-nik.browser.cjs
+      - name: Global search v2 in Ctrl+K and on the phone (real keyboard, clicks and taps; Tab between chips, preview, admin-only facts; same search API)
+        run: |
+          NODE_PATH="$RUNNER_TEMP/shell-browser/node_modules" BASE=http://127.0.0.1:5173 SEARCH_API=http://127.0.0.1:5290 node tests/global-search.browser.cjs
+      - name: Chat opened by a direct link shows profile photos on the first bubble of a run (photo map landing late, API mocked)
+        run: |
+          NODE_PATH="$RUNNER_TEMP/shell-browser/node_modules" BASE=http://127.0.0.1:5173 node tests/chat-coldlink-avatar.browser.cjs
+      - name: Chat by user id as an ordinary user (NIKs blanked) and an admin (REST and SignalR are the real ones over a seeded SQLite)
+        run: |
+          dotnet build tests/IPop.ChatApiHost/IPop.ChatApiHost.csproj -c Release -o "$RUNNER_TEMP/chatapi"
+          cd "$RUNNER_TEMP/chatapi" && nohup dotnet IPop.ChatApiHost.dll http://127.0.0.1:5295 > "$RUNNER_TEMP/chatapi.log" 2>&1 &
+          for i in $(seq 1 60); do curl -fsS -o /dev/null http://127.0.0.1:5295/__test/seed && break; sleep 1; done
+          NODE_PATH="$RUNNER_TEMP/shell-browser/node_modules" BASE=http://127.0.0.1:5173 CHAT_API=http://127.0.0.1:5295 node tests/chat-userid.browser.cjs
+      - name: Chat edit in the composer, thread replies, discard question and the empty pane (real keys, clicks and a phone long-press; same API)
+        run: |
+          NODE_PATH="$RUNNER_TEMP/shell-browser/node_modules" BASE=http://127.0.0.1:5173 CHAT_API=http://127.0.0.1:5295 node tests/chat-edit.browser.cjs
+      - name: The same chat reopens after every Back (phone taps, browser Back, links, discard question, desktop Escape; same API)
+        run: |
+          NODE_PATH="$RUNNER_TEMP/shell-browser/node_modules" BASE=http://127.0.0.1:5173 CHAT_API=http://127.0.0.1:5295 node tests/chat-phone-reopen.browser.cjs
+      - name: Nothing answering late lands on the chat picked next (Ctrl+K, links, notifications, dialogs, voice; slow answers released out of order; same API)
+        run: |
+          NODE_PATH="$RUNNER_TEMP/shell-browser/node_modules" BASE=http://127.0.0.1:5173 CHAT_API=http://127.0.0.1:5295 node tests/chat-stale-load.browser.cjs
+      - name: The microphone stops with its chat or page, a refused voice message says so, info-panel confirms answer on one click (fake microphone; same API)
+        run: |
+          NODE_PATH="$RUNNER_TEMP/shell-browser/node_modules" BASE=http://127.0.0.1:5173 CHAT_API=http://127.0.0.1:5295 node tests/chat-recording-dialogs.browser.cjs
+      - name: Presence without NIK for an ordinary user (/hubs/app?idOnly=1, dots live by user id, no NIK frame; admin keeps the legacy event; same API)
+        run: |
+          NODE_PATH="$RUNNER_TEMP/shell-browser/node_modules" BASE=http://127.0.0.1:5173 CHAT_API=http://127.0.0.1:5295 node tests/presence-idonly.browser.cjs
+      - name: Chat after every hub dropped (messages, unread and status missed meanwhile show; list read once; same API)
+        run: |
+          NODE_PATH="$RUNNER_TEMP/shell-browser/node_modules" BASE=http://127.0.0.1:5173 CHAT_API=http://127.0.0.1:5295 node tests/chat-reconnect.browser.cjs
+      - name: Web host log
+        if: failure()
+        run: tail -n 80 "$RUNNER_TEMP/webhost.log" "$RUNNER_TEMP/chatapi.log" || true
 
   draw-editor:
     name: Drawing bundle tests (whiteboard canvas + old Excalidraw)

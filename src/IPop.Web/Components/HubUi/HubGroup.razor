@@ -1,0 +1,40 @@
+@* A reply and everything under it, oldest first: two shown, the rest behind "View N more replies". A pinned answer
+   and its replies sit in one quiet card. *@
+@{
+    var all = S.Tree.Under(Head.Id);
+    var least = Math.Max(2, all.ToList().FindIndex(x => x.Pinned) + 1);   // never fold the pinned answer away
+    var open = S.OpenGroups.Contains(Head.Id);
+    var shown = open ? all.Count : Math.Min(least, all.Count);
+    var rest = all.Skip(shown).ToList();
+}
+<div class="hb-thr sep @(Head.Pinned ? "hb2-pinned" : "")">
+    <HubPostView Post="Head" Line="@(all.Count > 0)" />
+    @for (var i = 0; i < shown; i++)
+    {
+        <HubPostView Post="all[i]" Kid="true" Above="@(i == 0 ? Head : all[i - 1])" Line="@(i < all.Count - 1)" @key="all[i].Id" />
+    }
+    @if (rest.Count > 0)
+    {
+        var live = rest.Count(x => !x.Deleted);
+        var fresh = rest.Count(x => S.NewIds.Contains(x.Id));
+        var faces = rest.Where(x => !x.Deleted && x.Author is not null).Select(x => x.Author!).DistinctBy(x => x.Id).Take(3).ToList();
+        <div class="hb2-more">
+            <div class="hb2-faces"><HubStack People="faces" Size="18" Max="3" /></div>
+            <button type="button" @onclick="() => Fold(false)">View @live more @(live == 1 ? "reply" : "replies")@if (fresh > 0) {<em>@fresh new</em>}</button>
+        </div>
+    }
+    else if (open && all.Count > least)
+    {
+        <div class="hb2-more end"><div></div><button type="button" @onclick="() => Fold(true)">Hide replies</button></div>
+    }
+</div>
+
+@code {
+    [Parameter, EditorRequired] public HubPostDto Head { get; set; } = default!;
+
+    private void Fold(bool hide)
+    {
+        if (hide) S.OpenGroups.Remove(Head.Id); else S.OpenGroups.Add(Head.Id);
+        S.Notify();
+    }
+}

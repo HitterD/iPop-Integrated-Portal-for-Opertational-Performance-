@@ -47,6 +47,12 @@ public sealed class ChatMentionNotifyWorker(IServiceScopeFactory scopeFactory, I
                     {
                         try
                         {
+                            // Deleted, or the person was removed, before their mention went out.
+                            if (mention.Message.IsDeleted || !await db.ChatRoomMembers.AnyAsync(m => m.RoomId == mention.Message.RoomId && m.UserId == mention.UserId && m.LeftAt == null, stoppingToken))
+                            {
+                                mention.NotifiedAt = now;
+                                continue;
+                            }
                             if (blocked.Contains((mention.UserId, mention.Message.SenderId)))
                             {
                                 mention.NotifiedAt = now;
@@ -59,12 +65,17 @@ public sealed class ChatMentionNotifyWorker(IServiceScopeFactory scopeFactory, I
                                 mention.NotifiedAt = now;
                                 continue;
                             }
-                            var preview = IPop.Application.Chat.Mentions.MentionPlainText.Project(mention.Message.Content, 120);
+                            // Poll/note cards are stored as JSON: the toast gets "Poll: <question>" / "Note: <title>", never the JSON.
+                            var preview = ChatPreviewText.Notification(mention.Message.Content, ChatPreviewText.DefaultMax);
                             var senderName = mention.Message.Sender?.Name ?? "Unknown";
                             // A DM has no name: title it after the sender rather than a generic "Chat".
                             var roomName = mention.Message.Room?.Name ?? senderName;
                             await gateway.SendMentionNotificationAsync(mention.UserId, senderName, roomName, preview, true, stoppingToken,
                                 mention.MessageId, mention.Message.RoomId, mention.Message.SenderId);
+                            await IPop.Infrastructure.Notifications.ChatNotificationCleanup.RecheckAsync(db, mention.MessageId, [mention.UserId], stoppingToken);
+                            // Read before this pass got to it (the chat was open): nothing left to wait for.
+                            await ChatMentionNeeds.ResolveIfReadAsync(db, scope.ServiceProvider.GetService<IPop.Application.Notifications.INotificationNeeds>(),
+                                mention.UserId, mention.Message.RoomId, log);
                             mention.NotifiedAt = DateTime.UtcNow;
                         }
                         catch (Exception ex) when (ex is not OperationCanceledException || !stoppingToken.IsCancellationRequested)

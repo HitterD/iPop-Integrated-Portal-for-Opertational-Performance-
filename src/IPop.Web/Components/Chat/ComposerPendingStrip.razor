@@ -1,0 +1,73 @@
+@using IPop.Web.Models
+@using IPop.Web.Services
+
+@if (Items.Count > 0)
+{
+    <div class="pending-strip">
+        @for (var i = 0; i < Items.Count; i++)
+        {
+            var idx = i;
+            var a = Items[i];
+            var dto = a.AsDto();
+            var isVisual = ChatAttachments.IsVisualMedia(dto);
+            var isVideo = ChatAttachments.Kind(dto) == AttachmentKind.Video;
+            var dur = ChatAttachments.FormatDuration(a.DurationSeconds);
+
+            <div @key="a.Id" class="pending-item @(isVisual ? "has-thumb" : "")" title="@a.FileName">
+                @if (isVisual)
+                {
+                    <button type="button" class="pending-thumb-btn" @onclick="() => OnOpenOverlayAt.InvokeAsync(idx)" title="Preview @a.FileName">
+                        @if (a.PreviewUrl is not null)
+                        {
+                            <img class="mi-revealed" src="@a.PreviewUrl" alt="@a.FileName" />
+                        }
+                        else
+                        {
+                            <span class="pending-thumb-fallback"><i data-lucide="video"></i></span>
+                        }
+                        @if (isVideo)
+                        {
+                            <span class="pending-vid-badge">
+                                <svg viewBox="0 0 24 24"><path d="m22 8-6 4 6 4V8Z" /><rect x="2" y="6" width="14" height="12" rx="2" /></svg>
+                                @if (!string.IsNullOrEmpty(dur))
+                                {
+                                    <span>@dur</span>
+                                }
+                            </span>
+                        }
+                    </button>
+                }
+                else
+                {
+                    <span class="ic attachment-icon" style="--attachment-accent:@ChatAttachments.Accent(dto)">
+                        <i data-lucide="@ChatAttachments.Icon(dto)"></i>
+                    </span>
+                    <span class="txt">
+                        <span class="nm">@a.FileName</span>
+                        <span class="sz">@ChatAttachments.TypeLabel(dto) · @ChatAttachments.FormatSize(a.FileSize)</span>
+                    </span>
+                }
+                <button type="button" class="rm" title="Remove" aria-label="Remove attachment"
+                        @onclick="() => OnRemove.InvokeAsync(a.Id)" @onclick:stopPropagation>
+                    <i data-lucide="x"></i>
+                </button>
+            </div>
+        }
+    </div>
+}
+
+@if (Uploading)
+{
+    <div class="pending-strip" role="status" aria-live="polite">
+        <div class="pending-item uploading"><span class="att-skeleton"></span></div>
+        <span>Uploading @UploadingCount file(s)…</span>
+    </div>
+}
+
+@code {
+    [Parameter] public IReadOnlyList<PendingAttachmentItem> Items { get; set; } = [];
+    [Parameter] public bool Uploading { get; set; }
+    [Parameter] public int UploadingCount { get; set; }
+    [Parameter] public EventCallback<Guid> OnRemove { get; set; }
+    [Parameter] public EventCallback<int> OnOpenOverlayAt { get; set; }
+}

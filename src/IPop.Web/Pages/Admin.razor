@@ -29,6 +29,7 @@ else if (Phone.IsPhone)
     @if (string.IsNullOrEmpty(Section)) { <AdminHomePhone IsAdmin="Auth.IsAdmin" /> }
     else if (Current?.Slug == "approval") { <PhoneScreen Title="Approvers" Class="m-admin-approval"><a href="/admin">‹ Administration</a><AdminApproval /></PhoneScreen> }
     else if (Current?.Slug == "users") { <AdminUserManagement @ref="userRef" /> }
+    else if (Current?.Slug == "calendar-types") { <PhoneScreen Title="Event types" Class="m-admin-event-types"><a href="/admin">‹ Administration</a><AdminEventTypes /></PhoneScreen> }
     else if (Current?.Slug == "announcements") { <PhoneScreen Title="Announcements" Class="m-admin-announcements"><a href="/admin">‹ Administration</a><AdminAnnouncements @ref="announceRef" /></PhoneScreen> }
     else { <AdminReadOnlyPhone Section="@(Current?.Slug ?? "organization")" Title="@(Current?.Label ?? "Administration")" /> }
 }
@@ -108,6 +109,9 @@ else if (Current is not null)
             case "calendar":
                 <AdminHolidays />
                 break;
+            case "calendar-types":
+                <AdminEventTypes />
+                break;
             case "notifier":
                 <AdminNotifier />
                 break;
@@ -116,6 +120,9 @@ else if (Current is not null)
                 break;
             case "email":
                 <AdminEmail />
+                break;
+            case "mail":
+                <AdminMailTags />
                 break;
         }
     </section>

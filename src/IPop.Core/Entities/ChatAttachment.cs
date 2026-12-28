@@ -10,6 +10,9 @@ public class ChatAttachment
     public required string SynologyServer { get; set; }
     public required string SynologyPath { get; set; }
     public string? ThumbnailPath { get; set; }
+    public int? Width { get; set; }
+    public int? Height { get; set; }
+    public double? DurationSeconds { get; set; }
     public DateTime CreatedAt { get; set; }
 
     public ChatMessage Message { get; set; } = default!;

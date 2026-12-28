@@ -220,6 +220,23 @@ public static class TicketUi
         return string.IsNullOrEmpty(time) ? s : $"{s}, {time}";
     }
 
+    /// The installation slot, or null: the visit iDesk has, else the slot picked on the form. Every slot is the
+    /// requester's wish until iDesk can confirm one, so it is never called the "ICT visit".
+    public static string? RequestedTime(TicketDetailDto t)
+        => t.Visit is { } v ? Local(v.Start).ToString("ddd d MMM, HH:mm", En)
+            : ScheduleLabel(t.ScheduledDate, t.ScheduledTime) is { Length: > 0 } picked ? picked : null;
+
+    /// Chat day separators and bubble times.
+    public static string DayLabel(DateTime utc, DateTime? now = null)
+    {
+        var t = Local(utc); var n = now ?? DateTime.Now;
+        if (t.Date == n.Date) return "Today";
+        if (t.Date == n.Date.AddDays(-1)) return "Yesterday";
+        return t.ToString(t.Year == n.Year ? "d MMM" : "d MMM yyyy", En);
+    }
+
+    public static string Clock(DateTime utc) => Local(utc).ToString("HH:mm", En);
+
     // ── SLA ──
     /// (css, label) for the Target row: Met / Missed / On track / "x h left" / Overdue.
     public static (string Css, string Label)? Sla(TicketDetailDto t, DateTime? nowUtc = null)
@@ -293,13 +310,19 @@ public static class TicketUi
                 "resolved" => ("hot", "check", string.IsNullOrWhiteSpace(e.Assignee) ? "Marked <b>resolved</b>" : $"Marked <b>resolved</b> by {E(e.Assignee)}", when),
                 "closed" => ("ok", "check-check", "<b>Closed</b>", when),
                 "message_created" => ("inf", "message-square", string.IsNullOrWhiteSpace(e.Assignee) ? "ICT replied" : $"<b>{E(e.Assignee)}</b> replied", when),
-                "visit_changed" => ("inf", "calendar-clock", "ICT visit <b>rescheduled</b>", when),
+                "visit_changed" => ("inf", "calendar-clock", "Requested time <b>changed</b>", when),
                 _ => StatusChange(e.ToStatus, when),
             };
             rows.Add(new(key, css, icon, new MarkupString(html), sub));
         }
         if (rows.Count == 0 && t.Status == TicketStatus.Sending)
             rows.Add(new("waiting", "inf", "loader", new MarkupString("Waiting for iDesk to answer"), Stamp(t.CreatedAt, now)));
+        // Tickets that reached the mirror through a sync have no events. Show what is known, never invented history.
+        var newest = t.Events.Count == 0 ? t.CreatedAt : t.Events.Max(e => e.OccurredAt);
+        if (!IsPending(t.Status) && t.UpdatedAt > newest.AddMinutes(1))
+            rows.Insert(0, new($"updated|{t.UpdatedAt.Ticks}", "inf", "refresh-cw", new MarkupString("Last update"), Stamp(t.UpdatedAt, now)));
+        if (!t.Events.Any(e => e.Kind == "created"))
+            rows.Add(new("filed", "ok", "send", new MarkupString("Ticket created"), Stamp(t.CreatedAt, now)));
         return rows;
     }
 

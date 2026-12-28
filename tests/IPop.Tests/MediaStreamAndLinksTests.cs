@@ -3,6 +3,7 @@ using IPop.Api.Endpoints;
 using IPop.Notifier.Core;
 using IPop.Web.Services;
 using Microsoft.AspNetCore.DataProtection;
+using Microsoft.AspNetCore.WebUtilities;
 using Xunit;
 
 namespace IPop.Tests;
@@ -21,7 +22,7 @@ public sealed class MediaStreamAndLinksTests
         var t = MediaStreamEndpoints.Protect(dp, m);
 
         Assert.Equal(m, MediaStreamEndpoints.Unprotect(dp, t));
-        Assert.Null(MediaStreamEndpoints.Unprotect(dp, t[..^2] + "AA"));
+        Assert.Null(MediaStreamEndpoints.Unprotect(dp, WithFlippedBit(t, ^1, 0)));
         Assert.Null(MediaStreamEndpoints.Unprotect(dp, null));
         Assert.Null(MediaStreamEndpoints.Unprotect(new EphemeralDataProtectionProvider(), t));
         // A ticket from another feature's protector never opens a media stream.
@@ -39,11 +40,77 @@ public sealed class MediaStreamAndLinksTests
         var t = MediaStreamEndpoints.ProtectView(dp, m);
         Assert.Equal(m, MediaStreamEndpoints.UnprotectView(dp, t));
         Assert.Null(MediaStreamEndpoints.Unprotect(dp, t));
-        Assert.Null(MediaStreamEndpoints.UnprotectView(dp, t[..^2] + "AA"));
+        Assert.Null(MediaStreamEndpoints.UnprotectView(dp, WithFlippedBit(t, ^1, 0)));
         Assert.Null(MediaStreamEndpoints.UnprotectView(new EphemeralDataProtectionProvider(), t));
         // A stream ticket never opens a view URL either.
         var stream = MediaStreamEndpoints.Protect(dp, m with { Mime = "video/mp4" });
         Assert.Null(MediaStreamEndpoints.UnprotectView(dp, stream));
+    }
+
+    // ── Changed tickets, every variation (2026-12-28) ──
+    // Tickets are encrypted with a fresh random value, so replacing the last characters with a fixed "AA" changed
+    // nothing when a ticket already ended in "AA" (about 1 run in 1,024) and the untouched ticket was accepted.
+    // Tamper with the decoded bytes instead: a flipped bit is always a different ticket.
+
+    private static string WithFlippedBit(string ticket, Index at, int bit)
+    {
+        var bytes = WebEncoders.Base64UrlDecode(ticket);
+        bytes[at] ^= (byte)(1 << bit);
+        return WebEncoders.Base64UrlEncode(bytes);
+    }
+
+    private static (string Ticket, Func<string, MediaStreamEndpoints.MediaRef?> Open, MediaStreamEndpoints.MediaRef Media) VideoTicket(bool view)
+    {
+        var dp = new EphemeralDataProtectionProvider();
+        var m = new MediaStreamEndpoints.MediaRef("chat", Guid.NewGuid().ToString("N"), Guid.NewGuid(), "a.mp4", "video/mp4");
+        return view
+            ? (MediaStreamEndpoints.ProtectView(dp, m), x => MediaStreamEndpoints.UnprotectView(dp, x), m)
+            : (MediaStreamEndpoints.Protect(dp, m), x => MediaStreamEndpoints.Unprotect(dp, x), m);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Every_single_bit_change_is_rejected(bool view)
+    {
+        var (t, open, m) = VideoTicket(view);
+        Assert.Equal(m, open(t));
+        var length = WebEncoders.Base64UrlDecode(t).Length;
+        for (var i = 0; i < length; i++)
+            for (var bit = 0; bit < 8; bit++)
+                Assert.True(open(WithFlippedBit(t, i, bit)) is null, $"byte {i} bit {bit} accepted");
+    }
+
+    /// All 4,096 endings: only text that decodes to the very same bytes may open, and then as the same file.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Every_other_ending_is_rejected_unless_it_is_the_same_bytes(bool view)
+    {
+        const string alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+        var (t, open, m) = VideoTicket(view);
+        var original = WebEncoders.Base64UrlDecode(t);
+        foreach (var a in alphabet)
+            foreach (var b in alphabet)
+            {
+                var candidate = t[..^2] + a + b;
+                byte[]? bytes = null;
+                try { bytes = WebEncoders.Base64UrlDecode(candidate); } catch (FormatException) { }
+                if (candidate == t) Assert.Equal(m, open(candidate));
+                else if (bytes is not null && bytes.AsSpan().SequenceEqual(original)) Assert.Contains(open(candidate), new[] { null, m });
+                else Assert.True(open(candidate) is null, $"ending {a}{b} accepted");
+            }
+    }
+
+    /// A video type is allowed by both URLs, so only the separate purposes keep the two kinds of ticket apart.
+    [Fact]
+    public void Stream_and_view_tickets_are_not_interchangeable_even_for_a_type_both_allow()
+    {
+        var dp = new EphemeralDataProtectionProvider();
+        var m = new MediaStreamEndpoints.MediaRef("chat", Guid.NewGuid().ToString("N"), Guid.NewGuid(), "a.mp4", "video/mp4");
+        Assert.True(MediaStreamEndpoints.IsStreamable(m.Mime) && MediaStreamEndpoints.IsViewable(m.Mime));
+        Assert.Null(MediaStreamEndpoints.Unprotect(dp, MediaStreamEndpoints.ProtectView(dp, m)));
+        Assert.Null(MediaStreamEndpoints.UnprotectView(dp, MediaStreamEndpoints.Protect(dp, m)));
     }
 
     [Theory]

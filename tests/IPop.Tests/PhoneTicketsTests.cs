@@ -49,6 +49,21 @@ public class PhoneTicketsTests
         Assert.DoesNotContain("SECRET-NIK", cut.Find(".ph-sheet-body").TextContent);
     }
     [Fact]
+    public void Contact_ict_from_files_prefills_title_and_description()
+    {
+        // BIGIS #55: Files "Contact ICT" opens /tickets/new pre-filled with the NAS details.
+        using var ctx = PageContext(false);
+        var nav = ctx.Services.GetRequiredService<Microsoft.AspNetCore.Components.NavigationManager>();
+        nav.NavigateTo("/tickets/new?title=" + Uri.EscapeDataString("Files: SPJ NAS - Blocked by this NAS")
+            + "&description=" + Uri.EscapeDataString("Site: SPJ (SJA Sepanjang)\nNAS: 192.168.2.16"));
+        var cut = ctx.Render<IPop.Web.Pages.TicketNew>();
+        cut.WaitForAssertion(() => Assert.NotEmpty(cut.FindAll(".tk-mod")));
+        Assert.Equal("Files: SPJ NAS - Blocked by this NAS", cut.Find("#tk-title").GetAttribute("value"));
+        Assert.Contains("NAS: 192.168.2.16", cut.Find("#tk-desc").GetAttribute("value"));   // desktop binds value=
+        // Only a pre-fill: no draft is saved until the user edits the form.
+        Assert.Null(ctx.Services.GetRequiredService<PageCache>().Peek<IPop.Web.Pages.TicketNew.Draft>("tickets.draft"));
+    }
+    [Fact]
     public void Desktop_form_keeps_original_root_without_phone_sheet()
     {
         using var ctx = PageContext(false);

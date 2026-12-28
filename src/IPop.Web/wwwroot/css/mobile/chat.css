@@ -16,7 +16,7 @@
   .chat-area .conv-pane { display: none; }
   .chat-area.m-detail .room-pane { display: none; }
   .chat-area.m-detail .conv-pane { display: flex; }
-  .chat-area .conv-back, .chat-area .room-pane-close, .empty-state.chat-empty .empty-acts .mobile-only { display: none; }
+  .chat-area .conv-back, .chat-area .room-pane-close { display: none; }
   /* Open room: no topbar either (tab bar is hidden by ipop.mobile.hideTabbar). */
   body.m-hide-tabbar .main:has(> .main-panel .chat-area.m-detail) > .topbar { display: none; }
 
@@ -88,9 +88,6 @@
   .chat-area .messages { padding: 12px 10px; }
   .chat-area .messages > .msg { max-width: 80%; }
   .chat-area .messages > .msg.system, .chat-area .messages > .msg.emergency { max-width: 100%; }
-  .chat-area .messages > .msg.editing { max-width: 100%; }
-  /* Edit box font-size/button sizes live with the other touch targets below. */
-  .chat-area .msg .edit-textarea { max-height: 40dvh; }
   .chat-area .msg .bubble { font-size: 15px; }
   .chat-area .msg .msg-attachments img { max-width: 100%; height: auto; }
   .chat-area .msg .att-card.box { width: 100%; }
@@ -119,8 +116,6 @@
   .chat-area .msg .reactions .pill { min-height: 30px; padding: 2px 9px; }
   .chat-area .msg .thread-link { min-height: 36px; }
   .chat-area .msg-retry button { min-height: 36px; }
-  .chat-area .msg .edit-textarea { font-size: 16px; }
-  .chat-area .edit-actions .comp-btn { min-height: 40px; }
 
   /* Context menu -> bottom action sheet (the inline top/left from ShowCtx is overridden). */
   .ctx-menu-backdrop { background: rgba(0, 0, 0, 0.3); }
@@ -143,11 +138,6 @@
   .chat-area .seen-pop-body { max-height: none; flex: 1; min-height: 0; }
   .chat-area .seen-close { width: 36px; height: 36px; }
   .chat-area .seen-row { min-height: 44px; }
-
-  /* Thread (inline under the parent message) */
-  .chat-area .thread-panel { max-width: calc(100vw - 24px); }
-  .chat-area .thread-input { font-size: 16px; min-height: 40px; }
-  .chat-area .thread-send { min-height: 40px; }
 
   /* Composer: pinned to the bottom, above the home indicator */
   .chat-area .composer.v6-composer { padding: 8px 8px calc(8px + var(--m-safe-b)); gap: 6px; }
@@ -228,11 +218,6 @@
   .chat-area .em-card { padding: 18px; }
   .chat-area .em-textarea { font-size: 16px; }
   .chat-area .em-actions button { min-height: 44px; }
-
-  /* Quick switcher (Ctrl+K) */
-  .quick-switcher .qs-input-row input { font-size: 16px; }
-  .quick-switcher .qs-row { min-height: 48px; }
-  .quick-switcher .qs-foot { display: none; }
 
   /* ---------- Attachment viewer: full screen with reachable controls ---------- */
   .att-viewer .av-bar { padding: 8px 8px 8px 12px; gap: 8px; }

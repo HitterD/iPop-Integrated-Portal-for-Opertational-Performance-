@@ -1,0 +1,6 @@
+/* Spreadsheet preview (ExcelViewer): Excel clips wrapped text at the cell edge, Radzen lets it run out of the
+   cell above and below its row (Files audit item 62, P-6), and it spaces the lines about 1.43x where Excel uses
+   about 1.25x (Arial/Calibri), so a row that holds three lines in Excel showed two and a half. Row heights are
+   Excel's own (ht): only the line spacing is tightened. Non-wrapped text that spills into empty neighbours is
+   handled by js/excel-overflow.js. */
+.excel-viewer .rz-spreadsheet-cell[style*="pre-wrap"] { overflow: hidden; line-height: 1.25; }

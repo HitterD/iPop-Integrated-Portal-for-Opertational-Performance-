@@ -65,4 +65,14 @@ if ! have ipop-staging ghcr; then
   kubectl -n ipop get secret ghcr -o json | python3 -c "import sys,json;d=json.load(sys.stdin);[d['metadata'].pop(k,None) for k in ('namespace','uid','resourceVersion','creationTimestamp','managedFields','ownerReferences')];print(json.dumps(d))"     | kubectl -n ipop-staging apply -f -
 fi
 
+# ONLYOFFICE JWT (audit item 62, B-2): the docserver (ns ipop) and every API that uses it (prod + staging)
+# must hold the same value, so staging gets a copy of the prod secret. Changing it closes open editors once.
+if ! have ipop onlyoffice-jwt; then
+  kubectl -n ipop create secret generic onlyoffice-jwt --from-literal=secret="$(gen 48)"
+fi
+if ! have ipop-staging onlyoffice-jwt; then
+  OO_JWT=$(kubectl -n ipop get secret onlyoffice-jwt -o jsonpath='{.data.secret}' | base64 -d)
+  kubectl -n ipop-staging create secret generic onlyoffice-jwt --from-literal=secret="$OO_JWT"
+fi
+
 echo "== generated secrets ready"

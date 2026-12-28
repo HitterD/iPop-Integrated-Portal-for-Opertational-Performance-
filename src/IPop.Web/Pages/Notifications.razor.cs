@@ -1,3 +1,6 @@
+using System.Runtime.CompilerServices;
+using IPop.Application;
+using IPop.Application.Notifications;
 using IPop.Web.Components;
 using IPop.Web.Components.Phone.Notifications;
 using IPop.Web.Layout;
@@ -7,21 +10,25 @@ using Microsoft.JSInterop;
 
 namespace IPop.Web.Pages;
 
+/// /notifications: one row per thing (GET /api/notifications/v1/groups). Loading is in .Inbox.cs, what a person does to a
+/// row in .Marks.cs, menus and preferences in .Actions.cs, the preview in .Detail.cs.
 public partial class Notifications
 {
     [CascadingParameter] public MainLayout Layout { get; set; } = default!;
 
     private const int PageSize = 50;
+    private const string JsModulePath = "./js/notif-page.js?v=20261223-w1";
     private List<NotificationItemDto> items = [];
-    private HashSet<Guid> selectedIds = [];
+    private HashSet<string> selectedKeys = [];
     private bool isLoading = true;
-    private int unreadCount = 0;
-    private int snoozedCount = 0;
+    private bool loadFailed;
+    private int unreadCount, needsCount, snoozedCount;
     private Dictionary<string, int> unreadByCategory = [];
-    private int loadedPage = 1;
+    private Dictionary<string, int> unreadByTag = [];
     private bool hasMore;
     private bool loadingMore;
     private string categoryFilter = "all";
+    private readonly HashSet<string> tagFilter = [];
     private bool selecting;
     private bool actionBusy;
     private bool suppressPrefsReload;
@@ -38,39 +45,38 @@ public partial class Notifications
     private NotificationItemDto? selectedItem;
     private CancellationTokenSource? searchCts;
     private bool mDetail;
+    private bool disposed;
     private DotNetObjectReference<Notifications>? mRef;
+    private ElementReference root;
+    private IJSObjectReference? module;
 
-    // ── Wave 2 phone list (NF1) / preferences (NF2): same data and actions as the desktop panes ──
-    private static readonly string[] PhoneChipIds = ["all", "unread", "mention", "chat", "mail", "tickets", "task", "meeting", "news", "system", "snoozed"];
+    // ── Phone list / preferences: same data and actions as the desktop panes ──
+    private static readonly string[] PhoneViewIds = ["all", "unread", "needs"];
+    private static readonly string[] PhoneOtherIds = ["mention", "chat", "mail", "tickets", "task", "meeting", "news", "system", "snoozed", "done"];
 
-    private IReadOnlyList<IPop.Web.Components.Phone.SegmentItem> PhoneChips => PhoneChipIds
-        .Select(id => CategoryList.First(c => c.Id == id))
-        .Select(c => new IPop.Web.Components.Phone.SegmentItem(c.Id, c.Id == "news" ? "News" : c.Label, c.Id == "unread" ? CountCategory("unread") : null))
+    private IReadOnlyList<IPop.Web.Components.Phone.SegmentItem> PhoneChips(IEnumerable<string> ids) => ids
+        .Select(Cat)
+        .Select(c => new IPop.Web.Components.Phone.SegmentItem(c.Id, c.Id == "news" ? "News" : c.Label, c.Id is "unread" or "needs" ? CountCategory(c.Id) : null))
         .ToList();
 
+    private IReadOnlyList<PhoneTagChip> PhoneTagChips => TagNames
+        .Select(t => new PhoneTagChip(t, TagColor(t), unreadByTag.GetValueOrDefault(t.ToLowerInvariant()), tagFilter.Contains(t))).ToList();
+
     private IReadOnlyList<PhoneNotifRow> PhoneRows => GroupedNotifications
-        .SelectMany(g => g.Select(n => new PhoneNotifRow(n.Id, n.Category, IconOf(n), RowTitle(n), NotificationPreview.Of(n.Body, n.TargetUrl), FormatTime(n.At),
-            g.Key is "Today" ? "Today" : g.Key is "Yesterday" ? "Yesterday" : "Earlier", n.IsRead,
-            IsSnoozed(n) ? $"Until {SnoozeLabel(n.SnoozedUntil!.Value)}" : null)))
+        .SelectMany(g => g.Select(n => new PhoneNotifRow(n.Key, n.Category, IconOf(n), RowShown(n).Title, RowShown(n).Text, FormatTime(n.At),
+            g.Key is "Today" or "Yesterday" ? g.Key : "Earlier", n.IsRead,
+            IsSnoozed(n) ? $"Until {SnoozeLabel(n.SnoozedUntil!.Value)}" : null)
+        {
+            Tags = n.Tags.Select(t => (t, TagColor(t))).ToList(), Need = NeedOf(n)?.Text, NeedIcon = NeedOf(n)?.Icon,
+            Updates = n.UpdateCount, New = n.IsRead ? 0 : NewCount(n), Source = SourceLine(n), IsDone = n.IsDone,
+        }))
         .ToList();
 
     private IReadOnlyList<PhoneNotifCategory> PhoneCategories => NotificationCategories.All
         .Select(c => new PhoneNotifCategory(c.Id, c.Label, c.Icon, !mutedCategories.Contains(c.Id)))
         .ToList();
 
-    private NotificationItemDto? Find(Guid id) => items.FirstOrDefault(x => x.Id == id);
-    private Task PhoneSearch(string q) { searchQuery = q; return OnSearchChanged(); }
-    private void PhoneOpen(Guid id) { if (Find(id) is { } n) SelectNotification(n); }
-    private Task PhoneToggleRead(Guid id) => Find(id) is { } n ? ToggleReadStatus(n) : Task.CompletedTask;
-    private Task PhoneDelete(Guid id) => Find(id) is { } n ? DeleteItem(n) : Task.CompletedTask;
-
-    /// Swipe → Snooze: the same options as the detail bar's menu, as a bottom sheet.
-    private void PhoneSnoozeAsk(Guid id)
-    {
-        if (Find(id) is not { } n) return;
-        selectedItem = n;
-        snoozeMenuOpen = true;
-    }
+    private NotificationItemDto? Find(string key) => items.FirstOrDefault(x => x.Key == key);
 
     // ── Categories: shared with NotificationSettingsDialog via NotificationCategories ──
     private record CategoryDef(string Id, string Label, string Icon);
@@ -79,15 +85,17 @@ public partial class Notifications
     [
         new("all", "All", "inbox"),
         new("unread", "Unread", "circle-dot"),
+        new("needs", "Needs action", "circle-alert"),
         .. NotificationCategories.All.Select(c => new CategoryDef(c.Id, c.Label, c.Icon)),
         new("snoozed", "Snoozed", "alarm-clock"),
+        new("done", "Done", "circle-check"),
     ];
     private static CategoryDef Cat(string id) => CategoryList.First(c => c.Id == id);
     private static readonly CategoryGroup[] CategoryGroups =
     [
-        new(null, [Cat("all"), Cat("unread"), Cat("mention")]),
+        new(null, [Cat("all"), Cat("unread"), Cat("needs"), Cat("mention")]),
         new("Apps", [Cat("chat"), Cat("mail"), Cat("tickets"), Cat("task"), Cat("meeting"), Cat("news"), Cat("system")]),
-        new("Later", [Cat("snoozed")]),
+        new("Later", [Cat("snoozed"), Cat("done")]),
     ];
 
     private string CurrentCategoryTitle => CategoryList.FirstOrDefault(c => c.Id == categoryFilter)?.Label ?? "Notifications";
@@ -97,25 +105,51 @@ public partial class Notifications
         _ => CategoryList.FirstOrDefault(c => c.Id == id)?.Label ?? "System",
     };
 
+    // ── The official mail tags, the only ones a notification carries (MailTagModel: same names and colours) ──
+    private static readonly string[] TagNames = ["URGENT", "SIGN", "KPI", "INFO"];
+    internal static string TagColor(string tag) => tag.ToUpperInvariant() switch
+    {
+        "URGENT" => "#e5372b", "SIGN" => "#2e9e5b", "KPI" => "#3a86c8", _ => "#6f8290",
+    };
+
     private string ListSummary
     {
         get
         {
-            var list = FilteredList;
-            if (list.Count == 0) return "Nothing here";
-            var unread = categoryFilter is "all" or "unread" ? unreadCount : CountCategory(categoryFilter);
-            var total = hasMore ? "Newest first" : list.Count == 1 ? "1 notification" : $"{list.Count} notifications";
-            return unread > 0 && categoryFilter is not ("unread" or "snoozed") ? $"{total} · {unread} unread" : total;
+            if (isLoading && items.Count == 0) return "Loading…";
+            if (loadFailed) return "Not up to date";
+            if (items.Count == 0) return "Nothing here";
+            var plain = tagFilter.Count == 0 && string.IsNullOrWhiteSpace(searchQuery);
+            var unread = plain && categoryFilter == "all" ? unreadCount
+                : plain && categoryFilter is not ("needs" or "done" or "snoozed") ? CountCategory(categoryFilter)
+                : items.Count(i => !i.IsRead);
+            var total = hasMore ? "Newest first" : items.Count == 1 ? "1 notification" : $"{items.Count} notifications";
+            return unread > 0 && categoryFilter is not ("unread" or "snoozed" or "done") ? $"{total} · {unread} unread" : total;
         }
     }
 
-    private string EmptyHint => categoryFilter switch
+    /// The phone's line under the title and the shell's subtitle: never "All caught up" when the list could not be read.
+    private string UnreadLine => isLoading && items.Count == 0 && unreadCount == 0 ? "Loading…"
+        : loadFailed ? "Not up to date"
+        : unreadCount == 0 ? "All caught up" : $"{unreadCount} unread";
+
+    private (string Icon, string Title, string Text) EmptyState
     {
-        "unread" => "You’ve read everything.",
-        "snoozed" => "Snoozed notifications wait here until their time comes.",
-        "all" => "New messages, tickets and meetings show up here and in the iPop Notifier.",
-        _ => $"Nothing from {CurrentCategoryTitle} right now."
-    };
+        get
+        {
+            if (!string.IsNullOrWhiteSpace(searchQuery)) return ("search", "No results", $"Nothing matches “{searchQuery.Trim()}” in {CurrentCategoryTitle}.");
+            if (tagFilter.Count > 0) return ("hash", $"Nothing tagged {string.Join(", ", TagNames.Where(tagFilter.Contains))}", "Clear the tag filter to see the rest.");
+            return categoryFilter switch
+            {
+                "needs" => ("circle-check", "Nothing needs you right now", "Replies, signatures, invitations and tasks due today show up here."),
+                "done" => ("circle-check", "Nothing done yet", "Notifications you finish stay here for 90 days."),
+                "unread" => ("mail-open", "All caught up", "You’ve read everything."),
+                "snoozed" => ("alarm-clock", "Nothing snoozed", "Snoozed notifications wait here until their time comes."),
+                "all" => ("bell", "All caught up", "New messages, tickets and meetings show up here and in the iPop Notifier."),
+                _ => (Cat(categoryFilter).Icon, "All caught up", $"Nothing from {CurrentCategoryTitle} right now."),
+            };
+        }
+    }
 
     private string DndLabel => quietHoursEnabled ? $"On · {quietStart} – {quietEnd}" : "Off";
 
@@ -130,14 +164,59 @@ public partial class Notifications
     }
 
     // ---- What each row / the detail shows ----
-    private static string IconOf(NotificationItemDto n)
+
+    /// Passcodes and passwords are not shown in the list (owner, 2026-12-23); the preview has a Show button.
+    internal static string Masked(string text, bool title = false) => title ? PasscodeMask.Title(text) : PasscodeMask.Body(text);
+
+    /// A row's title and text as lists show them. Worked out once for a loaded row, however often the page renders;
+    /// a changed row is a new record and is worked out again.
+    internal static RowText RowShown(NotificationItemDto n) => shownRows.GetValue(n, static row => new(
+        Masked(RowTitle(row), title: true),
+        Masked(row.Category == "mail" ? WithoutTagLabels(row.Body, row.Tags) : NotificationPreview.Of(row.Body, row.TargetUrl))));
+
+    internal sealed record RowText(string Title, string Text);
+    private static readonly ConditionalWeakTable<NotificationItemDto, RowText> shownRows = new();
+
+    /// "[URGENT] Boiler alarm" reads "Boiler alarm" where the tag already stands as a chip beside it.
+    private static string WithoutTagLabels(string subject, IReadOnlyList<string> tags)
+    {
+        var text = subject.TrimStart();
+        while (tags.FirstOrDefault(t => text.StartsWith($"[{t}]", StringComparison.OrdinalIgnoreCase)) is { } tag)
+            text = text[(tag.Length + 2)..].TrimStart();
+        return text.Length == 0 ? subject : text;
+    }
+
+    /// A mail notification reads "subject — start of the text" (MailService).
+    private static (string Subject, string Start) MailParts(NotificationItemDto n)
+    {
+        var at = n.Body.IndexOf(" — ", StringComparison.Ordinal);
+        return at < 0 ? (WithoutTagLabels(n.Body, n.Tags), "") : (WithoutTagLabels(n.Body[..at], n.Tags), n.Body[(at + 3)..]);
+    }
+
+    /// What the row still waits for, in words.
+    private static (string Text, string Icon)? NeedOf(NotificationItemDto n) => n.IsDone ? null : n.Needs switch
+    {
+        "urgent" => ("Needs action", "circle-alert"),
+        "sign" => ("Signature needed", "pen-line"),
+        "rsvp" => ("Response needed", "calendar-check"),
+        "ack" => ("Confirm reading", "book-open-check"),
+        "task" => (DueText(n), "calendar-clock"),
+        "call" => ("Missed call", "phone-missed"),
+        "reply" => n.HasMention ? ("Mentioned you", "at-sign") : ("Reply needed", "reply"),
+        _ => null,
+    };
+
+    private static string DueText(NotificationItemDto n) => n.At.Date != DateTime.Today ? "Task due"
+        : n.EventType switch { "project.task_due_today" => "Due today", "project.task_due_tomorrow" => "Due tomorrow", _ => "Task due" };
+
+    internal static string IconOf(NotificationItemDto n)
     {
         var e = n.EventType.ToLowerInvariant();
         var u = n.TargetUrl ?? "";
         return n.Category switch
         {
             "mention" => "at-sign",
-            "chat" => e == "chat.emergency" ? "siren" : IsGroupChat(n) ? "users" : "message-circle",
+            "chat" => e == "chat.emergency" ? "siren" : n.RoomType == "group" ? "users" : "message-circle",
             "mail" => "mail",
             "tickets" => e is "ticket.resolved" or "ticket.closed" || n.Body.Contains("Confirmed as fixed") || n.Body.Contains("closed.") ? "circle-check-big" : "life-buoy",
             "task" => "kanban",
@@ -151,7 +230,7 @@ public partial class Notifications
         !string.IsNullOrEmpty(n.ActorName) && n.Category is "chat" or "mention" or "mail" or "meeting";
 
     /// Chat rows are titled "Name · 3 new messages": the list shows the name and a "3 new" chip instead.
-    private static string RowTitle(NotificationItemDto n) =>
+    internal static string RowTitle(NotificationItemDto n) =>
         n.EventType == "chat.message" ? StripCount(n.Title) : n.Title;
 
     private static string StripCount(string title)
@@ -160,7 +239,7 @@ public partial class Notifications
         return i > 0 && title.EndsWith(" new messages", StringComparison.Ordinal) ? title[..i] : title;
     }
 
-    private static int NewCount(NotificationItemDto n)
+    internal static int NewCount(NotificationItemDto n)
     {
         if (n.EventType != "chat.message") return 0;
         var i = n.Title.LastIndexOf(" · ", StringComparison.Ordinal);
@@ -168,25 +247,32 @@ public partial class Notifications
         return int.TryParse(n.Title[(i + 3)..^" new messages".Length], out var c) ? c : 1;
     }
 
+    /// Where a mention was written, by its link (where Open leads), else by its event: The Hub, Notes, Projects or Chat.
+    private static string MentionOrigin(NotificationItemDto n)
+    {
+        var u = n.TargetUrl ?? "";
+        var e = n.EventType.ToLowerInvariant();
+        foreach (var (path, head, name) in new[] { ("/hub", "hub.", "The Hub"), ("/notes", "note.", "Notes"), ("/projects", "project.", "Projects"), ("/chat", "chat.", "Chat") })
+            if (u.StartsWith(path) || (u.Length == 0 && e.StartsWith(head))) return name;
+        return "Chat";
+    }
+
+    /// The kind of chat comes with the row (RoomType), not from its text: a deleted group message has none.
     private static string SourceLine(NotificationItemDto n)
     {
         var e = n.EventType.ToLowerInvariant();
         return n.Category switch
         {
-            "chat" => e == "chat.emergency" ? "Chat · Emergency" : IsGroupChat(n) ? "Chat · Group" : "Chat · Direct message",
-            "mention" => n.TargetUrl?.StartsWith("/notes") == true ? "Mention · Notes" : "Mention · Chat",
+            "chat" => e == "chat.emergency" ? "Chat · Emergency" : n.RoomType switch { "group" => "Chat · Group", "dm" => "Chat · Direct message", _ => "Chat" },
+            "mention" => $"Mention · {MentionOrigin(n)}",
             "tickets" => TicketNumber(n) is { } num ? $"iDesk · {num}" : "iDesk",
             "meeting" => e == "call.missed" ? "Calls" : e.StartsWith("calendar.") ? "Calendar" : "Meetings",
             "task" => "Tasks",
             "news" => e.StartsWith("memo.") ? "Memo" : "News",
             "mail" => "Mail",
-            _ => n.TargetUrl?.StartsWith("/notes") == true ? "Notes" : "iPop",
+            _ => n.TargetUrl?.StartsWith("/notes") == true ? "Notes" : n.TargetUrl?.StartsWith("/hub") == true ? "The Hub" : "iPop",
         };
     }
-
-    /// A group row's body is "Sender: text" and its title is the group, not the sender.
-    private static bool IsGroupChat(NotificationItemDto n) =>
-        !string.IsNullOrEmpty(n.ActorName) && n.Body.StartsWith(n.ActorName + ": ", StringComparison.Ordinal) && RowTitle(n) != n.ActorName;
 
     private static string? TicketNumber(NotificationItemDto n)
     {
@@ -201,6 +287,8 @@ public partial class Notifications
 
     private static string BodyText(NotificationItemDto n)
     {
+        // Used when the mail itself can't be opened: the subject is the heading, so only the start of the text is left.
+        if (HeadingIsBody(n)) return MailParts(n).Start;
         if (n.Category != "tickets") return n.Body;
         var lines = TicketLines(n).Where(l => !l.StartsWith('#')).ToList();
         return lines.Count > 1 ? string.Join("\n", lines.Skip(1)) : n.Body;
@@ -211,17 +299,18 @@ public partial class Notifications
         "chat" => RowTitle(n),
         "tickets" => TicketLines(n) is { Length: > 1 } tl && !tl[0].StartsWith('#') ? tl[0] : "iDesk",
         "system" => "iPop",
-        _ => !string.IsNullOrEmpty(n.ActorName) ? n.ActorName! : CategoryName(n.Category),
+        _ => !string.IsNullOrEmpty(n.ActorName) ? PersonName.Display(n.ActorName) : CategoryName(n.Category),
     };
 
-    private static string DetailTitle(NotificationItemDto n)
+    /// A mail notification is titled with its sender, who already heads the preview: there the subject is the heading.
+    private static bool HeadingIsBody(NotificationItemDto n) => n.EventType == "mail.new" && n.ActorName is { } a && n.Body.Length > 0
+        && string.Equals(n.Title, IPop.Application.PersonName.Display(a), StringComparison.OrdinalIgnoreCase);
+
+    private string DetailTitle(NotificationItemDto n)
     {
         if (n.EventType == "chat.message")
-        {
-            var c = NewCount(n);
-            return n.IsRead ? "Latest messages" : c > 1 ? $"{c} new messages" : "New message";
-        }
-        return n.Title;
+            return UnreadInChat(n) switch { 0 => "Latest messages", 1 => "New message", var c => $"{c} new messages" };
+        return Masked(n.Title, title: true);
     }
 
     private static string WhenLong(DateTime local)
@@ -234,7 +323,7 @@ public partial class Notifications
     private static string MuteLabel(string kind, bool muted) => (muted ? "Unmute " : "Mute ") + CategoryName(kind);
 
     private IEnumerable<IGrouping<string, NotificationItemDto>> GroupedNotifications =>
-        FilteredList.GroupBy(n =>
+        items.GroupBy(n =>
         {
             var local = n.At.Date;
             var today = DateTime.Today;
@@ -258,7 +347,7 @@ public partial class Notifications
         return parts.Length switch { 0 => "?", 1 => parts[0][..1].ToUpperInvariant(), _ => (parts[0][..1] + parts[1][..1]).ToUpperInvariant() };
     }
 
-    private static string FormatTime(DateTime dt)
+    internal static string FormatTime(DateTime dt)
     {
         var now = DateTime.Now;
         var diff = now - dt;
@@ -272,23 +361,37 @@ public partial class Notifications
 
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
+        if (firstRender)
+        {
+            try
+            {
+                module = await JS.InvokeAsync<IJSObjectReference>("import", JsModulePath);
+                if (module is not null) await module.InvokeVoidAsync("keys", root);
+            }
+            catch { /* the list works without it: only Space scrolls and new rows are not held back */ }
+        }
         await JS.InvokeVoidAsync("ipop.icons");
-        // The menu only exists after the render that set snoozeMenuOpen; place it now.
+        // The menus only exist after the render that opened them; place them now.
         if (snoozeMenuAt is { } at && snoozeMenu is not null)
         {
             snoozeMenuAt = null;
-            // Keyboard activation has no pointer position: drop the menu under the detail toolbar.
-            if (at.Y <= 14) at = (await JS.InvokeAsync<double>("ipop.viewportWidth") - 280, 170);
-            await snoozeMenu.OpenAsync(Math.Max(8, at.X), at.Y);
+            await PlaceMenuAsync(snoozeMenu, at);
+        }
+        if (moreMenuAt is { } more && moreMenu is not null)
+        {
+            moreMenuAt = null;
+            await PlaceMenuAsync(moreMenu, more);
         }
     }
 
     public void Dispose()
     {
+        disposed = true;
         Notifs.UnreadChanged -= OnLiveInboxChanged;
         Notifs.InboxSynced -= OnLiveInboxChanged;
         Notifs.PreferencesChanged -= OnLivePreferencesChanged;
         if (mDetail) _ = JS.InvokeVoidAsync("ipop.mobile.clearDetail").AsTask().ContinueWith(_ => { });
+        if (module is not null) _ = module.DisposeAsync().AsTask().ContinueWith(_ => { });
         mRef?.Dispose();
         searchCts?.Cancel();
         searchCts?.Dispose();

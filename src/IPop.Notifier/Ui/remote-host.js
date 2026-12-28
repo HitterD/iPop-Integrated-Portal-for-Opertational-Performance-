@@ -7,11 +7,25 @@
   window.addEventListener('unhandledrejection', e => post({ type: 'log', text: 'rejection: ' + (e.reason && e.reason.message || e.reason) }));
 
   const joined = () => { const s = R.screenPub?.track?.mediaStreamTrack?.getSettings(); post({ type: 'joined', w: s?.width, h: s?.height, fps: s?.frameRate }); };
+  // Only this session's helper may control the PC (1.8.5, owner rule: Remote help is ICT-only). Another ICT watching the
+  // same room ("join view only") has its own identity: their input, clipboard, files and commands are dropped here;
+  // chat stays open. Older servers don't send helperIdentity: then any helper identity counts, as before.
+  R.helperIdentity = null;
+  let dropped = 0;
+  const fromHelper = p => { const id = p && p.identity || ''; return R.helperIdentity ? id === R.helperIdentity : id.startsWith('helper:'); };
+  const drop = (what, p) => { if (dropped++ % 100 === 0) post({ type: 'log', text: 'dropped ' + what + ' from ' + (p && p.identity || '?') + ' (not this session\'s helper)' }); };
   app.on('join', async m => {
+    R.helperIdentity = m.info && m.info.helperIdentity || null;
     try { R.screen = m.screen; await R.join(m.info, m.quality, m.screen); joined(); }
-    catch (e) { post({ type: 'failed', message: String(e && (e.name + ': ' + e.message) || e) }); }
+    catch (e) {
+      // connected = this page already entered the room (it replaced the page that was sharing): the app must rejoin
+      // the old page if it falls back to it (monitor switch).
+      try { R.firstTrack?.stop(); } catch { } R.firstTrack = null;
+      post({ type: 'failed', connected: !!R.connected, message: String(e && (e.name + ': ' + e.message) || e) });
+    }
   });
   app.on('rejoin', async m => {
+    R.helperIdentity = m.info && m.info.helperIdentity || R.helperIdentity;
     try { R.screen = m.screen || R.screen; await R.rejoin(m.info, R.screen); joined(); }
     catch (e) { post({ type: 'rejoinFailed', message: String(e && e.message || e) }); }
   });
@@ -37,15 +51,26 @@
   });
   app.on('xferCancel', m => { xfer.cancelSend(m.id); if (m.reason === 'cancel') xfer.cancelReceive(m.id); else R.sendReliable({ t: 'xfer', id: m.id, op: 'fail', msg: m.reason }, 'xfer'); });
 
-  R.onData = (m, topic) => { if (topic === 'xfer') return xfer.onPeer(m); post({ type: 'data', topic, msg: m }); };
+  R.onData = (m, topic, p) => {
+    if (topic !== 'chat' && !fromHelper(p)) return drop(topic, p);
+    // Chat from someone else in the room (a second ICT watching) shows who wrote it.
+    if (topic === 'chat' && !fromHelper(p)) m = Object.assign({}, m, { from: (p && (p.name || p.identity)) || 'ICT' });
+    if (topic === 'xfer') return xfer.onPeer(m);
+    post({ type: 'data', topic, msg: m });
+  };
   R.onPeer = (p, joined) => post({ type: 'peer', identity: p.identity, name: p.name, joined });
   R.onDisconnected = reason => post({ type: 'disconnected', reason: String(reason ?? '') });
   R.onReconnecting = on => post({ type: 'reconnecting', on });
   // Files from ICT: streamed to the app in batches; it writes them to disk and enforces the limit again.
-  const receive = topic => (reader, from) => xfer.receive(reader, { max: R.maxFileBytes || 0, topic, from: from?.identity || '' });
+  // A refused stream is read to the end and thrown away chunk by chunk: LiveKit's ByteStreamReader has no cancel(),
+  // and a stream nobody reads keeps every chunk it receives in the page's memory.
+  const discard = async reader => { try { for await (const chunk of reader) { void chunk; } } catch { } };
+  const refuse = (reader, from, what) => { drop(what, from); return discard(reader); };
+  const receive = topic => (reader, from) => fromHelper(from) ? xfer.receive(reader, { max: R.maxFileBytes || 0, topic, from: from?.identity || '' }) : refuse(reader, from, topic);
   R.onFile = receive('file');
   R.onClipFile = receive('clip-file');
-  R.onClipData = async reader => {
+  R.onClipData = async (reader, from) => {
+    if (!fromHelper(from)) return refuse(reader, from, 'clip-data');
     const bytes = await R.readAll(reader);
     const isText = (reader.info.mimeType || '').startsWith('text/');
     post({ type: 'data', topic: 'clip', msg: isText ? { kind: 'text', text: new TextDecoder().decode(bytes) } : { kind: 'image', data: R.b64(bytes) } });

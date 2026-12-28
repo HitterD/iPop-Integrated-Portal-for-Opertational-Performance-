@@ -1,0 +1,45 @@
+@* Calendar settings › General › Holidays (BIGIS #196 B1). The switch is the same per-user setting as the rail's "Holidays" checkbox
+   under Show on my calendar (on unless "holidays" is in the hidden sources): the page owns it, so changing one moves the other. *@
+@inject AuthState Auth
+
+<section class="cs-sec" aria-label="Holidays">
+    <h3><i data-lucide="party-popper"></i> Holidays</h3>
+    <p>National holidays, cuti bersama and SJA company days, for everyone at SJA. No Google account needed.</p>
+    <div class="cs-group">
+        <div class="cs-row">
+            <span class="cs-gi hol" aria-hidden="true"><i data-lucide="party-popper"></i></span>
+            <span class="cs-t"><b>Show Indonesian holidays</b><small>A red label on the date@(next is { } n ? $" · Next: {n.Title}, {n.Date:ddd d MMM}" : "")</small></span>
+            <button type="button" role="switch" aria-checked="@(Show ? "true" : "false")" aria-label="Show Indonesian holidays" class="cs-switch @(Show ? "on" : "")" @onclick="() => ShowChanged.InvokeAsync(!Show)"></button>
+        </div>
+        @if (GoogleCalendarName is { Length: > 0 } g)
+        {
+            <div class="cs-row cs-hol-dup"><i data-lucide="copy-check" aria-hidden="true"></i><span class="cs-t"><small>Your Google calendar <b>@g</b> is also connected. Each holiday shows once.</small></span></div>
+        }
+    </div>
+</section>
+
+@code {
+    public record HolidayDto(Guid Id, DateTime Date, string Title, string Kind);
+
+    [Parameter] public bool Show { get; set; } = true;
+    [Parameter] public EventCallback<bool> ShowChanged { get; set; }
+    /// The name of a picked holiday calendar of a connected Google/MDaemon account, if any.
+    [Parameter] public string? GoogleCalendarName { get; set; }
+
+    private HolidayDto? next;
+
+    protected override async Task OnInitializedAsync()
+    {
+        try
+        {
+            var today = DateTime.Today;
+            next = NextFrom(await Auth.GetAsync<List<HolidayDto>>($"/api/calendar/holidays?year={today.Year}"), today)
+                ?? NextFrom(await Auth.GetAsync<List<HolidayDto>>($"/api/calendar/holidays?year={today.Year + 1}"), today);
+        }
+        catch (Exception ex) when (ex is HttpRequestException or System.Text.Json.JsonException) { next = null; }
+    }
+
+    /// The first holiday today or later.
+    public static HolidayDto? NextFrom(IEnumerable<HolidayDto>? list, DateTime today) =>
+        list?.Where(h => h.Date.Date >= today.Date).OrderBy(h => h.Date).FirstOrDefault();
+}

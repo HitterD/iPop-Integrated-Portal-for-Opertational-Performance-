@@ -59,5 +59,15 @@
     // Once the bar is up, reload by itself as soon as the call/compose ends and the user goes idle.
     setInterval(() => { if (pending && !busy() && (document.visibilityState === 'hidden' || Date.now() - lastInput > IDLE_MS)) reload(); }, 15 * 1000);
     check();
-    window.ipopVersion = { check };
+    // For client-error.js: is a different build deployed than the one this tab runs? (false while unknown)
+    async function newer() {
+        if (pending) return true;
+        try {
+            const sig = await signature();
+            if (sig == null || base == null) return false;
+            if (sig !== base) pending = true;
+            return pending;
+        } catch { return false; }
+    }
+    window.ipopVersion = { check, newer, busy, current: () => base };
 })();

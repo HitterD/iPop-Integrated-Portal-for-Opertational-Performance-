@@ -86,6 +86,7 @@ window.ipopMicro = (() => {
       host.style.position = host.style.position || 'relative';
       host.prepend(glide);
       side.classList.add('mi-glide');
+      watchNavLayout(host);
       requestAnimationFrame(() => { glide.style.transition = ''; });
     }
     // A pressed item that has now become active (or a press that led nowhere) drops its marker.
@@ -111,15 +112,47 @@ window.ipopMicro = (() => {
     glide.style.transform = `translateY(${a.top - s.top + side.scrollTop}px)`;
   }
 
+  // The tab must follow the menu's layout, not only DOM changes: a collapse or expand, a window resize, the Christmas
+  // tree or a late web font all move rows (or widen the menu) without touching a class the observer below watches.
+  let navWatch;
+  function watchNavLayout(host) {
+    if (navWatch) navWatch.disconnect();
+    if (typeof ResizeObserver === 'function') {
+      navWatch = new ResizeObserver(schedule);
+      navWatch.observe(host);
+      host.querySelectorAll('.nav-group').forEach(g => navWatch.observe(g));
+    }
+    if (document.fonts && document.fonts.ready) document.fonts.ready.then(schedule);
+  }
+
+  // Where `item` sits inside `host`, from layout offsets summed up the offsetParent chain. item.offsetTop alone is
+  // measured from the nearest positioned ancestor, and any group that is `position: relative` (the Christmas tree
+  // group is) made it the group's own top, so the tab landed rows above the open page.
+  function offsetIn(item, host) {
+    let top = 0, left = 0, el = item;
+    while (el && el !== host) {
+      top += el.offsetTop; left += el.offsetLeft;
+      el = el.offsetParent;
+    }
+    if (el === host) return { top, left };
+    // host is not an ancestor in the offsetParent chain (it should always be): fall back to the on-screen boxes.
+    const a = item.getBoundingClientRect(), h = host.getBoundingClientRect();
+    return { top: a.top - h.top + host.scrollTop, left: a.left - h.left + host.scrollLeft };
+  }
+
   // The tab is measured from layout offsets, not the on-screen box, so a row that is mid hover-slide
   // can't leave a gap between the tab and the content panel. It always runs to the sidebar's edge.
   // Changing page: the old tab withdraws into the content panel and the new one grows out of it.
   function moveTab(side, glide, item) {
     const host = glide.parentElement;
-    const top = item.offsetTop, left = item.offsetLeft;
+    const { top, left } = offsetIn(item, host);
     const width = host.clientWidth - left, height = item.offsetHeight;
     const from = glide.dataset.top;
-    const animate = from !== undefined && +from !== top && !matchMedia('(prefers-reduced-motion: reduce)').matches;
+    // Only a change of page slides the tab; a collapse, resize or font swap just re-seats it.
+    const href = item.getAttribute('href') || '';
+    const moved = glide.dataset.href !== undefined && glide.dataset.href !== href;
+    glide.dataset.href = href;
+    const animate = moved && from !== undefined && +from !== top && !matchMedia('(prefers-reduced-motion: reduce)').matches;
     if (animate) {
       // The whole shape (rounded end and both curves) moves, so it is never cut square. The host
       // clips at the sidebar edge, which is where the content panel begins.
@@ -133,8 +166,8 @@ window.ipopMicro = (() => {
       glide.animate([{ transform: `${to} translateX(${width + 20}px)` }, { transform: to }],
         { duration: 340, delay: 70, easing: 'cubic-bezier(.16, 1, .3, 1)', fill: 'backwards' });
     }
-    if (from === undefined || +from !== top) revealNavItem(item, from !== undefined);
-    if (from === undefined || +from !== top) glide.dataset.top = top;
+    if (from === undefined || +from !== top) revealNavItem(item, from !== undefined && moved);
+    glide.dataset.top = top;
     glide.style.opacity = '1';
     glide.style.left = left + 'px';
     glide.style.right = 'auto';
@@ -158,7 +191,7 @@ window.ipopMicro = (() => {
   function revealNavItem(item, smooth) {
     const scroller = item.closest('.nav-scroll');
     if (!scroller || scroller.scrollHeight <= scroller.clientHeight) return;
-    const room = 26, top = item.offsetTop, bottom = top + item.offsetHeight;
+    const room = 26, top = offsetIn(item, scroller).top, bottom = top + item.offsetHeight;
     let to = null;
     if (top - room < scroller.scrollTop) to = top - room;
     else if (bottom + room > scroller.scrollTop + scroller.clientHeight) to = bottom + room - scroller.clientHeight;
@@ -233,7 +266,8 @@ window.ipopMicro = (() => {
     hideTip();
     if (!btn || matchMedia('(hover: none)').matches) return;
     tipFor = btn;
-    tipTimer = setTimeout(() => { if (tipFor === btn && btn.isConnected) showTip(btn); }, 420);
+    // data-mi-tip-delay overrides the 400ms default (the reply quote waits 500ms: it is text you read, not a control).
+    tipTimer = setTimeout(() => { if (tipFor === btn && btn.isConnected) showTip(btn); }, +btn.getAttribute('data-mi-tip-delay') || 400);
   }
 
   // ── 22. Page enter on module switch ──

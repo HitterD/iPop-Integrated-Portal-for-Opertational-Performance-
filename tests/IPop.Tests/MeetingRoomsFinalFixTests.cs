@@ -37,6 +37,7 @@ public class MeetingRoomsFinalFixTests : IDisposable
     private static async Task<Guid> Book(TestDb t, Guid organizer, DateTime start, int minutes, string room = "SJA Hall · Kalosi",
         params Guid[] attendees)
     {
+        SafeBookingTime.BookFromMidday(t, organizer);
         var (r, id, _) = await MeetingEndpoints.ApplyCreateAsync(t.Verify(), organizer,
             new("Weekly sync", start, start.AddMinutes(minutes), null, room, null, attendees, null, null, null), default, nowUtc: start);
         Assert.Equal(MeetingEndpoints.CreateResult.Created, r);
@@ -334,6 +335,7 @@ public class MeetingRoomsFinalFixTests : IDisposable
     public async Task A_booking_made_after_the_takeover_booking_was_cancelled_is_not_blocked()
     {
         using var t = new TestDb(); var aOrg = t.AddUser("A1"); var bOrg = t.AddUser("B1"); var c = t.AddUser("C1");
+        SafeBookingTime.BookFromMidday(t, c.Id);
         var now = DateTime.UtcNow;
         await Book(t, aOrg.Id, now.AddMinutes(-40), 30);
         var b = await Book(t, bOrg.Id, now.AddMinutes(5), 30);
@@ -407,7 +409,7 @@ public class MeetingRoomsFinalFixTests : IDisposable
         Assert.Null(prod.Parse(qa.Room("kalosi", id)));
         Assert.Null(prod.Parse("hall-kalosi"));                       // v1 / sja-hall physical room
         Assert.Null(prod.Parse("call-" + id.ToString("N")));
-        Assert.Throws<ArgumentException>(() => prod.Room("gayo", id));
+        Assert.Throws<ArgumentException>(() => prod.Room("bourbon", id));
         Assert.Throws<InvalidOperationException>(() => new MeetingRoomMedia(Cfg(("MeetingRooms:MediaNamespace", "QA hall/../x"))));
         Assert.True(prod.BookingWorkerEnabled);
         Assert.False(new MeetingRoomMedia(Cfg(("MeetingRooms:BookingWorkerEnabled", "false"))).BookingWorkerEnabled);

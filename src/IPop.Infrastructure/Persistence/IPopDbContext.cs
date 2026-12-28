@@ -68,9 +68,12 @@ public class IPopDbContext(DbContextOptions<IPopDbContext> options) : DbContext(
     public DbSet<NotificationRequest> NotificationRequests => Set<NotificationRequest>();
     public DbSet<NotificationDelivery> NotificationDeliveries => Set<NotificationDelivery>();
     public DbSet<NotificationPreference> NotificationPreferences => Set<NotificationPreference>();
+    public DbSet<NotificationSenderRule> NotificationSenderRules => Set<NotificationSenderRule>();
+    public DbSet<ImportantOnlyOverride> ImportantOnlyOverrides => Set<ImportantOnlyOverride>();
     public DbSet<PushSubscription> PushSubscriptions => Set<PushSubscription>();
     public DbSet<PushJob> PushJobs => Set<PushJob>();
     public DbSet<PushDelivery> PushDeliveries => Set<PushDelivery>();
+    public DbSet<AppReleasePilot> AppReleasePilots => Set<AppReleasePilot>();
     // Kalender & Rapat
     public DbSet<Meeting> Meetings => Set<Meeting>();
     public DbSet<MeetingAttendee> MeetingAttendees => Set<MeetingAttendee>();
@@ -81,6 +84,9 @@ public class IPopDbContext(DbContextOptions<IPopDbContext> options) : DbContext(
     public DbSet<CalendarDelegate> CalendarDelegates => Set<CalendarDelegate>();
     public DbSet<CalendarGroupShare> CalendarGroupShares => Set<CalendarGroupShare>();
     public DbSet<CompanyHoliday> CompanyHolidays => Set<CompanyHoliday>();
+    public DbSet<ExternalCalendarAccount> ExternalCalendarAccounts => Set<ExternalCalendarAccount>();
+    public DbSet<CalendarIcsFeed> CalendarIcsFeeds => Set<CalendarIcsFeed>();
+    public DbSet<CalendarEventType> CalendarEventTypes => Set<CalendarEventType>();
 
     // Mail entities (use fully-qualified name to avoid shadowing by sibling namespace IPop.Infrastructure.Mail)
     public DbSet<IPop.Core.Entities.Mail> Mails => Set<IPop.Core.Entities.Mail>();
@@ -92,6 +98,8 @@ public class IPopDbContext(DbContextOptions<IPopDbContext> options) : DbContext(
     public DbSet<MailInlineImage> MailInlineImages => Set<MailInlineImage>();
     // Surat Lanjutan (Fase 3)
     public DbSet<MailLabel> MailLabels => Set<MailLabel>();
+    public DbSet<MailTag> MailTags => Set<MailTag>();
+    public DbSet<MailOfficialTag> MailOfficialTags => Set<MailOfficialTag>();
     public DbSet<MailLabelAssignment> MailLabelAssignments => Set<MailLabelAssignment>();
     public DbSet<MailRule> MailRules => Set<MailRule>();
     public DbSet<MailTemplate> MailTemplates => Set<MailTemplate>();
@@ -107,6 +115,8 @@ public class IPopDbContext(DbContextOptions<IPopDbContext> options) : DbContext(
     public DbSet<ProjectTaskFieldValue> ProjectTaskFieldValues => Set<ProjectTaskFieldValue>();
     public DbSet<ProjectTaskDependency> ProjectTaskDependencies => Set<ProjectTaskDependency>();
     public DbSet<ProjectStatusOption> ProjectStatusOptions => Set<ProjectStatusOption>();
+    public DbSet<ProjectStatusSet> ProjectStatusSets => Set<ProjectStatusSet>();
+    public DbSet<ProjectTaskChecklistItem> ProjectTaskChecklistItems => Set<ProjectTaskChecklistItem>();
     public DbSet<ProjectSavedView> ProjectSavedViews => Set<ProjectSavedView>();
     public DbSet<TaskTimeEntry> TaskTimeEntries => Set<TaskTimeEntry>();
     public DbSet<ProjectRoom> ProjectRooms => Set<ProjectRoom>();
@@ -177,6 +187,7 @@ public class IPopDbContext(DbContextOptions<IPopDbContext> options) : DbContext(
     public DbSet<MeetingRecording> MeetingRecordings => Set<MeetingRecording>();
     public DbSet<MeetingRecordingViewer> MeetingRecordingViewers => Set<MeetingRecordingViewer>();
     public DbSet<MeetingRoomGuest> MeetingRoomGuests => Set<MeetingRoomGuest>();
+    public DbSet<MeetingRemovedAttendee> MeetingRemovedAttendees => Set<MeetingRemovedAttendee>();
     public DbSet<MeetingRoomOwnership> MeetingRoomOwnerships => Set<MeetingRoomOwnership>();
     public DbSet<MeetingChatMessage> MeetingChatMessages => Set<MeetingChatMessage>();
     public DbSet<Attachment> Attachments => Set<Attachment>();
@@ -194,6 +205,15 @@ public class IPopDbContext(DbContextOptions<IPopDbContext> options) : DbContext(
     public DbSet<HubAsk> HubAsks => Set<HubAsk>();
     public DbSet<HubAttachment> HubAttachments => Set<HubAttachment>();
     public DbSet<HubNote> HubNotes => Set<HubNote>();
+    public DbSet<HubReaction> HubReactions => Set<HubReaction>();
+    public DbSet<HubAccessRequest> HubAccessRequests => Set<HubAccessRequest>();
+    public DbSet<HubResolutionPoint> HubResolutionPoints => Set<HubResolutionPoint>();
+    public DbSet<HubResolutionChange> HubResolutionChanges => Set<HubResolutionChange>();
+    public DbSet<HubAgreement> HubAgreements => Set<HubAgreement>();
+
+    /// Rooms 6–10 are not seeded here on purpose: an older API lists every HallRooms row, so a migration would open them during a
+    /// rollout or after a rollback. HallRoomRows adds them when MeetingRooms:TenRooms is on; the query filter hides them when off.
+    private int OpenHallRooms => IPop.Application.Hall.HallBooking.Rooms.Length;
 
     private static readonly HallRoom[] HallRooms_Seed =
     [
@@ -208,12 +228,17 @@ public class IPopDbContext(DbContextOptions<IPopDbContext> options) : DbContext(
     {
         // "Sign in with iPop" (OpenIddict): applications, authorizations, scopes, tokens.
         b.UseOpenIddict(); RemoteModelConfiguration.Apply(b); // remote help v3 parts live in RemoteModelConfiguration.cs
+        b.ApplyConfiguration(new AppReleasePilotConfiguration());
+        ExternalCalendarModelConfiguration.Apply(b); // connected calendars + ICS feed (#110)
+        CalendarEventTypeModelConfiguration.Apply(b); // Admin → Event types (#206)
         b.Entity<HallRoom>(e =>
         {
             e.HasIndex(x => x.Key).IsUnique();
             e.Property(x => x.Key).HasMaxLength(32);
             e.Property(x => x.Name).HasMaxLength(64);
+            e.Property(x => x.Facilities).HasMaxLength(200);
             e.HasData(HallRooms_Seed);
+            e.HasQueryFilter(x => x.SortOrder <= OpenHallRooms);
         });
         b.Entity<MeetingRoomOwnership>(e =>
         {
@@ -248,6 +273,13 @@ public class IPopDbContext(DbContextOptions<IPopDbContext> options) : DbContext(
             e.HasIndex(x => x.RecordingId);
         });
         b.Entity<MeetingRoomGuest>(e =>
+        {
+            e.HasKey(x => new { x.MeetingId, x.UserId });
+            e.HasIndex(x => x.UserId);
+            e.HasOne<Meeting>().WithMany().HasForeignKey(x => x.MeetingId).OnDelete(DeleteBehavior.Cascade);
+            e.HasOne<User>().WithMany().HasForeignKey(x => x.UserId).OnDelete(DeleteBehavior.Cascade);
+        });
+        b.Entity<MeetingRemovedAttendee>(e =>
         {
             e.HasKey(x => new { x.MeetingId, x.UserId });
             e.HasIndex(x => x.UserId);
@@ -289,7 +321,8 @@ public class IPopDbContext(DbContextOptions<IPopDbContext> options) : DbContext(
         b.Entity<AuthSession>(e =>
         {
             e.HasIndex(x => x.RefreshTokenHash).IsUnique();
-            e.HasIndex(x => x.FamilyId);
+            // Asked on every request (AccessTokenGuard). About 99% of the rows are revoked by refresh rotation; only live ones are indexed.
+            e.HasIndex(x => new { x.FamilyId, x.ExpiresAt }).HasFilter("\"RevokedAt\" IS NULL");
             e.HasOne(x => x.User).WithMany(u => u.Sessions).HasForeignKey(x => x.UserId).OnDelete(DeleteBehavior.Cascade);
         });
         b.Entity<HrisSyncState>().HasData(new HrisSyncState { Id = 1 });
@@ -688,6 +721,8 @@ public class IPopDbContext(DbContextOptions<IPopDbContext> options) : DbContext(
             e.Property(x => x.Color).HasMaxLength(9);
             e.HasOne(x => x.User).WithMany().HasForeignKey(x => x.UserId).OnDelete(DeleteBehavior.Cascade);
         });
+        MailTagModel.Configure(b);
+        NotificationFocusModel.Configure(b);
         b.Entity<MailLabelAssignment>(e =>
         {
             e.HasIndex(x => new { x.LabelId, x.MailId }).IsUnique();
@@ -747,6 +782,22 @@ public class IPopDbContext(DbContextOptions<IPopDbContext> options) : DbContext(
         });
 
         // Rencana & Laporan (Fase 4)
+        b.Entity<ProjectStatusSet>(e =>
+        {
+            e.Property(x => x.Name).HasMaxLength(60);
+            e.Property(x => x.StatusesJson).HasMaxLength(4000);
+            e.HasIndex(x => x.OwnerId);
+            e.HasIndex(x => x.DepartmentId);
+            e.HasOne(x => x.Owner).WithMany().HasForeignKey(x => x.OwnerId).OnDelete(DeleteBehavior.SetNull);
+            e.HasOne(x => x.Department).WithMany().HasForeignKey(x => x.DepartmentId).OnDelete(DeleteBehavior.SetNull);
+        });
+        b.Entity<ProjectTaskChecklistItem>(e =>
+        {
+            e.Property(x => x.Text).HasMaxLength(300);
+            e.HasIndex(x => new { x.TaskId, x.SortOrder });
+            e.HasOne(x => x.Task).WithMany().HasForeignKey(x => x.TaskId).OnDelete(DeleteBehavior.Cascade);
+            e.HasOne(x => x.CreatedBy).WithMany().HasForeignKey(x => x.CreatedById).OnDelete(DeleteBehavior.SetNull);
+        });
         b.Entity<ProjectTemplate>(e =>
         {
             e.HasIndex(x => new { x.IsActive, x.Name });
@@ -1046,6 +1097,8 @@ public class IPopDbContext(DbContextOptions<IPopDbContext> options) : DbContext(
             e.HasIndex(x => new { x.RequestId, x.UserId }).IsUnique();
             e.HasIndex(x => new { x.Status, x.NextAttemptAt });
             e.HasIndex(x => new { x.UserId, x.SnoozedUntil });
+            // The 08:00 and 13:00 summary (NotificationDigestWorker) asks for a few days of quiet rows, every minute of those hours.
+            e.HasIndex(x => x.DeliveredAt).HasFilter("\"QuietReason\" IS NOT NULL AND \"DoneAt\" IS NULL");
             e.Property(x => x.Status).HasMaxLength(32);
             e.Property(x => x.Channel).HasMaxLength(16);
             e.Property(x => x.LastError).HasMaxLength(500);
@@ -1074,6 +1127,7 @@ public class IPopDbContext(DbContextOptions<IPopDbContext> options) : DbContext(
             e.Property(x => x.Auth).HasMaxLength(100);
             e.Property(x => x.Label).HasMaxLength(200);
             e.Property(x => x.ApiBase).HasMaxLength(300);
+            e.Property(x => x.ClientIp).HasMaxLength(64);
             e.HasOne(x => x.User).WithMany().HasForeignKey(x => x.UserId).OnDelete(DeleteBehavior.Cascade);
         });
         b.Entity<PushJob>(e =>
@@ -1114,6 +1168,10 @@ public class IPopDbContext(DbContextOptions<IPopDbContext> options) : DbContext(
             e.Property(x => x.TimeZone).HasMaxLength(64);
             e.Property(x => x.Agenda).HasMaxLength(4000);
             e.Property(x => x.RoomPassword).HasMaxLength(6);
+            e.Property(x => x.RoomPasswordPrevious).HasMaxLength(6);
+            e.Property(x => x.MeetingCode).HasMaxLength(9);
+            // NULLs never clash (PostgreSQL and SQLite), so only hall-room bookings take part.
+            e.HasIndex(x => x.MeetingCode).IsUnique();
             e.Property(x => x.Kind).HasMaxLength(16);
             // Existing rows become Busy only, so no old title turns public on rollout.
             e.Property(x => x.Visibility).HasMaxLength(8).HasDefaultValue(CalendarVisibility.Busy);
@@ -1140,10 +1198,11 @@ public class IPopDbContext(DbContextOptions<IPopDbContext> options) : DbContext(
             e.Property(x => x.Visibility).HasMaxLength(8).HasDefaultValue(CalendarVisibility.Busy);
             e.Property(x => x.Recurrence).HasMaxLength(120);
             e.HasIndex(x => x.SeriesId);
-            e.Property(x => x.Source).HasMaxLength(16);
-            e.Property(x => x.ExternalId).HasMaxLength(64);
+            e.Property(x => x.Source).HasMaxLength(32);
+            e.Property(x => x.ExternalId).HasMaxLength(512);
             e.Property(x => x.ExternalUrl).HasMaxLength(500);
             e.Property(x => x.ExternalPeople).HasMaxLength(8000);
+            e.Property(x => x.IsFree).HasDefaultValue(false);
             e.HasIndex(x => new { x.Source, x.ExternalId, x.OwnerId }).IsUnique().HasFilter("\"Source\" IS NOT NULL");
             e.HasOne(x => x.Owner).WithMany().HasForeignKey(x => x.OwnerId).OnDelete(DeleteBehavior.Cascade);
             e.HasOne(x => x.Meeting).WithMany().HasForeignKey(x => x.MeetingId).OnDelete(DeleteBehavior.SetNull);
@@ -1174,6 +1233,11 @@ public class IPopDbContext(DbContextOptions<IPopDbContext> options) : DbContext(
             e.HasIndex(x => x.Date);
             e.Property(x => x.Title).HasMaxLength(120);
             e.Property(x => x.Kind).HasMaxLength(16);
+            e.Property(x => x.Source).HasMaxLength(16).HasDefaultValue("manual");
+            e.Property(x => x.ExternalUid).HasMaxLength(256);
+            e.Property(x => x.IsHidden).HasDefaultValue(false);
+            e.HasIndex(x => x.SiteId);
+            e.HasOne<Site>().WithMany().HasForeignKey(x => x.SiteId).OnDelete(DeleteBehavior.SetNull);
         });
         b.Entity<CalendarGroupShare>(e =>
         {
@@ -1581,6 +1645,8 @@ public class IPopDbContext(DbContextOptions<IPopDbContext> options) : DbContext(
         {
             e.Property(x => x.Body).HasMaxLength(8000);
             e.Property(x => x.Kind).HasMaxLength(16);
+            e.Property(x => x.Event).HasMaxLength(24);
+            e.Property(x => x.EventNote).HasMaxLength(500);
             e.HasIndex(x => new { x.TopicId, x.CreatedAt });
             e.HasOne<HubTopic>().WithMany().HasForeignKey(x => x.TopicId).OnDelete(DeleteBehavior.Cascade);
             e.HasOne(x => x.Author).WithMany().HasForeignKey(x => x.AuthorId).OnDelete(DeleteBehavior.SetNull);
@@ -1603,6 +1669,44 @@ public class IPopDbContext(DbContextOptions<IPopDbContext> options) : DbContext(
         {
             e.HasKey(x => new { x.PostId, x.UserId });
             e.HasOne<HubPost>().WithMany().HasForeignKey(x => x.PostId).OnDelete(DeleteBehavior.Cascade);
+            e.HasOne<User>().WithMany().HasForeignKey(x => x.UserId).OnDelete(DeleteBehavior.Cascade);
+        });
+        // ── The Hub, Threads-style redesign (BIGIS 68) ──
+        b.Entity<HubReaction>(e =>
+        {
+            e.HasKey(x => new { x.PostId, x.UserId, x.Emoji });
+            e.Property(x => x.Emoji).HasMaxLength(16);
+            e.HasOne<HubPost>().WithMany().HasForeignKey(x => x.PostId).OnDelete(DeleteBehavior.Cascade);
+            e.HasOne<User>().WithMany().HasForeignKey(x => x.UserId).OnDelete(DeleteBehavior.Cascade);
+        });
+        b.Entity<HubAccessRequest>(e =>
+        {
+            e.Property(x => x.Reason).HasMaxLength(500);
+            e.Property(x => x.Decision).HasMaxLength(16);
+            e.HasIndex(x => new { x.TopicId, x.Decision });
+            e.HasIndex(x => x.UserId);
+            e.HasOne<HubTopic>().WithMany().HasForeignKey(x => x.TopicId).OnDelete(DeleteBehavior.Cascade);
+            e.HasOne<User>().WithMany().HasForeignKey(x => x.UserId).OnDelete(DeleteBehavior.Cascade);
+        });
+        b.Entity<HubResolutionPoint>(e =>
+        {
+            e.Property(x => x.Kind).HasMaxLength(8);
+            e.Property(x => x.Text).HasMaxLength(2000);
+            e.HasIndex(x => x.TopicId);
+            e.HasOne<HubTopic>().WithMany().HasForeignKey(x => x.TopicId).OnDelete(DeleteBehavior.Cascade);
+        });
+        b.Entity<HubResolutionChange>(e =>
+        {
+            e.Property(x => x.Action).HasMaxLength(16);
+            e.Property(x => x.Summary).HasMaxLength(400);
+            e.Property(x => x.Before).HasMaxLength(4000);
+            e.HasIndex(x => new { x.TopicId, x.At });
+            e.HasOne<HubTopic>().WithMany().HasForeignKey(x => x.TopicId).OnDelete(DeleteBehavior.Cascade);
+        });
+        b.Entity<HubAgreement>(e =>
+        {
+            e.HasKey(x => new { x.TopicId, x.UserId });
+            e.HasOne<HubTopic>().WithMany().HasForeignKey(x => x.TopicId).OnDelete(DeleteBehavior.Cascade);
             e.HasOne<User>().WithMany().HasForeignKey(x => x.UserId).OnDelete(DeleteBehavior.Cascade);
         });
         b.Entity<Ticket>(e =>

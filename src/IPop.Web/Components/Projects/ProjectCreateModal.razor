@@ -136,7 +136,7 @@
                     }
                     <div class="pv2n-f pv2n-owner"><label>Project owner <span class="opt">(defaults to you)</span></label>
                         <div @onkeydown:stopPropagation="true"><AppMemberPicker Placeholder="Search by name for owner..." ValueChanged="r => createOwner = r" /></div>
-                        @if (createOwner is not null) { <span class="pv2n-ownernote">@createOwner.Name · @createOwner.PositionLabel</span> }
+                        @if (createOwner is not null) { <span class="pv2n-ownernote">@createOwner.Name · @createOwner.PlacementLabel</span> }
                     </div>
                 </div>
                 <div class="pv2n-right">
@@ -144,6 +144,7 @@
                     {
                         <b class="pv2n-h">Start blank</b>
                         <p class="pv2n-sub">The project opens with one empty group. Add people from the Team button once it exists.</p>
+                        <ProjectStatusSetPicker Sets="statusSets" Value="statusSetId" ValueChanged="id => statusSetId = id" />
                     }
                     else
                     {
@@ -159,7 +160,7 @@
                                     {
                                         var person = p;
                                         <span class="ch" @key="person.UserId">
-                                            <PersonAvatar Nik="@person.Nik" Name="@person.Name" Size="20" Decorative="true" />
+                                            <PersonAvatar UserId="@(person.UserId)" Name="@person.Name" Size="20" Decorative="true" />
                                             @(person.Name)@(person.UserId == Auth.Me?.UserId ? " (you)" : "")
                                             <button type="button" class="x" aria-label="Remove @person.Name" @onclick="() => RemovePerson(role.Key, person.UserId)"><i data-lucide="x"></i></button>
                                         </span>
@@ -179,7 +180,7 @@
                                     var sg = s;
                                     var gone = suggestGone.Contains(sg.UserId);
                                     <button type="button" class="pv2-btn sm @(gone ? "gone" : "")" @key="sg.UserId" tabindex="@(gone ? -1 : 0)" @onclick="() => AddSuggestion(sg)">
-                                        <PersonAvatar Nik="@sg.Nik" Name="@sg.Name" Size="20" Decorative="true" />@(sg.Name)@(string.IsNullOrWhiteSpace(sg.Department) ? "" : " · " + sg.Department) <i data-lucide="plus"></i>
+                                        <PersonAvatar UserId="@(sg.UserId)" Name="@sg.Name" Size="20" Decorative="true" />@(sg.Name)@(string.IsNullOrWhiteSpace(sg.Department) ? "" : " · " + sg.Department) <i data-lucide="plus"></i>
                                     </button>
                                 }
                             </div>
@@ -210,14 +211,17 @@
         int Year,
         DateTime? Deadline,
         string? Goal,
-        string? OwnerNik,
+        /// The chosen owner's user id; null = the creator.
+        Guid? OwnerId,
         string? Color = null,
         /// Set when a template is chosen: POST /api/projects/from-template.
         Guid? TemplateId = null,
         /// The day task and milestone offsets count from.
         DateTime? StartDate = null,
         /// Template roles: roleKey -> people who get that role's tasks.
-        IReadOnlyDictionary<string, IReadOnlyList<Guid>>? RoleAssignments = null);
+        IReadOnlyDictionary<string, IReadOnlyList<Guid>>? RoleAssignments = null,
+        /// Blank projects: the chosen starting status set; null = Standard (what a blank project always had).
+        Guid? StatusSetId = null);
 
     private static readonly string[] PaletteColors = ["#2e9d6b", "#579bfc", "#a25ddc", "#fdab3d", "#e2445c", "#e05a9b"];
     private const string AllCat = "All templates";
@@ -234,6 +238,8 @@
     private string category = AllCat;
     private string search = "";
     private Guid selectedId;            // Guid.Empty = blank project
+    private List<ProjectStatusSetDto> statusSets = [];
+    private Guid statusSetId = ProjectStatusSetCatalog.StandardId;
     private bool detailLoading;
     private Guid? menuFor;
     private bool deleting;
@@ -250,7 +256,7 @@
     private List<PersonRef> suggestions = [];
     private readonly HashSet<Guid> suggestGone = [];
 
-    private sealed record PersonRef(Guid UserId, string Nik, string Name, string? Department);
+    private sealed record PersonRef(Guid UserId, string Name, string? Department);
 
     private DateTime StartDay => DateTime.TryParseExact(startText, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var d) ? d : (Today ?? DateTime.Today).Date;
     private bool IsBlank => selectedId == Guid.Empty;
@@ -268,6 +274,9 @@
         catch { apiCategories = []; }
         try { scope = await Auth.GetAsync<ProjectTemplateScopeDto>("/api/projects/templates/scope"); }
         catch { scope = null; }
+        try { statusSets = await Auth.GetAsync<List<ProjectStatusSetDto>>("/api/projects/status-sets") ?? []; }
+        catch { statusSets = []; }
+        if (statusSets.Count > 0 && statusSets.All(s => s.Id != statusSetId)) statusSetId = statusSets[0].Id;
         if (templates.Count > 0) { selectedId = templates[0].Id; await LoadDetailAsync(selectedId); }
         _ = PrefetchAsync();
     }
@@ -523,14 +532,14 @@
     {
         var me = Auth.Me ?? await Auth.LoadMeAsync();
         if (me?.UserId is { } id && Roles.FirstOrDefault(r => r.Key == "lead") is { } lead && !picked.ContainsKey(lead.Key))
-            picked[lead.Key] = [new PersonRef(id, me.Nik, me.Name, me.Department)];
+            picked[lead.Key] = [new PersonRef(id, me.Name, me.Department)];
         if (suggestions.Count == 0 && !string.IsNullOrWhiteSpace(me?.DepartmentCode))
         {
             try
             {
                 var page = await Auth.GetAsync<DirectoryPageDto>($"/api/directory/employees?departmentCode={Uri.EscapeDataString(me.DepartmentCode)}&pageSize=12");
                 suggestions = (page?.Items ?? []).Where(x => x.UserId is not null && x.UserId != me.UserId)
-                    .Take(6).Select(x => new PersonRef(x.UserId!.Value, x.Nik, x.Name, x.Department)).ToList();
+                    .Take(6).Select(x => new PersonRef(x.UserId!.Value, x.Name, x.Department)).ToList();
             }
             catch { }
         }
@@ -597,7 +606,7 @@
     private void AddPerson(string key, MemberSearchRow? row)
     {
         if (row?.UserId is not { } id) return;
-        AddTo(key, new PersonRef(id, row.Nik, row.Name, row.Department));
+        AddTo(key, new PersonRef(id, row.Name, row.Department));
     }
 
     private void AddTo(string key, PersonRef p)
@@ -637,8 +646,9 @@
             createName.Trim(), start.Year,
             IsBlank ? createDeadline : null,
             string.IsNullOrWhiteSpace(createGoal) ? null : createGoal.Trim(),
-            createOwner?.Nik, selectedColor,
-            IsBlank ? null : selectedId, start, roles));
+            createOwner?.UserId, selectedColor,
+            IsBlank ? null : selectedId, start, roles,
+            IsBlank && statusSets.Count > 0 && statusSetId != ProjectStatusSetCatalog.StandardId ? statusSetId : null));
     }
 
     private async Task OnKey(KeyboardEventArgs e)

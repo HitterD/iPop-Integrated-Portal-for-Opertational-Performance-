@@ -1,0 +1,113 @@
+@using IPop.Application.Projects
+@inject IPop.Web.Services.AuthState Auth
+@inject IJSRuntime JS
+
+@* "+ Add status" column at the right end of the Board (docs: Projects monday mockup, theme A).
+   Owner/manager only (the parent decides; the server checks too). Saves through the same
+   PUT /api/projects/{id}/statuses the Statuses modal uses, adding one row in the right place. *@
+@if (!open)
+{
+    <div class="pa-addcol">
+        <button type="button" class="pa-addcol-open" @onclick="Open"><i data-lucide="plus"></i>Add status</button>
+    </div>
+}
+else
+{
+    <div class="pa-addcol open" role="group" aria-label="Add status" @onkeydown="OnKey">
+        <div class="pa-addcol-h"><i data-lucide="plus"></i>Add status</div>
+        <input class="pa-in" placeholder="Status name" aria-label="Status name" maxlength="@ProjectStatusDefaults.MaxLabelLength"
+               value="@name" @oninput="e => name = e.Value?.ToString() ?? string.Empty" @ref="nameInput" />
+        <div class="pa-sw-row" role="group" aria-label="Colour">
+            @foreach (var c in ProjectStatusUi.Palette)
+            {
+                <button type="button" class="pa-sw @(string.Equals(c, color, StringComparison.OrdinalIgnoreCase) ? "on" : "")" style="background:@ProjectStatusUi.SafeColor(c)"
+                        aria-label="Colour @c" aria-pressed="@(string.Equals(c, color, StringComparison.OrdinalIgnoreCase) ? "true" : "false")" @onclick="() => color = c"></button>
+            }
+        </div>
+        <div class="pa-lbl">Counts as</div>
+        <AppSelect Value="@category" ValueChanged="v => category = v ?? category" Options="CategoryOptions" Label="Counts as" Block="true" />
+        @if (error is not null) { <div class="pa-err" role="alert">@error</div> }
+        <div class="pa-row">
+            <button type="button" class="pv2-btn pri sm" disabled="@saving" @onclick="Submit">Add</button>
+            <button type="button" class="pv2-btn sm" @onclick="Close">Cancel</button>
+        </div>
+    </div>
+}
+
+@code {
+    [Parameter, EditorRequired] public Guid ProjectId { get; set; }
+    /// The project's statuses as the Board shows them (display order).
+    [Parameter] public List<ProjectStatusOptionDto> Options { get; set; } = [];
+    [Parameter] public EventCallback<List<ProjectStatusOptionDto>> OnSaved { get; set; }
+
+    private static readonly List<AppOption> CategoryOptions = ProjectStatusCategory.All.Select(c => new AppOption(c.Key, c.Label)).ToList();
+
+    private bool open, saving, focusName;
+    private string name = "";
+    private string color = ProjectStatusUi.Palette[0];
+    private string category = "active";
+    private string? error;
+    private ElementReference nameInput;
+
+    private void Open()
+    {
+        name = "";
+        error = null;
+        category = "active";
+        color = ProjectStatusUi.Palette[Options.Count % ProjectStatusUi.Palette.Length];
+        open = true;
+        focusName = true;
+    }
+
+    private void Close() { open = false; error = null; }
+
+    private void OnKey(KeyboardEventArgs e)
+    {
+        if (e.Key == "Escape") Close();
+        else if (e.Key == "Enter" && !saving) _ = Submit();
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        try
+        {
+            await JS.InvokeVoidAsync("ipop.icons");
+            if (focusName) { focusName = false; await nameInput.FocusAsync(); }
+        }
+        catch { /* prerender / disposed circuit */ }
+    }
+
+    private async Task Submit()
+    {
+        if (saving) return;
+        var label = name.Trim();
+        if (label.Length == 0) { error = "Give the status a name."; return; }
+        if (Options.Count >= ProjectStatusDefaults.MaxOptions) { error = ProjectStatusCategory.FriendlyError("too_many"); return; }
+        if (Options.Any(o => string.Equals(o.Label.Trim(), label, StringComparison.OrdinalIgnoreCase)))
+        { error = ProjectStatusCategory.FriendlyError("duplicate_label"); return; }
+
+        var rows = Options.OrderBy(o => o.SortOrder)
+            .Select(o => new SaveStatusOptionRequest(o.Id, o.Label, o.Color, o.Stage)).ToList();
+        var at = ProjectStatusCategory.InsertIndex(Options.OrderBy(o => o.SortOrder).ToList(), category);
+        rows.Insert(at, new SaveStatusOptionRequest(null, label, color, ProjectStatusCategory.StageFor(category, false)));
+
+        saving = true;
+        error = null;
+        try
+        {
+            var res = await Auth.SendAsync(HttpMethod.Put, $"/api/projects/{ProjectId}/statuses", new SaveStatusOptionsRequest(rows));
+            if (!res.IsSuccessStatusCode)
+            {
+                var body = "";
+                try { body = await res.Content.ReadAsStringAsync(); } catch { }
+                error = ProjectStatusCategory.FriendlyError(body);
+                return;
+            }
+            var saved = await res.Content.ReadFromJsonAsync<List<ProjectStatusOptionDto>>() ?? [];
+            open = false;
+            await OnSaved.InvokeAsync(saved);
+        }
+        catch { error = "Couldn't save. Check your connection and try again."; }
+        finally { saving = false; }
+    }
+}

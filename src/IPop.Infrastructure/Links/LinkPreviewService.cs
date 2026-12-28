@@ -24,7 +24,7 @@ public sealed class LinkPreviewService(
     public async Task<LinkPreviewDto?> GetAsync(string? rawUrl, Guid viewerId, CancellationToken ct)
     {
         var uri = Normalize(rawUrl);
-        if (uri is null) return null;
+        if (uri is null || LinkPrivacy.IsMeetingLink(uri)) return null; // a meeting link is never fetched, cached or described
 
         if (IsInternal(uri))
         {
@@ -57,12 +57,12 @@ public sealed class LinkPreviewService(
             Accept: "text/html,application/xhtml+xml;q=0.9,*/*;q=0.1"), ct);
         if (!res.Ok)
         {
-            // Host + outcome only: full URLs can carry tokens in their query strings.
-            log.LogInformation("Link preview {Host}: {Outcome}", uri.IdnHost, res.Outcome);
+            // Outcome only: the link is part of somebody's message, host included.
+            log.LogInformation("Link preview: {Outcome}", res.Outcome);
             return new ExternalEntry(null);
         }
         var og = OpenGraphParser.Parse(res.Body!, res.Charset, res.FinalUri ?? uri);
-        log.LogInformation("Link preview {Host}: {Outcome}", uri.IdnHost, og.IsUseful ? "ok" : "empty");
+        log.LogInformation("Link preview: {Outcome}", og.IsUseful ? "ok" : "empty");
         return new ExternalEntry(og.IsUseful ? og : null);
     }
 

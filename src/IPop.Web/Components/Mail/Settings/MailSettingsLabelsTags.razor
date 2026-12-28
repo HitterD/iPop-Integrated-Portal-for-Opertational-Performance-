@@ -1,0 +1,106 @@
+@using IPop.Application.Mail
+@using IPop.Web.Services
+@inherits MailSettingsPartBase
+@inject MailTagService Tags
+@implements IDisposable
+@* Labels & tags: the reader's labels (create/delete), the official tags (read-only, Admin manages them) and their own tags (the PR1
+   My tags editor). Labels are soft round pills with a dot on the right of a row; tags are square caps chips before the subject. *@
+<MailSettingsPane Part="@Part" PreviewTitle="Preview · in the list">
+    <ChildContent>
+        <div class="ms-card">
+            <div class="ms-ch"><h3>My labels</h3>
+                @if (!labelForm) { <button type="button" class="ms-btn sm" @onclick="() => labelForm = true"><i data-lucide="plus"></i>New label</button> }
+            </div>
+            @if (labelForm)
+            {
+                <form class="ms-form" @onsubmit="AddLabelAsync" @onsubmit:preventDefault>
+                    <div><label class="ms-fl" for="ms-lname">Label name</label><input id="ms-lname" class="ms-inp" maxlength="100" @bind="labelName" @bind:event="oninput" placeholder="e.g. Finance" autocomplete="off" /></div>
+                    <div role="radiogroup" aria-label="Label colour" class="ms-sws">
+                        @foreach (var c in Colors)
+                        {
+                            var col = c;
+                            var on = labelColor.Equals(col, StringComparison.OrdinalIgnoreCase);
+                            <button type="button" role="radio" class="ms-sw @(on ? "on" : "")" style="--c:@col" aria-checked="@(on ? "true" : "false")" aria-label="Colour @col" @onclick="() => labelColor = col"></button>
+                        }
+                    </div>
+                    <div class="ms-acts">
+                        <button type="button" class="ms-btn" @onclick="() => labelForm = false">Cancel</button>
+                        <button type="submit" class="ms-btn pri" disabled="@(Busy || string.IsNullOrWhiteSpace(labelName))">Add label</button>
+                    </div>
+                </form>
+            }
+            @if (Loading) { <div class="ms-empty">Loading…</div> }
+            else if (labels.Count == 0) { <div class="ms-empty">No labels yet. Labels appear under Mailboxes and can be applied by rules.</div> }
+            @foreach (var l in labels)
+            {
+                var label = l;
+                <div class="ms-row">
+                    <i class="ms-dot" style="background:@label.Color"></i>
+                    <span class="ms-tx"><b>@label.Name</b></span>
+                    <small>@label.Count @(label.Count == 1 ? "message" : "messages")</small>
+                    <button type="button" class="ms-ib" aria-label="Delete @label.Name" @onclick="() => DeleteLabelAsync(label)"><i data-lucide="trash-2"></i></button>
+                </div>
+            }
+        </div>
+        <div class="ms-card">
+            <div class="ms-ch"><h3>Tags</h3><span class="ms-admin"><i data-lucide="shield"></i>Admin manages official tags</span></div>
+            <div class="ms-sub"><i data-lucide="lock"></i> Official tags are the same for everyone. Type <b>[NAME]</b> at the start of a subject to use one.</div>
+            @foreach (var t in Tags.Official)
+            {
+                <div class="ms-row"><MailTagChip Tag="t" Large="true" /><span class="ms-tx"><small>@t.Description</small></span><i class="ms-lock" data-lucide="lock" title="Set by Admin"></i></div>
+            }
+            <h3 class="ms-h3s">My tags <small>Only you see these</small></h3>
+            <MailMyTagsEditor InputId="ms-tagname" Heading="false" />
+        </div>
+    </ChildContent>
+    <Preview>
+        <div class="ms-card ms-pvcard">
+            <span class="ms-mr"><b>Agus Pratama</b><span>
+                @if (Tags.Official.Count > 0) { <MailTagChip Tag="Tags.Official[0]" /> }
+                @if (Tags.Mine.FirstOrDefault(t => t.IsActive) is { } mine) { <MailTagChip Tag="mine" /> }
+                <b class="ms-subj ms-inl">Weekly notes</b>
+                @if (labels.Count > 0) { <span class="ms-lab ms-right" style="--c:@labels[0].Color">@labels[0].Name</span> }
+            </span></span>
+            <div class="ms-hint ms-nomargin"><b>Tag</b> square chip, before the subject. <b>Label</b> round chip with a dot, right side.</div>
+        </div>
+    </Preview>
+</MailSettingsPane>
+
+@code {
+    private static readonly string[] Colors = ["#2E9E5B", "#0A84FF", "#7657C4", "#FF9F0A", "#C0513A", "#18808A"];
+    private static readonly MailSettingsSection Part = MailSettingsSections.Resolve("labels-tags");
+    private List<MailLabel> labels = [];
+    private bool labelForm;
+    private string labelName = "", labelColor = Colors[0];
+
+    protected override Task OnInitializedAsync()
+    {
+        Tags.Changed += OnTags;
+        return LoadAsync(async () => { await Tags.LoadAsync(); await LoadLabelsAsync(); }, "Could not load labels and tags.");
+    }
+
+    private void OnTags() => _ = InvokeAsync(StateHasChanged);
+    private async Task LoadLabelsAsync() => labels = await Auth.GetAsync<List<MailLabel>>("/api/mail/labels") ?? [];
+
+    private async Task AddLabelAsync()
+    {
+        Busy = true;
+        using var res = await Auth.SendAsync(HttpMethod.Post, "/api/mail/labels", new { name = labelName.Trim(), color = labelColor });
+        Busy = false;
+        if (!res.IsSuccessStatusCode) { Toasts.Show("Could not add label. The name may already exist.", ToastKind.Error); return; }
+        labelName = ""; labelForm = false;
+        await LoadLabelsAsync();
+        Toasts.Show("Label added.", ToastKind.Success);
+    }
+
+    private async Task DeleteLabelAsync(MailLabel l)
+    {
+        if (!await Confirm.AskAsync($"Delete label “{l.Name}”?", "Messages keep their content; only the label and rules using it are removed.", "Delete")) return;
+        using var res = await Auth.SendAsync(HttpMethod.Delete, $"/api/mail/labels/{l.Id}");
+        if (!res.IsSuccessStatusCode) { Toasts.Show("Could not delete label.", ToastKind.Error); return; }
+        await LoadLabelsAsync();
+        Toasts.Show("Label deleted.", ToastKind.Success);
+    }
+
+    public void Dispose() => Tags.Changed -= OnTags;
+}

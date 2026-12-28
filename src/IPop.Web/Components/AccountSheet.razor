@@ -5,6 +5,7 @@
 @inject OverlayStack Overlays
 @inject NavigationManager Nav
 @inject PhoneState Phone
+@inject ChristmasPrefsState XmasPrefs
 
 @* Account sheet (macOS System Settings style): photo + read-only HR details + email, and a
    pushed "Change password" pane. Opened from the sidebar account menu. *@
@@ -19,7 +20,7 @@
                 else
                 {
                     <section class="m-profile-hero">
-                        <span class="acct-av" style="@(preview is not null ? $"background:url('{preview}') center/cover" : AvatarPhotos.Style(me.Nik))">@Initials</span>
+                        <span class="acct-av" style="@(preview is not null ? $"background:url('{preview}') center/cover" : AvatarPhotos.Style(me.UserId))">@Initials</span>
                         <h2>@me.Name</h2><p>@me.Department</p><p>@me.Site</p>
                         <input type="file" accept="image/jpeg,image/png,image/webp" @ref="fileInput" @onchange="PickPhoto" disabled="@busyPhoto" hidden />
                         <div class="m-profile-photo-actions"><button type="button" class="m-profile-link" @onclick="OpenPicker" disabled="@busyPhoto">Change photo</button>
@@ -72,21 +73,17 @@
                     <div class="acct-group">
                         <label class="acct-row acct-field">
                             <span class="acct-k">Current</span>
-                            <input type="@(showPw ? "text" : "password")" autocomplete="current-password" placeholder="Required"
-                                   @bind="currentPw" @bind:event="oninput" disabled="@busyPw" />
+                            <PasswordInput autocomplete="current-password" placeholder="Required" @bind-Value="currentPw" disabled="@busyPw" />
                         </label>
                         <label class="acct-row acct-field">
                             <span class="acct-k">New</span>
-                            <input type="@(showPw ? "text" : "password")" autocomplete="new-password" placeholder="Enter password"
-                                   @bind="newPw" @bind:event="oninput" disabled="@busyPw" />
+                            <PasswordInput autocomplete="new-password" placeholder="Enter password" @bind-Value="newPw" disabled="@busyPw" />
                         </label>
                         <label class="acct-row acct-field">
                             <span class="acct-k">Verify</span>
-                            <input type="@(showPw ? "text" : "password")" autocomplete="new-password" placeholder="Re-enter password"
-                                   @bind="confirmPw" @bind:event="oninput" disabled="@busyPw" />
+                            <PasswordInput autocomplete="new-password" placeholder="Re-enter password" @bind-Value="confirmPw" disabled="@busyPw" />
                         </label>
                     </div>
-                    <label class="acct-show"><input type="checkbox" @bind="showPw" /> Show passwords</label>
 
                     <ul class="acct-req">
                         <li class="@(R1 ? "ok" : "")"><i data-lucide="@Tick(R1)"></i>At least 8 characters</li>
@@ -119,7 +116,7 @@
                     {
                         <section class="acct-hero">
                             <label class="acct-av-wrap @(busyPhoto ? "busy" : "")" title="Change photo">
-                                <span class="acct-av" style="@(preview is not null ? $"background:url('{preview}') center/cover" : AvatarPhotos.Style(me.Nik))">
+                                <span class="acct-av" style="@(preview is not null ? $"background:url('{preview}') center/cover" : AvatarPhotos.Style(me.UserId))">
                                     @if (preview is null) { @Initials }
                                 </span>
                                 <span class="acct-av-edit"><i data-lucide="@(busyPhoto ? "loader-2" : "camera")"></i></span>
@@ -202,8 +199,16 @@
                                 <button type="button" class="apple-switch @(spellcheck ? "on" : "")" role="switch" aria-checked="@(spellcheck ? "true" : "false")"
                                         aria-label="Spell check" @onclick="ToggleSpellcheck"><span class="apple-switch-knob"></span></button>
                             </div>
+                            <div class="acct-row">
+                                <span class="acct-ic xmas"><i data-lucide="sparkles"></i></span>
+                                <span class="acct-k">Christmas theme</span>
+                                <span class="acct-v">1–31 December</span>
+                                <button type="button" class="apple-switch @(XmasPrefs.Enabled ? "on" : "")" role="switch" aria-checked="@(XmasPrefs.Enabled ? "true" : "false")"
+                                        aria-label="Christmas theme" @onclick="ToggleXmas"><span class="apple-switch-knob"></span></button>
+                            </div>
                         </div>
                         <p class="acct-note">Underlines misspelled words while you type. Saved on this device only.</p>
+                        <p class="acct-note">See a golden tree and snow behind your messages from 1 to 31 December. Turn this off to remove all Christmas decorations. With reduced motion, the tree and snow stay still.</p>
 
                         <h3 class="acct-h">App</h3>
                         <div class="acct-group">
@@ -273,10 +278,10 @@
     private bool ExtDirty => !string.Equals(ext.Trim(), me?.Extension ?? "", StringComparison.Ordinal);
     private string email = "";
     private string? preview, photoError, emailError, pwError;
-    private bool busyPhoto, busyEmail, busyPw, editingEmail, focusEmail, showPw;
+    private bool busyPhoto, busyEmail, busyPw, editingEmail, focusEmail;
     private string currentPw = "", newPw = "", confirmPw = "";
 
-    private bool HasPhoto => AvatarPhotos.Url(me?.Nik) is not null;
+    private bool HasPhoto => AvatarPhotos.Url(me?.UserId) is not null;
     private bool EmailDirty => !string.Equals(email.Trim(), me?.Email, StringComparison.Ordinal);
     private string Initials => me is null ? "" : string.Concat(me.Name.Split(' ', StringSplitOptions.RemoveEmptyEntries)
         .Select(w => w[0]).Take(2)).ToUpperInvariant();
@@ -293,10 +298,12 @@
         if (IsOpen && !wasOpen)
         {
             wasOpen = true;
+            XmasPrefs.Changed += OnXmasChanged;
             if (!Phone.IsPhone) reg = Overlays.Push(Close);
             pane = Start;
             ResetForms();
             me = await Auth.LoadMeAsync();
+            await XmasPrefs.LoadAsync();
             email = me?.Email ?? "";
             try { spellcheck = await JS.InvokeAsync<bool>("ipop.spellcheck"); } catch { }
             try { installState = await JS.InvokeAsync<string>("ipop.installState"); } catch { }
@@ -308,7 +315,7 @@
                     try { notifierBytes = await JS.InvokeAsync<long>("ipop.phone.size", NotifierSetup); } catch { }
             }
         }
-        else if (!IsOpen) { wasOpen = false; reg?.Dispose(); reg = null; }
+        else if (!IsOpen) { wasOpen = false; XmasPrefs.Changed -= OnXmasChanged; reg?.Dispose(); reg = null; }
     }
 
     protected override async Task OnAfterRenderAsync(bool firstRender)
@@ -343,11 +350,14 @@
         try { await JS.InvokeAsync<bool>("ipop.spellcheck", spellcheck); } catch { }
     }
 
+    private Task ToggleXmas() => XmasPrefs.SetEnabledAsync(!XmasPrefs.Enabled);
+    private void OnXmasChanged() => _ = InvokeAsync(StateHasChanged);
+
     private void Show(Pane p) { pane = p; pwError = null; currentPw = newPw = confirmPw = ""; }
 
     private void ResetForms()
     {
-        editingEmail = false; showPw = false; editingExt = false; extError = null;
+        editingEmail = false; editingExt = false; extError = null;
         preview = photoError = emailError = pwError = null;
         currentPw = newPw = confirmPw = "";
     }
@@ -467,7 +477,7 @@
         catch { return fallback; }
     }
 
-    public void Dispose() => reg?.Dispose();
+    public void Dispose() { XmasPrefs.Changed -= OnXmasChanged; reg?.Dispose(); }
 
     private record CropResult(string? Base64, string? Type, string? Preview, string? Error, string? LargeBase64 = null, string? LargeType = null);
     private record ApiError(string? Code, string? Message);

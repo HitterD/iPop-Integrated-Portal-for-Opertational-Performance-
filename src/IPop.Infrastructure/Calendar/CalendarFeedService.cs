@@ -13,6 +13,31 @@ public sealed record CalendarNewsViewer(string Nik, string? DepartmentCode, IRea
 /// Shared calendar aggregation, including module and news-target visibility.
 public static class CalendarFeedService
 {
+    /// A mirrored MDaemon/Google event: Source "ext-mdaemon" | "ext-google", subtitle "MDaemon · Calendar · Read-only"
+    /// ("Google · Holidays in Indonesia · Free · Read-only" when it is shown as free upstream).
+    /// holidayKeys: <see cref="External.ExternalCalendarSync.CalendarKey"/> of the account's holiday calendars (by Google id such as
+    /// "...#holiday@group.v.calendar.google.com"); the calendar's name is checked too, so an item of a "Holidays in …" calendar is flagged
+    /// <see cref="CalendarFeedItem.IsHoliday"/> either way.
+    public static CalendarFeedItem ConnectedItem(CalendarEvent e, IReadOnlySet<string>? holidayKeys = null)
+    {
+        var provider = e.Source == CalendarSources.Google ? ExternalCalendarProviders.Google : ExternalCalendarProviders.Mdaemon;
+        var calendar = e.ExternalCalendarName ?? "Calendar";
+        return new CalendarFeedItem($"event:{e.Id}", "ext-" + provider, provider, e.Title, e.StartAt, e.EndAt, e.AllDay,
+            null, $"{ExternalCalendarProviders.Label(provider)} · {calendar} · {(e.IsFree ? "Free · " : "")}Read-only", e.Id, null, null, false, e.Location, null, e.Visibility,
+            ExtKey: $"ext:{e.ExternalAccountId}:{calendar}",
+            IsHoliday: HolidayCalendars.IsHoliday(null, e.ExternalCalendarName)
+                || (holidayKeys is { Count: > 0 } && e.ExternalId is { } xid && holidayKeys.Any(k => xid.StartsWith(k + ":", StringComparison.Ordinal))));
+    }
+
+    /// Keys of the user's connected calendars that are holiday calendars, found by Google id or name (only when a mirrored event exists).
+    private static async Task<HashSet<string>> HolidayKeysAsync(IPopDbContext db, Guid userId, CancellationToken ct)
+    {
+        var json = await db.ExternalCalendarAccounts.AsNoTracking().Where(a => a.UserId == userId).Select(a => a.CalendarsJson).ToListAsync(ct);
+        return json.SelectMany(External.ExternalCalendarSync.ParseCalendars)
+            .Where(c => c.Selected && HolidayCalendars.IsHoliday(c.Id, c.Name))
+            .Select(c => External.ExternalCalendarSync.CalendarKey(c.Id)).ToHashSet();
+    }
+
     public static async Task<List<CalendarFeedItem>> BuildAsync(IPopDbContext db, Guid userId, DateTime from, DateTime to, CalendarFeedAccess access, CancellationToken ct,
         CalendarNewsViewer? viewer = null)
     {
@@ -22,9 +47,11 @@ public static class CalendarFeedService
         var dayTo = to.Date.AddDays(1);
 
         // 1) Event pribadi (tanpa rapat).
-        var personal = await db.CalendarEvents.AsNoTracking()
+        var personal = await db.CalendarEvents.AsNoTracking().Include(e => e.CustomType)
             .Where(e => e.OwnerId == userId && e.MeetingId == null && e.StartAt < to && e.EndAt > from)
             .ToListAsync(ct);
+        var holidayKeys = personal.Any(e => e.Source is CalendarSources.Mdaemon or CalendarSources.Google)
+            ? await HolidayKeysAsync(db, userId, ct) : [];
         items.AddRange(personal.Select(e => e.Source switch
         {
             // Mirrored from iDesk: read-only here, managed there.
@@ -32,8 +59,10 @@ public static class CalendarFeedService
                 null, e.Location, e.Id, null, null, false, e.Location, e.Link, e.Visibility),
             CalendarSources.IdeskVisit => new CalendarFeedItem($"event:{e.Id}", "idesk", "idesk-visit", e.Title, e.StartAt, e.EndAt, e.AllDay,
                 null, "ICT visit", e.Id, null, null, false, e.Location, null, e.Visibility),
+            // Imported from a connected calendar (#110): read-only, its own colour and toggle per account calendar.
+            CalendarSources.Mdaemon or CalendarSources.Google => ConnectedItem(e, holidayKeys),
             _ => new CalendarFeedItem($"event:{e.Id}", "personal", e.Type == "rapat" ? "meeting" : "event", e.Title, e.StartAt, e.EndAt, e.AllDay,
-                null, null, e.Id, null, null, true, e.Location, e.Link, e.Visibility),
+                null, null, e.Id, null, null, true, e.Location, e.Link, e.Visibility, Type: TagOf(e.CustomType)),
         }));
 
         // 2) Rapat yang saya ikuti/selenggarakan (termasuk event ruang chat), kecuali dibatalkan.
@@ -147,13 +176,14 @@ public static class CalendarFeedService
                 $"/news/{p.Id}", "Acknowledgement due", null, null, null, false, null, null)));
         }
 
-        // 6) National and company holidays — everyone sees them.
-        var holidays = await db.CompanyHolidays.AsNoTracking()
+        // 6) National holidays, cuti bersama and company days off — everyone (or everyone of that site) sees them, unless an admin hid them.
+        var site = await Holidays.HolidayQueries.SiteOfAsync(db, userId, ct);
+        var holidays = await Holidays.HolidayQueries.VisibleTo(db, site)
             .Where(h => h.Date >= dayFrom && h.Date < dayTo).ToListAsync(ct);
         items.AddRange(holidays.Select(h => new CalendarFeedItem(
-            $"holiday:{h.Id}", "holidays", h.Kind == "company" ? "company-holiday" : "holiday", h.Title,
-            h.Date.Date, h.Date.Date.AddDays(1), true, null, h.Kind == "company" ? "Company holiday" : "National holiday",
-            null, null, null, false, null, null)));
+            $"holiday:{h.Id}", "holidays", Holidays.HolidayQueries.FeedKind(h.Kind), h.Title,
+            h.Date.Date, h.Date.Date.AddDays(1), true, null, Holidays.HolidayQueries.Label(h.Kind),
+            null, null, null, false, null, null, IsHoliday: true)));
 
         // 7) My open iDesk tickets with a target date (SLA) or a scheduled visit.
         if (access.Tickets)
@@ -218,6 +248,10 @@ public static class CalendarFeedService
 
         return items.OrderBy(i => i.StartAt).ThenBy(i => i.Title).ToList();
     }
+
+    /// The Admin event type (#206) of an event as the feed and the sharing views send it; null for a plain event.
+    public static EventTypeTag? TagOf(CalendarEventType? t) =>
+        t is null ? null : new EventTypeTag(t.Slug, t.Name, t.Icon, t.Color, t.CountsAsBusy);
 
     private static string TypeLabel(string type) => type switch
     {

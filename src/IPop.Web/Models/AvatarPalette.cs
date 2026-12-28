@@ -32,4 +32,17 @@ public static class AvatarPalette
         if (string.IsNullOrEmpty(key)) return Colors[0];
         return ForHash(StableStringHash(key));
     }
+
+    /// Item 230 step B: a person's colour comes from their user id (the NIK no longer reaches normal
+    /// users). The fallback colour therefore changes once when a call-site moves from Nik to UserId.
+    public static string For(Guid? userId) => For(userId is { } id ? AvatarPhotos.Key(id) : null);
+
+    /// Chat sender names use a wider set than the six avatar tints, so two people in a big group
+    /// rarely share a colour. The colours themselves live in css/modules/chat/message-runs.css
+    /// (.nm-0 … .nm-11, one set per theme); C# only picks the slot.
+    public const int NameColorCount = 12;
+
+    /// Stable 0..11 slot for a person (hash of the NIK), the same in every session and theme.
+    public static int NameIndex(string? nik)
+        => (StableStringHash(nik) & 0x7FFFFFFF) % NameColorCount;
 }

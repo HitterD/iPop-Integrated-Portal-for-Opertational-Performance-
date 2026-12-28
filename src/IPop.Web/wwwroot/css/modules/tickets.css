@@ -2,8 +2,12 @@
    Everything is tk- prefixed; colours come from core/tokens.css. Motion follows the mockup's
    tab 7 spec; core/motion.css neutralises it all under prefers-reduced-motion. */
 
-:root { --tk-mod: #0a84ff; --tk-violet: #7c4dd6; --tk-violet-soft: #f2ecfd; --tk-hot: #e8743b; }
-[data-theme="dark"] { --tk-mod: #409cff; --tk-violet: #b69cff; --tk-violet-soft: rgba(182, 156, 255, .14); }
+:root { --tk-mod: var(--accent); --tk-sel: color-mix(in srgb, var(--accent) 13%, var(--surface)); --tk-violet: #7c4dd6; --tk-violet-soft: #f2ecfd; --tk-hot: #e8743b; }
+[data-theme="dark"] { --tk-mod: var(--accent); --tk-sel: color-mix(in srgb, var(--accent) 22%, var(--surface)); --tk-violet: #b69cff; --tk-violet-soft: rgba(182, 156, 255, .14); }
+/* Darker green behind white text, and a readable grey: AA on the pages of this module. */
+:is(.tk-page, .tk-formwrap, .m-tickets-detail) { --tk-a6: color-mix(in srgb, var(--accent-600) 88%, #000); }
+:is(.tk-page, .tk-formwrap) { --ink-3: #626267; }
+[data-theme="dark"] :is(.tk-page, .tk-formwrap) { --ink-3: #a3a8ae; }
 /* shell/v6.css sets a light --info / --info-soft on :root and never darkens them, so the blue pill,
    callout and file chips glowed in dark mode. Scoped to Tickets so other modules are untouched. */
 [data-theme="dark"] :is(.tk-page, .tk-formwrap, .tkw, .tk-sheet) { --info: #409cff; --info-soft: rgba(64, 156, 255, .16); }
@@ -35,6 +39,8 @@
 .tk-btn.pri { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 600; }
 .tk-btn.pri:hover { filter: brightness(1.06); }
 .tk-btn.pri:disabled { opacity: .85; }
+:is(.tk-page, .tk-formwrap, .m-tickets-detail) .tk-btn.pri { background: var(--tk-a6); border-color: var(--tk-a6); }
+[data-theme="dark"] :is(.tk-page, .tk-formwrap, .m-tickets-detail) .tk-btn.pri { background: var(--accent); border-color: var(--accent); color: #06210f; }
 .tk-btn.ghost { border-color: transparent; background: none; color: var(--ink-2); }
 .tk-btn.ghost:hover { background: var(--surface-3); color: var(--ink); }
 .tk-btn.sm { height: 28px; padding: 0 10px; font-size: 12.5px; border-radius: 8px; }
@@ -52,6 +58,12 @@
 .tk-pill.s-cancel, .tk-pill.s-send { background: var(--surface-3); color: var(--ink-3); }
 .tk-pill.s-fail { background: var(--danger-soft); color: var(--danger); }
 .tk-pill.hot { background: var(--danger-soft); color: var(--danger); }
+/* Pill text darkened in light mode (contrast on the tinted backgrounds). */
+:root:not([data-theme="dark"]) :is(.tk-page, .tk-formwrap, .m-tickets-detail, .m-tickets-screen) .tk-pill.s-prog { color: color-mix(in srgb, var(--info) 72%, #000); }
+:root:not([data-theme="dark"]) :is(.tk-page, .tk-formwrap, .m-tickets-detail, .m-tickets-screen) .tk-pill.s-res { color: #a34f00; }
+:root:not([data-theme="dark"]) :is(.tk-page, .m-tickets-detail, .m-tickets-screen) .tk-pill.hot { color: #b3261e; }
+:root:not([data-theme="dark"]) .tk-pill.s-closed { color: var(--accent-ink); }
+[data-theme="dark"] :is(.tk-page, .m-tickets-detail, .m-tickets-screen) .tk-pill.s-prog { color: #7cbcff; }
 .src-tag { font-size: 10.5px; font-weight: 600; color: var(--ink-3); border: 1px solid var(--line-2); border-radius: 5px; padding: 0 5px; }
 
 .tk-callout { display: flex; gap: 12px; align-items: flex-start; padding: 14px 16px; border-radius: 14px; background: var(--warn-soft); color: var(--ink); margin-bottom: 18px; }
@@ -92,7 +104,7 @@
 
 .tk-lst-b { position: relative; overflow: auto; flex: 1; padding: 4px 8px 12px; }
 .tk-lst-b .tk-nr { margin: 6px 0 8px; }
-.tk-selind { position: absolute; left: 8px; right: 8px; top: 0; height: 0; border-radius: 11px; background: var(--tk-mod); opacity: 0; z-index: 0; pointer-events: none;
+.tk-selind { position: absolute; left: 8px; right: 8px; top: 0; height: 0; border-radius: 11px; background: var(--tk-sel); opacity: 0; z-index: 0; pointer-events: none;
   transition: top .38s var(--ease-smooth), height .38s var(--ease-smooth), opacity .2s; }
 .tk-sec { font-size: 11px; font-weight: 600; color: var(--ink-3); text-transform: uppercase; letter-spacing: .05em; margin: 12px 8px 4px; }
 .tk { position: relative; z-index: 1; display: grid; grid-template-columns: 10px minmax(0, 1fr) auto; gap: 4px 10px; padding: 10px 10px 10px 8px; border-radius: 11px; cursor: pointer; transition: background-color .15s, color .2s; outline: none; }
@@ -100,11 +112,10 @@
 .tk:focus-visible { box-shadow: 0 0 0 2px var(--tk-mod); }
 .tk + .tk::before { content: ""; position: absolute; left: 26px; right: 10px; top: 0; border-top: 1px solid var(--line); transition: opacity .2s; }
 .tk.sel::before, .tk.sel + .tk::before, .tk:hover::before, .tk:hover + .tk::before { opacity: 0; }
-.tk-lst-b:not(.tk-glide) .tk.sel { background: var(--tk-mod); }
-.tk.sel { color: #fff; }
-.tk.sel .m, .tk.sel .t2, .tk.sel time { color: rgba(255, 255, 255, .82) !important; }
-.tk.sel .tk-pill, .tk.sel .src-tag { background: rgba(255, 255, 255, .22) !important; color: #fff !important; border-color: transparent; }
-.tk.sel .dot { background: #fff !important; }
+.tk-lst-b:not(.tk-glide) .tk.sel { background: var(--tk-sel); }
+.tk.sel .m, .tk.sel .t2, .tk.sel time { color: var(--ink-2); }
+.tk-page .tk.sel .tk-pill { background: var(--surface); }
+.tk.sel .src-tag { border-color: var(--line-strong); color: var(--ink-2); }
 .tk.fresh { animation: mi-rise .35s var(--ease-spring); }
 .tk .dot { width: 8px; height: 8px; border-radius: 50%; margin-top: 6px; transition: background-color .3s; }
 .tk .t1 { font-weight: 600; font-size: 13.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -113,7 +124,6 @@
 .tk .m { font-family: ui-monospace, "SF Mono", Consolas, monospace; font-size: 11.5px; color: var(--ink-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .tk .t2 .sp { flex: 1; }
 .tk-page mark { background: color-mix(in srgb, var(--warn) 32%, transparent); color: inherit; border-radius: 3px; padding: 0 1px; }
-.tk.sel mark { background: rgba(255, 255, 255, .3); }
 .tk-lst-empty { text-align: center; color: var(--ink-3); padding: 40px 20px; font-size: 13px; }
 .tk-sk { height: 54px; border-radius: 11px; margin: 6px 0; }
 .tk-stagger .tk, .tk-stagger .tk-sec { animation: mi-rise .26s var(--ease-out) backwards; }
@@ -348,32 +358,28 @@
 /* Messages: the ticket's public chat from iDesk, read-only. */
 .tk-msgs-h { display: flex; align-items: center; gap: 8px; scroll-margin-top: 70px; }
 .tk-msgs-h .sp { flex: 1; }
-.tk-msgs-h .ro { text-transform: none; letter-spacing: 0; font-weight: 400; color: var(--ink-3); font-size: 12px; }
-.tk-new { display: inline-grid; place-items: center; min-width: 18px; height: 18px; padding: 0 6px; border-radius: 9px; background: #0f7cc4; color: #fff; font-size: 10.5px; font-weight: 700; text-transform: none; letter-spacing: 0; }
+.tk-new { display: inline-grid; place-items: center; min-width: 18px; height: 18px; padding: 0 6px; border-radius: 9px; background: var(--accent-600); color: #fff; font-size: 10.5px; font-weight: 700; text-transform: none; letter-spacing: 0; }
 .tk-msgs { border: 1px solid var(--line); border-radius: 14px; padding: 14px; background: var(--surface-2, var(--fill)); display: flex; flex-direction: column; gap: 10px; margin-bottom: 18px; }
 .tk-msg { display: flex; gap: 9px; max-width: 86%; }
 .tk-msg.mine { align-self: flex-end; flex-direction: row-reverse; }
 .tk-msg .av { display: inline-grid; place-items: center; width: 28px; height: 28px; border-radius: 8px; color: #fff; font-size: 10.5px; font-weight: 600; flex: none; }
 .tk-msg .bub { background: var(--surface); border: 1px solid var(--line); border-radius: 14px 14px 14px 4px; padding: 8px 11px; font-size: 13px; line-height: 1.45; white-space: pre-wrap; overflow-wrap: anywhere; min-width: 0; }
 .tk-msg.mine .bub { background: var(--accent-soft); border-color: transparent; border-radius: 14px 14px 4px 14px; }
-.tk-msg .who { display: block; font-size: 11.5px; font-weight: 600; color: #0f7cc4; margin-bottom: 2px; white-space: normal; }
-:root[data-theme="dark"] .tk-msg .who { color: #5db3ec; }
-.tk-msg.mine .who { color: var(--accent); }
+.tk-msg .who { display: block; font-size: 11.5px; font-weight: 600; color: var(--ink-2); margin-bottom: 2px; white-space: normal; }
+.tk-msg.mine .who { color: var(--accent-ink); }
 .tk-msg time { font-size: 10.5px; color: var(--ink-3); margin-left: 8px; }
-.tk-msg.new .bub { animation: tk-msg-in .4s var(--ease-smooth, ease-out) both; box-shadow: 0 0 0 2px color-mix(in srgb, #0f7cc4 22%, transparent); }
+.tk-msg.new .bub { animation: tk-msg-in .4s var(--ease-smooth, ease-out) both; box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 30%, transparent); }
 @keyframes tk-msg-in { from { opacity: 0; transform: translateY(8px); } }
 .tk-msg .file { display: flex; align-items: center; gap: 8px; margin-top: 6px; padding: 6px 9px; border-radius: 9px; background: var(--fill); font-size: 12px; color: var(--ink-2); white-space: normal; }
 .tk-msg .file svg { width: 14px; height: 14px; }
-.tk-msg .file a { margin-left: auto; color: #0f7cc4; font-weight: 600; text-decoration: none; }
-.tk-replybar { display: flex; align-items: center; gap: 10px; padding: 10px 12px; border-radius: 12px; border: 1px dashed var(--line); background: var(--surface); color: var(--ink-2); font-size: 12.5px; }
-.tk-replybar .sp { flex: 1; }
+.tk-msg .file a { margin-left: auto; color: var(--accent-ink); font-weight: 600; text-decoration: none; }
 .tk-msgs-empty { color: var(--ink-3); font-size: 13px; padding: 4px 2px; }
 .tk-msgs .skel { height: 38px; border-radius: 12px; }
 .tk-msgs .skel.r { align-self: flex-end; width: 55%; }
 .tk-msgs .skel.l { width: 70%; }
 .tk-msgs-off { display: flex; gap: 8px; align-items: flex-start; padding: 9px 11px; border-radius: 10px; background: var(--warn-soft); font-size: 12.5px; color: var(--ink); }
 .tk-msgs-off svg { width: 16px; height: 16px; flex: none; margin-top: 1px; }
-.tk-unread { display: inline-grid; place-items: center; min-width: 16px; height: 16px; padding: 0 5px; border-radius: 8px; background: #0f7cc4; color: #fff; font-size: 10px; font-weight: 700; margin-left: 6px; }
+.tk-unread { display: inline-grid; place-items: center; min-width: 16px; height: 16px; padding: 0 5px; border-radius: 8px; background: var(--accent-600); color: #fff; font-size: 10px; font-weight: 700; margin-left: 6px; }
 .tk-visit-cal { display: flex; gap: 10px; align-items: flex-start; text-align: left; margin: 0 0 16px; padding: 10px 12px; border-radius: 12px; background: color-mix(in srgb, #0f7cc4 11%, transparent); font-size: 12.5px; }
 .tk-visit-cal svg { width: 18px; height: 18px; color: #0f7cc4; flex: none; margin-top: 1px; }
 @media (prefers-reduced-motion: reduce) { .tk-msg.new .bub { animation: none; } }

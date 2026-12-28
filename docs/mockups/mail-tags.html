@@ -1,0 +1,360 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>iPop Mail — tags in subject (before / after)</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="data:,">
+<style>
+/* ===== Tokens (copied from mail-layout-outlook.html / v6 friendly shell) ===== */
+:root{
+  --frame:#123528; --frame-2:#1a4535; --frame-ink:#e7f2ec; --frame-ink-2:#a3c2b3; --frame-label:#b3d0c1; --frame-line:rgba(255,255,255,.10);
+  --content:#f5f5f7; --card:#fff; --fill:rgba(118,118,128,.12); --fill-2:rgba(118,118,128,.07);
+  --sep:rgba(60,60,67,.14); --hair:rgba(60,60,67,.16); --ink:#1d1d1f; --ink-2:#424245; --ink-3:#6e6e73; --ink-4:#aeaeb2;
+  --green:#2e9e5b; --green-h:#278a4f; --green-soft:rgba(46,158,91,.12); --sel:#F0F9F3; --red:#ff3b30; --blue:#0a84ff; --orange:#ff9f0a;
+  --glass:rgba(255,255,255,.78); --pop:0 24px 60px -18px rgba(0,0,0,.35),0 0 0 .5px rgba(0,0,0,.08); --ease:cubic-bezier(.32,.72,0,1);
+  --cat-work-ic:#8cc3f0; --cat-comm-ic:#f2a58b; --cat-res-ic:#f0c76a; --cat-admin-ic:#b9c6cf;
+  --batik:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='60' height='60' viewBox='0 0 60 60'%3E%3Cg fill='none' stroke='%23e3ad3c' stroke-width='1.5'%3E%3Cellipse cx='15' cy='15' rx='13' ry='6.2' transform='rotate(45 15 15)'/%3E%3Cellipse cx='45' cy='15' rx='13' ry='6.2' transform='rotate(-45 45 15)'/%3E%3Cellipse cx='15' cy='45' rx='13' ry='6.2' transform='rotate(-45 15 45)'/%3E%3Cellipse cx='45' cy='45' rx='13' ry='6.2' transform='rotate(45 45 45)'/%3E%3C/g%3E%3Cg fill='%23e3ad3c'%3E%3Ccircle cx='30' cy='30' r='2.6'/%3E%3Ccircle cx='0' cy='0' r='2.6'/%3E%3Ccircle cx='60' cy='0' r='2.6'/%3E%3Ccircle cx='0' cy='60' r='2.6'/%3E%3Ccircle cx='60' cy='60' r='2.6'/%3E%3C/g%3E%3C/svg%3E");
+  /* Tag palette (new, built from existing label/category colours) */
+  --t-kpi:#3a86c8; --t-sign:#2e9e5b; --t-info:#6f8290; --t-urgent:#e5372b; --t-mine1:#d19a2a; --t-mine2:#1f8fa6;
+}
+*{box-sizing:border-box;margin:0;padding:0}
+html{-webkit-font-smoothing:antialiased}
+body{font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text","Helvetica Neue",Inter,"Segoe UI",system-ui,sans-serif;font-size:14px;line-height:1.45;letter-spacing:-.011em;color:var(--ink);background:#0b0b0c;overflow:hidden}
+button{font:inherit;color:inherit;background:none;border:0;cursor:pointer;text-align:inherit}
+input,textarea{font:inherit;color:inherit}
+.i{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+:focus-visible{outline:3px solid rgba(10,132,255,.55);outline-offset:2px;border-radius:8px}
+.tr{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
+
+/* ===== Mockup chrome ===== */
+.mock-top{position:fixed;z-index:300;top:0;left:0;right:0;height:52px;display:flex;align-items:center;gap:8px;padding:0 14px;background:#0b0b0c;border-bottom:.5px solid rgba(255,255,255,.1)}
+.mock-top .lbl{color:#8e8e93;font-size:12px;font-weight:650;white-space:nowrap;margin-right:4px}
+.mock-top .lbl b{color:#f5f5f7}
+.mock-tabs{display:flex;gap:2px;padding:3px;border-radius:12px;background:rgba(255,255,255,.08);min-width:0;overflow-x:auto;scrollbar-width:none}
+.mock-tabs button{color:#d1d1d6;font-size:12px;font-weight:600;padding:6px 11px;border-radius:9px;white-space:nowrap}
+.mock-tabs button.on{background:#fff;color:#1d1d1f}
+.mock-sp{flex:1}
+.mock-note{color:#8e8e93;font-size:11.5px;white-space:nowrap}
+#root{position:fixed;inset:52px 0 0 0;overflow:hidden}
+.sc{display:none;height:100%}
+body[data-v=before] .sc-before,body[data-v=after] .sc-after,body[data-v=admin] .sc-admin{display:block}
+.mob{display:none}
+/* cross-module marker: "this touches another module" */
+.xt{display:inline-flex;align-items:center;gap:4px;height:17px;padding:0 6px 0 5px;border-radius:5px;background:#7a4fd6;color:#fff;font-size:10px;font-weight:700;letter-spacing:.02em;white-space:nowrap;vertical-align:middle}
+.xt .i{width:10px;height:10px;stroke-width:2.4}
+.ann{position:fixed;z-index:250;left:10px;bottom:12px;width:244px;padding:12px 13px;border-radius:14px;background:rgba(255,251,230,.97);color:#4d3d0f;font-size:11.5px;line-height:1.48;box-shadow:0 10px 30px rgba(0,0,0,.3)}
+.ann > b{display:block;margin-bottom:4px;font-size:12.5px}
+.ann ul{padding-left:15px}.ann li{margin-top:3px}
+.ann .xt{height:15px;font-size:9.5px}
+
+/* ===== Friendly shell: forest-green frame, batik, rounded content panel ===== */
+.shell{display:grid;grid-template-columns:264px minmax(0,1fr);grid-template-rows:72px minmax(0,1fr);height:100%;background:var(--frame);color:var(--frame-ink)}
+.side{grid-row:1/span 2;display:flex;flex-direction:column;padding:16px 0 14px 14px;min-height:0;position:relative;isolation:isolate}
+.side::after{content:"";position:absolute;left:0;right:0;bottom:0;height:120px;opacity:.14;pointer-events:none;z-index:-1;background:var(--batik) 0 0/54px 54px repeat;-webkit-mask-image:linear-gradient(to top,#000 35%,transparent);mask-image:linear-gradient(to top,#000 35%,transparent)}
+.brand{display:flex;align-items:center;gap:10px;padding:2px 10px 12px;font-weight:800;font-size:20px;letter-spacing:-.02em;color:#fff}
+.brand i{width:32px;height:32px;border-radius:10px;background:linear-gradient(140deg,#d9a46a,#8a5a3c);display:grid;place-items:center;font-style:normal;font-size:13px}
+.grp-h{display:flex;align-items:center;gap:8px;padding:6px 12px;margin-right:14px;font-size:11.5px;font-weight:700;letter-spacing:.02em;color:var(--frame-label)}
+.grp-h::after{content:"";flex:1;height:1px;background:var(--frame-line)}
+.item{position:relative;display:flex;align-items:center;gap:12px;height:40px;padding:0 12px;margin:0 14px 2px 0;border-radius:11px;font-size:14.5px;font-weight:550}
+.item .i{width:19px;height:19px}
+.item.active{margin-right:0;border-radius:13px 0 0 13px;background:var(--content);color:var(--ink);font-weight:700}
+.item.active::before,.item.active::after{content:"";position:absolute;right:0;width:16px;height:16px}
+.item.active::before{top:-16px;border-bottom-right-radius:13px;box-shadow:6px 6px 0 6px var(--content)}
+.item.active::after{bottom:-16px;border-top-right-radius:13px;box-shadow:6px -6px 0 6px var(--content)}
+.item.active .i{color:var(--green)}
+.c1 .i{color:var(--cat-work-ic)}.c2 .i{color:var(--cat-comm-ic)}.c3 .i{color:var(--cat-res-ic)}.c4 .i{color:var(--cat-admin-ic)}
+.item .nb{margin-left:auto;min-width:20px;height:20px;padding:0 6px;border-radius:10px;background:#ff453a;color:#fff;font-size:11px;font-weight:700;display:grid;place-items:center}
+.top{display:flex;align-items:center;gap:14px;padding:0 26px 0 22px;min-width:0}
+.top h1{font-size:22px;font-weight:700;letter-spacing:-.4px;color:#fff;line-height:1.2}
+.top small{font-size:13px;color:var(--frame-ink-2);white-space:nowrap}
+.top .sp{flex:1;align-self:stretch;position:relative;isolation:isolate}
+.top .sp::before{content:"";position:absolute;inset:0;opacity:.18;z-index:-1;background:var(--batik) 0 0/54px 54px repeat;-webkit-mask-image:linear-gradient(90deg,transparent,#000 18%,#000 82%,transparent);mask-image:linear-gradient(90deg,transparent,#000 18%,#000 82%,transparent)}
+.gs{width:clamp(240px,22vw,420px);height:46px;display:flex;align-items:center;gap:11px;padding:0 14px 0 16px;border-radius:14px;border:1px solid var(--frame-line);background:rgba(255,255,255,.11);color:#c5dbcf;font-size:15px}
+.pres{height:42px;padding:0 14px;display:flex;align-items:center;gap:9px;border-radius:12px;background:var(--frame-2);font-size:14.5px;font-weight:600}
+.pres i{width:10px;height:10px;border-radius:50%;background:#34c759}
+.panel{position:relative;background:var(--content);border-radius:18px 0 0 0;overflow:hidden;min-height:0;min-width:0;color:var(--ink)}
+
+/* ===== Shared parts ===== */
+.ph{--bg:#8cc3f0;--sk:#f1c9a5;--sh:#3a86c8;--s:30px;width:var(--s);height:var(--s);flex:none;border-radius:calc(var(--s)*.3);background:radial-gradient(circle at 50% 36%,var(--sk) 0 21%,transparent 22%),radial-gradient(ellipse 46% 36% at 50% 100%,var(--sh) 0 96%,transparent 100%),var(--bg)}
+.ph.ini{display:grid;place-items:center;background:linear-gradient(140deg,#d9a46a,#8a5a3c);color:#fff;font-weight:700;font-size:calc(var(--s)*.4)}
+.p1{--bg:#bfe3cf;--sk:#e7b794;--sh:#2e9e5b}.p2{--bg:#f6d6c2;--sk:#c98f68;--sh:#cf6a4c}.p3{--bg:#d9d3f0;--sk:#f1c9a5;--sh:#6f5bb5}.p4{--bg:#f6e3b0;--sk:#d9a37b;--sh:#c2851a}.p5{--bg:#cfe4ec;--sk:#e9bd98;--sh:#1f8fa6}
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;height:32px;padding:0 13px;border-radius:9px;font-size:13px;font-weight:600;white-space:nowrap;box-shadow:inset 0 0 0 1px var(--hair);background:var(--card)}
+.btn:hover{background:var(--fill-2)}
+.btn.pri{background:var(--green);color:#fff;box-shadow:0 1px 2px rgba(0,0,0,.12),inset 0 .5px 0 rgba(255,255,255,.2)}
+.btn.pri:hover{background:var(--green-h)}
+.btn.sm{height:28px;padding:0 10px;font-size:12.5px}
+.btn.dng{color:var(--red)}
+.ibtn{width:28px;height:28px;border-radius:8px;display:grid;place-items:center;color:var(--ink-2);flex:none}
+.ibtn:hover{background:var(--fill)}
+.sw{display:inline-block;vertical-align:middle;width:38px;height:22px;border-radius:11px;background:var(--ink-4);position:relative;flex:none;transition:background .2s}
+.sw::after{content:"";position:absolute;top:2px;left:2px;width:18px;height:18px;border-radius:50%;background:#fff;box-shadow:0 1px 3px rgba(0,0,0,.3);transition:transform .2s var(--ease)}
+.sw.on{background:var(--green)}.sw.on::after{transform:translateX(16px)}
+.seg{display:flex;padding:2px;border-radius:9px;background:var(--fill)}
+.seg button{flex:1;height:28px;border-radius:7px;font-size:12.5px;font-weight:550;color:var(--ink-2);display:flex;align-items:center;justify-content:center;gap:6px;white-space:nowrap}
+.seg button.on{background:var(--card);color:var(--ink);box-shadow:0 1px 2px rgba(0,0,0,.12),0 0 0 .5px var(--hair)}
+.inp{height:34px;width:100%;border-radius:9px;border:0;background:var(--card);box-shadow:inset 0 0 0 1px var(--hair);padding:0 11px;font-size:13px;color:var(--ink);display:flex;align-items:center}
+.pop{position:absolute;z-index:60;background:var(--card);border-radius:14px;box-shadow:var(--pop);overflow:hidden}
+/* tag chip: square corners + bold caps (labels stay soft pills with a dot) */
+.tg{--c:var(--t-info);display:inline-flex;align-items:center;gap:4px;height:17px;padding:0 6px;border-radius:5px;flex:none;font-size:10.5px;font-weight:750;letter-spacing:.04em;text-transform:uppercase;white-space:nowrap;vertical-align:1px;background:color-mix(in srgb,var(--c) 14%,transparent);color:color-mix(in srgb,var(--c) 84%,var(--ink));box-shadow:inset 0 0 0 .5px color-mix(in srgb,var(--c) 30%,transparent)}
+.tg .i{width:9px;height:9px;stroke-width:2.6}
+.tg.kpi{--c:var(--t-kpi)}.tg.sign{--c:var(--t-sign)}.tg.info{--c:var(--t-info)}.tg.urgent{--c:var(--t-urgent)}.tg.m1{--c:var(--t-mine1)}.tg.m2{--c:var(--t-mine2)}
+.tg.lg{height:21px;padding:0 8px;font-size:11.5px;border-radius:6px}
+.lab{--c:#8e8e93;display:inline-flex;align-items:center;gap:4px;height:17px;padding:0 6px 0 5px;border-radius:5px;font-size:10.5px;font-weight:650;white-space:nowrap;background:color-mix(in srgb,var(--c) 12%,transparent);color:color-mix(in srgb,var(--c) 78%,var(--ink))}
+.lab::before{content:"";width:6px;height:6px;border-radius:50%;background:var(--c)}
+.a-only{display:revert}
+body[data-v=before] .a-only{display:none!important}
+body:not([data-v=before]) .b-only{display:none!important}
+.mtab{display:none}
+@media (max-width:760px){
+  .desk{display:none!important}.mob{display:block}.ann,.mock-note,.mock-top .lbl{display:none}
+  .mock-top{height:44px;padding:0 8px}#root{inset:44px 0 0 0}.mock-tabs button{padding:6px 9px}.mtab{display:revert}.dtab{display:none}
+  .shell{display:block;background:var(--content)}.side,.top{display:none}.panel{border-radius:0;height:100%}
+}
+
+/* ===== Mail surface ===== */
+body[data-v=before] .sc-main,body[data-v=after] .sc-main{display:block}
+.surf{display:grid;grid-template-columns:232px 380px minmax(0,1fr);height:100%}
+.pane{min-width:0;min-height:0;display:flex;flex-direction:column;position:relative}
+.p-box{background:var(--content);border-right:1px solid var(--hair)}
+.p-list{background:var(--card);border-right:1px solid var(--hair)}
+.p-read{background:var(--card)}
+.compose{display:flex;align-items:center;justify-content:center;gap:7px;height:38px;margin:12px 12px 6px;border-radius:11px;background:var(--green);color:#fff;font-weight:650;font-size:13.5px;flex:none;box-shadow:0 1px 2px rgba(0,0,0,.12),inset 0 .5px 0 rgba(255,255,255,.2)}
+.bx-h{padding:8px 16px 4px;flex:none}.bx-h b{display:block;font-size:13px;font-weight:650}.bx-h small{font-size:11.5px;color:var(--ink-3)}
+.tree{padding:2px 8px;overflow:auto;flex:1;min-height:0}
+.tn{display:flex;align-items:center;gap:9px;width:100%;height:28px;padding:0 9px;border-radius:8px;font-size:13px;white-space:nowrap}
+.tn:hover{background:var(--fill-2)}
+.tn .i{width:15px;height:15px;color:var(--ink-3)}
+.tn .n{margin-left:auto;font-size:11.5px;color:var(--ink-3)}
+.tn.on{background:var(--green-soft);font-weight:650}.tn.on .i{color:var(--green)}
+.tsec{display:flex;align-items:center;padding:10px 9px 3px;font-size:11px;font-weight:650;color:var(--ink-3);letter-spacing:.02em}
+.tsec .i{width:12px;height:12px;margin-left:auto}
+.tsub{display:flex;align-items:center;gap:5px;padding:5px 9px 1px;font-size:10.5px;color:var(--ink-4);font-weight:650;letter-spacing:.04em;text-transform:uppercase}
+.tsub .i{width:10px;height:10px}
+.ldot{width:8px;height:8px;border-radius:50%;margin:0 3.5px;flex:none}
+.bx-foot{flex:none;padding:8px 10px 10px}
+.setbtn{width:100%;height:32px;border-radius:9px;display:flex;align-items:center;justify-content:center;gap:6px;font-size:12.5px;font-weight:550;color:var(--ink-2);box-shadow:inset 0 0 0 1px var(--hair)}
+/* list */
+.lh{display:flex;flex-wrap:wrap;align-items:center;gap:8px;padding:9px 10px 9px 12px;border-bottom:1px solid var(--sep);flex:none}
+.lh b{font-size:15px;font-weight:700}.lh small{font-size:11.5px;color:var(--ink-3)}
+.lsearch{flex:1 1 100%;height:30px;border-radius:9px;background:var(--fill);display:flex;align-items:center;gap:6px;padding:0 9px;color:var(--ink-3);font-size:13px}
+.fpill{display:none;align-items:center;gap:6px;height:24px;padding:0 4px 0 8px;border-radius:8px;background:var(--green-soft);font-size:12px;font-weight:600;color:var(--ink-2)}
+.fpill .i{width:12px;height:12px}
+body[data-s=kpi] .fpill{display:inline-flex}
+body[data-s=kpi] .row:not([data-t~=kpi]),body[data-s=kpi] .day.rest{display:none}
+.rows{overflow:auto;flex:1;min-height:0}
+.day{position:sticky;top:0;z-index:2;padding:6px 12px 4px 30px;font-size:11px;font-weight:650;color:var(--ink-3);background:var(--glass);backdrop-filter:blur(12px)}
+.row{display:flex;gap:6px;padding:7px 12px 7px 8px;border-bottom:1px solid var(--sep)}
+.row.sel{background:var(--sel);box-shadow:inset 3px 0 0 var(--green)}
+.lead{width:16px;flex:none;display:grid;place-items:start center;padding-top:6px}
+.ud{width:8px;height:8px;border-radius:50%;background:var(--blue)}
+.row:not(.unread) .ud{visibility:hidden}
+.rm{flex:1;min-width:0}
+.l1,.l2{display:flex;align-items:center;gap:6px;min-width:0;height:19px}.l2{margin-top:1px}
+.from{flex:1;min-width:0;font-size:13px;font-weight:600}.unread .from{font-weight:750}
+.meta{display:flex;align-items:center;gap:5px;font-size:11.5px;color:var(--ink-3);flex:none}.meta .i{width:13px;height:13px}
+.tx{flex:1;min-width:0;font-size:12.5px;color:var(--ink-3);display:flex;align-items:center;gap:5px}
+.tx b{font-weight:550;color:var(--ink);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:0 1 auto}.unread .tx b{font-weight:700}
+.tx .sn{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0;flex:1 1 0}
+.tgs{display:inline-flex;gap:3px;flex:none}
+.lchips{display:flex;gap:4px;flex:none}
+.l2 .lchips + .x{display:none}
+/* reading pane */
+.rbar{display:flex;align-items:center;gap:6px;height:56px;padding:0 12px 0 16px;border-bottom:1px solid var(--sep);flex:none}
+.pbtn{--t:#2e9e5b;height:32px;padding:0 13px 0 11px;display:inline-flex;align-items:center;gap:7px;border-radius:10px;font-size:13px;font-weight:600;background:color-mix(in srgb,var(--t) 12%,transparent);color:color-mix(in srgb,var(--t) 72%,#1d1d1f)}
+.pbtn.all{--t:#1f8fa6}.pbtn.fwd{--t:#c2851a}
+.rbar .sp{flex:1}.qb{width:32px;height:32px;border-radius:9px;display:grid;place-items:center;color:var(--ink-3)}
+.rhead{padding:18px 24px 0;position:relative}
+.subj{font-size:21px;font-weight:650;letter-spacing:-.022em;line-height:1.35;max-width:820px}
+.subj .tg{margin-right:6px;vertical-align:3px}
+.rhead .labs{margin-top:8px;display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.tinfo{display:flex;align-items:center;gap:6px;font-size:12px;color:var(--ink-3)}.tinfo b{color:var(--ink-2);font-weight:650}
+.thr{padding:16px 24px;max-width:880px}
+.sndr{display:flex;gap:11px;align-items:flex-start}
+.sndr b{font-size:14.5px;font-weight:650}.sndr small{display:block;font-size:12.5px;color:var(--ink-3)}
+.sndr .when{margin-left:auto;font-size:12.5px;color:var(--ink-3)}
+.bodytx{margin:14px 0 0 41px;font-size:14px;line-height:1.6;color:var(--ink-2);max-width:620px}.bodytx p+p{margin-top:10px}
+/* mobile-only pieces */
+.mh,.msearch,.mstrip,.fab,.sheet,.dim{display:none}
+/* admin */
+.adm{display:grid;grid-template-columns:220px minmax(0,1fr);height:100%;background:var(--content)}
+.adm nav{padding:18px 12px;border-right:1px solid var(--hair);background:var(--card)}
+.adm nav h4{font-size:11px;letter-spacing:.04em;text-transform:uppercase;color:var(--ink-3);padding:10px 10px 4px}
+.adm nav .tn{height:32px;font-size:13.5px}
+.adm .main{padding:26px 32px;overflow:auto}
+.adm h2{font-size:22px;font-weight:700;letter-spacing:-.4px;display:flex;align-items:center;gap:10px}
+.adm .lead2{color:var(--ink-3);font-size:13.5px;margin:4px 0 18px;max-width:640px}
+.grid2{display:grid;grid-template-columns:minmax(0,1fr) 250px;gap:18px;align-items:start}
+.card{background:var(--card);border-radius:14px;box-shadow:0 0 0 .5px var(--hair)}
+.tbl{width:100%;border-collapse:collapse;font-size:13px}
+.tbl th{white-space:nowrap;text-align:left;font-size:11px;font-weight:650;letter-spacing:.04em;text-transform:uppercase;color:var(--ink-3);padding:10px 14px;border-bottom:1px solid var(--sep)}
+.tbl td{padding:11px 12px;border-bottom:1px solid var(--sep);vertical-align:middle}.tbl tr:last-child td{border-bottom:0}
+.tbl .ds{color:var(--ink-2)}.tbl .num{color:var(--ink-3);font-variant-numeric:tabular-nums}
+.sws{display:flex;gap:6px}.sws i{width:15px;height:15px;border-radius:50%;background:var(--c)}.sws i.on{box-shadow:0 0 0 2px var(--card),0 0 0 3.5px var(--c)}
+.prev{padding:14px 16px}.prev h3{font-size:13px;margin-bottom:8px}.prev p{font-size:12.5px;color:var(--ink-3);margin-top:8px;line-height:1.5}
+.prev .row{border:0;padding:6px 0}
+.addrow td{color:var(--ink-3)}
+@media (max-width:760px){
+  .surf{grid-template-columns:1fr}.p-box,.p-read{display:none}.p-list{border:0}
+  .lh{display:none}
+  .mh{display:flex;align-items:center;gap:6px;height:48px;padding:0 10px 0 6px;background:var(--card);border-bottom:1px solid var(--sep);flex:none}
+  .mh .back{display:flex;align-items:center;gap:1px;font-size:14px;color:var(--green);font-weight:600}.mh b{flex:1;text-align:center;font-size:16px;margin-right:60px}
+  .msearch{display:flex;margin:8px 12px;height:34px;border-radius:10px;background:var(--fill);display:flex;align-items:center;gap:7px;padding:0 10px;color:var(--ink-3);font-size:14px;flex:none}
+  .a-only.mstrip{display:flex;gap:6px;padding:0 12px 8px;overflow:hidden;flex:none;border-bottom:1px solid var(--sep)}
+  body[data-v=before] .mstrip{display:none}
+  .mstrip button{height:28px;padding:0 10px;border-radius:14px;background:var(--fill-2);box-shadow:inset 0 0 0 .5px var(--hair);display:flex;align-items:center;gap:6px;font-size:12px;font-weight:600;white-space:nowrap;flex:none}
+  .mstrip button.on{background:var(--green-soft);box-shadow:inset 0 0 0 1.2px var(--green)}
+  .mstrip .tg{height:16px}.mstrip small{color:var(--ink-3);font-weight:550}
+  .row{padding:9px 12px 9px 6px}.l1,.l2{height:20px}.from{font-size:14px}.tx{font-size:13px}
+  .l2 .lchips{display:none}
+  .fab{display:grid;place-items:center;position:absolute;right:16px;bottom:18px;width:52px;height:52px;border-radius:16px;background:var(--green);color:#fff;box-shadow:0 8px 20px rgba(46,158,91,.4)}.fab .i{width:22px;height:22px}
+  body[data-s=sheet] .dim{display:block;position:absolute;inset:0;background:rgba(0,0,0,.35);z-index:40}
+  body[data-s=sheet] .sheet{display:flex;flex-direction:column;position:absolute;left:0;right:0;bottom:0;top:70px;z-index:50;background:var(--content);border-radius:18px 18px 0 0;overflow:hidden}
+  .sheet .grab{width:38px;height:5px;border-radius:3px;background:var(--ink-4);margin:8px auto 4px;flex:none}
+  .sheet .tree{padding:2px 10px}.sheet .tn{height:36px;font-size:14.5px}.sheet .tg{height:19px;font-size:11px}
+  .sheet .bx-foot{padding:8px 14px 16px}
+  .fpill{display:none!important}
+  body[data-s=kpi] .msg-f{display:flex}
+}
+
+</style>
+</head>
+<body data-v="before" >
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+<symbol id="i-archive" viewBox="0 0 24 24"><rect x='2' y='3' width='20' height='5' rx='1'/><path d='M4 8v11a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8M10 12h4'/></symbol>
+<symbol id="i-bell" viewBox="0 0 24 24"><path d='M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9'/><path d='M10.3 21a1.94 1.94 0 0 0 3.4 0'/></symbol>
+<symbol id="i-building" viewBox="0 0 24 24"><rect x='4' y='2' width='16' height='20' rx='2'/><path d='M9 22v-4h6v4M8 6h.01M12 6h.01M16 6h.01M8 10h.01M12 10h.01M16 10h.01M8 14h.01M12 14h.01M16 14h.01'/></symbol>
+<symbol id="i-calendar" viewBox="0 0 24 24"><rect x='3' y='4' width='18' height='18' rx='2'/><path d='M16 2v4M8 2v4M3 10h18'/></symbol>
+<symbol id="i-chevL" viewBox="0 0 24 24"><path d='m15 18-6-6 6-6'/></symbol>
+<symbol id="i-clip" viewBox="0 0 24 24"><path d='m21.44 11.05-9.19 9.19a6 6 0 0 1-8.49-8.49l8.57-8.57A4 4 0 1 1 18 8.84l-8.59 8.57a2 2 0 0 1-2.83-2.83l8.49-8.48'/></symbol>
+<symbol id="i-clock" viewBox="0 0 24 24"><circle cx='12' cy='12' r='10'/><path d='M12 6v6l4 2'/></symbol>
+<symbol id="i-compose" viewBox="0 0 24 24"><path d='M12 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7'/><path d='M18.4 2.6a2.1 2.1 0 1 1 3 3L12 15l-4 1 1-4Z'/></symbol>
+<symbol id="i-dash" viewBox="0 0 24 24"><rect x='3' y='3' width='7' height='9' rx='1'/><rect x='14' y='3' width='7' height='5' rx='1'/><rect x='14' y='12' width='7' height='9' rx='1'/><rect x='3' y='16' width='7' height='5' rx='1'/></symbol>
+<symbol id="i-file" viewBox="0 0 24 24"><path d='M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7z'/><path d='M14 2v5h5'/></symbol>
+<symbol id="i-folder" viewBox="0 0 24 24"><path d='M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z'/></symbol>
+<symbol id="i-fwd" viewBox="0 0 24 24"><path d='m15 17 5-5-5-5'/><path d='M4 18v-2a4 4 0 0 1 4-4h12'/></symbol>
+<symbol id="i-inbox" viewBox="0 0 24 24"><path d='M22 12h-6l-2 3h-4l-2-3H2'/><path d='M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z'/></symbol>
+<symbol id="i-lock" viewBox="0 0 24 24"><rect x='3' y='11' width='18' height='11' rx='2'/><path d='M7 11V7a5 5 0 0 1 10 0v4'/></symbol>
+<symbol id="i-mail" viewBox="0 0 24 24"><rect x='2' y='4' width='20' height='16' rx='2'/><path d='m22 7-8.97 5.7a1.94 1.94 0 0 1-2.06 0L2 7'/></symbol>
+<symbol id="i-msg" viewBox="0 0 24 24"><path d='M7.9 20A9 9 0 1 0 4 16.1L2 22Z'/></symbol>
+<symbol id="i-plus" viewBox="0 0 24 24"><path d='M5 12h14M12 5v14'/></symbol>
+<symbol id="i-reply" viewBox="0 0 24 24"><path d='m9 17-5-5 5-5'/><path d='M20 18v-2a4 4 0 0 0-4-4H4'/></symbol>
+<symbol id="i-replyall" viewBox="0 0 24 24"><path d='m7 17-5-5 5-5'/><path d='m12 17-5-5 5-5'/><path d='M22 18v-2a4 4 0 0 0-4-4H7'/></symbol>
+<symbol id="i-search" viewBox="0 0 24 24"><circle cx='11' cy='11' r='8'/><path d='m21 21-4.3-4.3'/></symbol>
+<symbol id="i-send" viewBox="0 0 24 24"><path d='M14.5 21.7a.5.5 0 0 0 .9 0L22 3.5a.5.5 0 0 0-.6-.6L3.3 9.5a.5.5 0 0 0 0 .9l7.6 3.1a2 2 0 0 1 1.1 1.1z'/><path d='m21.9 2.1-10.9 10.9'/></symbol>
+<symbol id="i-settings" viewBox="0 0 24 24"><circle cx='12' cy='12' r='3'/><path d='M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z'/></symbol>
+<symbol id="i-shield" viewBox="0 0 24 24"><path d='M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z'/></symbol>
+<symbol id="i-star" viewBox="0 0 24 24"><path d='M11.5 2.3a.5.5 0 0 1 1 0l2.3 4.7a2 2 0 0 0 1.5 1.1l5.2.8a.5.5 0 0 1 .3.9l-3.8 3.7a2 2 0 0 0-.6 1.8l.9 5.2a.5.5 0 0 1-.8.6l-4.6-2.5a2 2 0 0 0-1.9 0l-4.6 2.5a.5.5 0 0 1-.8-.6l.9-5.2a2 2 0 0 0-.6-1.8L1.6 9.8a.5.5 0 0 1 .3-.9l5.2-.8a2 2 0 0 0 1.5-1.1z'/></symbol>
+<symbol id="i-tag" viewBox="0 0 24 24"><path d='M12.6 2.6A2 2 0 0 0 11.2 2H4a2 2 0 0 0-2 2v7.2a2 2 0 0 0 .6 1.4l8.7 8.7a2.4 2.4 0 0 0 3.4 0l6.6-6.6a2.4 2.4 0 0 0 0-3.4z'/><circle cx='7.5' cy='7.5' r='.5' fill='currentColor'/></symbol>
+<symbol id="i-trash" viewBox="0 0 24 24"><path d='M3 6h18M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2'/></symbol>
+<symbol id="i-user" viewBox="0 0 24 24"><path d='M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2'/><circle cx='12' cy='7' r='4'/></symbol>
+<symbol id="i-users" viewBox="0 0 24 24"><path d='M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2'/><circle cx='9' cy='7' r='4'/><path d='M22 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75'/></symbol>
+<symbol id="i-x" viewBox="0 0 24 24"><path d='M18 6 6 18M6 6l12 12'/></symbol>
+</svg>
+<div class="mock-top"><span class="lbl"><b>iPop Mail</b></span><div class="mock-tabs">
+<button data-go="before">Before</button><button data-go="after">After</button><button data-go="after/kpi" class="dtab">After · KPI filter</button><button data-go="admin" class="dtab">After · Admin: official tags</button><button data-go="after/sheet" class="mtab">After · Mailboxes sheet</button>
+</div><span class="mock-sp"></span><span class="mock-note">Mockup only · no code changed</span></div>
+<div id="root">
+<div class="sc sc-main"><div class="shell"><aside class="side"><div class="brand"><i>iP</i>iPop</div>
+<div class="grp-h">Work</div><div class="item c1"><svg class="i"><use href="#i-dash"/></svg>Dashboard</div><div class="item c1"><svg class="i"><use href="#i-calendar"/></svg>Calendar</div>
+<div class="grp-h">Communication</div><div class="item c2"><svg class="i"><use href="#i-msg"/></svg>Chat<span class="nb">3</span></div><div class="item active"><svg class="i"><use href="#i-mail"/></svg>Mail</div><div class="item c2"><svg class="i"><use href="#i-bell"/></svg>Notifications</div>
+<div class="grp-h">Resources</div><div class="item c3"><svg class="i"><use href="#i-folder"/></svg>Files</div><div class="item c3"><svg class="i"><use href="#i-users"/></svg>Directory</div></aside>
+<header class="top"><h1>Mail</h1><small>you@santos.co.id</small><div class="sp"></div><div class="gs"><svg class="i"><use href="#i-search"/></svg><span>Search iPop</span></div><div class="pres"><i></i>Available</div></header><main class="panel"><div class="surf">
+  <!-- Mailboxes -->
+  <section class="pane p-box"><div class="compose"><svg class="i"><use href="#i-compose"/></svg>New mail</div>
+    <div class="bx-h"><b>Mailboxes</b><small>you@santos.co.id</small></div>
+    <div class="tree">
+      <button class="tn on" data-go="after"><svg class="i"><use href="#i-inbox"/></svg>Inbox<span class="n">12</span></button>
+      <button class="tn"><svg class="i"><use href="#i-file"/></svg>Drafts<span class="n">2</span></button><button class="tn"><svg class="i"><use href="#i-send"/></svg>Sent</button><button class="tn"><svg class="i"><use href="#i-clock"/></svg>Scheduled</button>
+      <button class="tn"><svg class="i"><use href="#i-star"/></svg>Starred</button><button class="tn"><svg class="i"><use href="#i-archive"/></svg>Archive</button><button class="tn"><svg class="i"><use href="#i-trash"/></svg>Trash</button>
+      <div class="tsec">Labels</div>
+      <button class="tn"><i class="ldot" style="background:#3a86c8"></i>Finance<span class="n">3</span></button>
+      <button class="tn"><i class="ldot" style="background:#cf6a4c"></i>Legal</button><button class="tn"><i class="ldot" style="background:#d19a2a"></i>HR<span class="n">1</span></button>
+      <div class="a-only"><div class="tsec">Tags <svg class="i"><use href="#i-plus"/></svg></div>
+        <div class="tsub"><svg class="i"><use href="#i-lock"/></svg>Official · set by Admin</div>
+        <button class="tn" data-go="after/kpi"><span class="tg kpi">KPI</span><span class="n">2</span></button>
+        <button class="tn"><span class="tg sign">SIGN</span><span class="n">1</span></button>
+        <button class="tn"><span class="tg info">INFO</span><span class="n">4</span></button>
+        <button class="tn"><span class="tg urgent">URGENT</span><span class="n">2</span></button>
+        <div class="tsub"><svg class="i"><use href="#i-user"/></svg>My tags</div>
+        <button class="tn"><span class="tg m1">Team</span><span class="n">1</span></button>
+        <button class="tn"><span class="tg m2">Budget</span></button></div>
+    </div>
+    <div class="bx-foot"><div class="setbtn"><svg class="i"><use href="#i-settings"/></svg>Mail settings</div></div>
+  </section>
+  <!-- List -->
+  <section class="pane p-list">
+    <div class="mh"><span class="back"><svg class="i"><use href="#i-chevL"/></svg>Mailboxes</span><b>Inbox</b></div>
+    <div class="msearch"><svg class="i"><use href="#i-search"/></svg>Search mail</div>
+    <div class="mstrip a-only"><button class="on" data-go="after">All</button><button data-go="after/kpi" class="kb"><span class="tg kpi">KPI</span><small>2</small></button><button><span class="tg sign">SIGN</span><small>1</small></button><button><span class="tg info">INFO</span><small>4</small></button><button><span class="tg urgent">URGENT</span><small>2</small></button></div>
+    <div class="lh"><b>Inbox</b><small>38 messages</small><span class="fpill"><svg class="i"><use href="#i-tag"/></svg>Tag: KPI<button class="ibtn" style="width:20px;height:20px" data-go="after"><svg class="i"><use href="#i-x"/></svg></button></span><div class="lsearch"><svg class="i"><use href="#i-search"/></svg>Search mail</div></div>
+    <div class="rows">
+      <div class="day">Today</div>
+      <div class="row sel unread" data-t="kpi"><span class="lead"><i class="ud"></i></span><div class="rm"><div class="l1"><span class="from tr">Rina Wijaya</span><span class="meta"><svg class="i"><use href="#i-clip"/></svg>09:41</span></div>
+        <div class="l2"><span class="tx"><span class="tgs a-only"><span class="tg kpi">KPI</span></span><b><span class="b-only">[KPI] </span>Q4 target review</b><span class="sn tr">— Please confirm your numbers by Friday</span></span><span class="lchips"><span class="lab" style="--c:#3a86c8">Finance</span></span></div></div></div>
+      <div class="row unread" data-t="sign urgent"><span class="lead"><i class="ud"></i></span><div class="rm"><div class="l1"><span class="from tr">Budi Santoso</span><span class="meta"><svg class="i"><use href="#i-clip"/></svg>09:12</span></div>
+        <div class="l2"><span class="tx"><span class="tgs a-only"><span class="tg urgent">URGENT</span><span class="tg sign">SIGN</span></span><b><span class="b-only">[URGENT][SIGN] </span>PR-2291 needs signature</b><span class="sn tr">— Vendor quote attached</span></span></div></div></div>
+      <div class="row unread" data-t="info"><span class="lead"><i class="ud"></i></span><div class="rm"><div class="l1"><span class="from tr">HR Notification</span><span class="meta">08:30</span></div>
+        <div class="l2"><span class="tx"><span class="tgs a-only"><span class="tg info">INFO</span></span><b><span class="b-only">[INFO] </span>Year-end leave schedule</b><span class="sn tr">— Please submit by 20 Dec</span></span><span class="lchips"><span class="lab" style="--c:#d19a2a">HR</span></span></div></div></div>
+      <div class="day rest">Yesterday</div>
+      <div class="row rest"><span class="lead"><i class="ud"></i></span><div class="rm"><div class="l1"><span class="from tr">Dewi Lestari</span><span class="meta">Mon</span></div>
+        <div class="l2"><span class="tx"><b>Re: Vendor contract draft v3</b><span class="sn tr">— Legal comments are inline</span></span><span class="lchips"><span class="lab" style="--c:#cf6a4c">Legal</span></span></div></div></div>
+      <div class="row unread" data-t="kpi mine"><span class="lead"><i class="ud"></i></span><div class="rm"><div class="l1"><span class="from tr">Agus Pratama</span><span class="meta">Mon</span></div>
+        <div class="l2"><span class="tx"><span class="tgs a-only"><span class="tg kpi">KPI</span><span class="tg m1">Team</span></span><b><span class="b-only">[KPI][Team] </span>Weekly notes</b><span class="sn tr">— Actions from today</span></span></div></div></div>
+      <div class="day rest">Earlier this week</div>
+      <div class="row rest"><span class="lead"><i class="ud"></i></span><div class="rm"><div class="l1"><span class="from tr">Maya Putri</span><span class="meta"><svg class="i"><use href="#i-clip"/></svg>Sun</span></div>
+        <div class="l2"><span class="tx"><b>[External] Invoice INV-2209</b><span class="sn tr">— Payment terms 30 days</span></span><span class="lchips"><span class="lab" style="--c:#3a86c8">Finance</span></span></div></div></div>
+      <div class="row rest" data-t="urgent"><span class="lead"><i class="ud"></i></span><div class="rm"><div class="l1"><span class="from tr">IT Service Desk</span><span class="meta">Sat</span></div>
+        <div class="l2"><span class="tx"><span class="tgs a-only"><span class="tg urgent">URGENT</span></span><b><span class="b-only">[URGENT] </span>VPN maintenance tonight</b><span class="sn tr">— 22:00 to 23:00</span></span></div></div></div>
+    </div>
+    <div class="fab"><svg class="i"><use href="#i-compose"/></svg></div><div class="dim"></div>
+    <div class="sheet"><div class="grab"></div><div class="bx-h" style="padding-top:6px"><b>Mailboxes</b><small>you@santos.co.id</small></div>
+      <div class="tree"><button class="tn on"><svg class="i"><use href="#i-inbox"/></svg>Inbox<span class="n">12</span></button><button class="tn"><svg class="i"><use href="#i-file"/></svg>Drafts<span class="n">2</span></button><button class="tn"><svg class="i"><use href="#i-send"/></svg>Sent</button>
+        <div class="tsec">Labels</div><button class="tn"><i class="ldot" style="background:#3a86c8"></i>Finance<span class="n">3</span></button><button class="tn"><i class="ldot" style="background:#cf6a4c"></i>Legal</button>
+        <div class="tsec">Tags <svg class="i"><use href="#i-plus"/></svg></div><div class="tsub"><svg class="i"><use href="#i-lock"/></svg>Official · set by Admin</div>
+        <button class="tn"><span class="tg kpi">KPI</span><span class="n">2</span></button><button class="tn"><span class="tg sign">SIGN</span><span class="n">1</span></button><button class="tn"><span class="tg info">INFO</span><span class="n">4</span></button><button class="tn"><span class="tg urgent">URGENT</span><span class="n">2</span></button>
+        <div class="tsub"><svg class="i"><use href="#i-user"/></svg>My tags</div><button class="tn"><span class="tg m1">Team</span><span class="n">1</span></button></div>
+      <div class="bx-foot"><div class="setbtn"><svg class="i"><use href="#i-settings"/></svg>Mail settings</div></div></div>
+  </section>
+  <!-- Reading pane -->
+  <section class="pane p-read">
+    <div class="rbar"><span class="pbtn"><svg class="i"><use href="#i-reply"/></svg>Reply</span><span class="pbtn all"><svg class="i"><use href="#i-replyall"/></svg>Reply all</span><span class="pbtn fwd"><svg class="i"><use href="#i-fwd"/></svg>Forward</span><span class="sp"></span><span class="qb"><svg class="i"><use href="#i-star"/></svg></span><span class="qb"><svg class="i"><use href="#i-archive"/></svg></span><span class="qb"><svg class="i"><use href="#i-trash"/></svg></span></div>
+    <div class="rhead"><div class="subj"><span class="tg lg kpi a-only">KPI</span><span class="b-only">[KPI] </span>Q4 target review — please confirm by Friday</div>
+      <div class="labs"><span class="lab" style="--c:#3a86c8">Finance</span><span class="tinfo a-only"><span class="tg kpi">KPI</span><span><b>Official tag</b> · Performance targets and KPI reporting · click a chip to filter</span></span></div></div>
+    <div class="thr"><div class="sndr"><span class="ph p2" style="--s:34px"></span><div><b>Rina Wijaya</b><small>to me, Agus Pratama</small></div><span class="when">Today, 09:41</span></div>
+      <div class="bodytx"><p>Hi all, please confirm your Q4 numbers in the shared sheet by Friday so Finance can lock the report.</p><p>The attached template has the new layout. Ping me if a target looks off.</p><p>Thanks, Rina</p></div></div>
+  </section>
+</div></main></div></div>
+<!-- ===== Admin ===== -->
+<div class="sc sc-admin"><div class="shell" style="height:100%">
+<aside class="side"><div class="brand"><i>iP</i>iPop</div><div class="grp-h">Work</div><div class="item c1"><svg class="i"><use href="#i-dash"/></svg>Dashboard</div><div class="grp-h">Communication</div><div class="item c2"><svg class="i"><use href="#i-mail"/></svg>Mail</div><div class="grp-h">Administration</div><div class="item active"><svg class="i"><use href="#i-shield"/></svg>Admin</div></aside>
+<header class="top"><h1>Admin</h1><small>Mail</small><div class="sp"></div><span class="xt"><svg class="i"><use href="#i-shield"/></svg>Platform shell</span></header>
+<main class="panel"><div class="adm"><nav><h4>People</h4><div class="tn"><svg class="i"><use href="#i-users"/></svg>Users</div><div class="tn"><svg class="i"><use href="#i-building"/></svg>Organisation</div><h4>Modules</h4><div class="tn on"><svg class="i"><use href="#i-mail"/></svg>Mail</div><div class="tn"><svg class="i"><use href="#i-msg"/></svg>Chat</div><h4>System</h4><div class="tn"><svg class="i"><use href="#i-settings"/></svg>Settings</div></nav>
+<div class="main"><h2>Official tags <span class="xt"><svg class="i"><use href="#i-shield"/></svg>Admin only</span></h2><p class="lead2">Official tags are recognised in the subject for every user and appear in the Tags list of every mailbox. People can still add their own tags in Mail settings; these do not replace yours.</p>
+<div class="grid2"><div class="card"><table class="tbl"><thead><tr><th>Tag</th><th>Meaning (shown to users)</th><th>Colour</th><th>Used, 30 days</th><th>On</th></tr></thead><tbody>
+<tr><td><span class="tg lg kpi">KPI</span></td><td class="ds">Performance targets and KPI reporting</td><td><span class="sws"><i style="--c:#3a86c8" class="on"></i><i style="--c:#2e9e5b"></i><i style="--c:#6f8290"></i><i style="--c:#e5372b"></i><i style="--c:#d19a2a"></i><i style="--c:#1f8fa6"></i></span></td><td class="num">214</td><td><span class="sw on"></span></td></tr>
+<tr><td><span class="tg lg sign">SIGN</span></td><td class="ds">Needs a signature or approval</td><td><span class="sws"><i style="--c:#3a86c8"></i><i style="--c:#2e9e5b" class="on"></i><i style="--c:#6f8290"></i><i style="--c:#e5372b"></i><i style="--c:#d19a2a"></i><i style="--c:#1f8fa6"></i></span></td><td class="num">87</td><td><span class="sw on"></span></td></tr>
+<tr><td><span class="tg lg info">INFO</span></td><td class="ds">For your information, no action</td><td><span class="sws"><i style="--c:#3a86c8"></i><i style="--c:#2e9e5b"></i><i style="--c:#6f8290" class="on"></i><i style="--c:#e5372b"></i><i style="--c:#d19a2a"></i><i style="--c:#1f8fa6"></i></span></td><td class="num">532</td><td><span class="sw on"></span></td></tr>
+<tr><td><span class="tg lg urgent">URGENT</span></td><td class="ds">Needs attention today</td><td><span class="sws"><i style="--c:#3a86c8"></i><i style="--c:#2e9e5b"></i><i style="--c:#6f8290"></i><i style="--c:#e5372b" class="on"></i><i style="--c:#d19a2a"></i><i style="--c:#1f8fa6"></i></span></td><td class="num">41</td><td><span class="sw on"></span></td></tr>
+<tr class="addrow"><td colspan="5"><button class="btn sm"><svg class="i"><use href="#i-plus"/></svg>New official tag</button><span style="margin-left:10px;font-size:12px">Up to 12 characters: letters, numbers, dash.</span></td></tr></tbody></table></div>
+<div class="card prev"><h3>How it looks</h3><div class="row" style="padding:0"><div class="rm"><div class="l2"><span class="tx"><span class="tg kpi">KPI</span><b>Q4 target review</b></span></div></div></div>
+<p>A mail is tagged when its subject starts with <b>[KPI]</b> (any case). Unknown words in brackets stay plain text.</p><p>Turning a tag off keeps old subjects as text and hides it from the Tags list and the picker.</p></div></div></div></div></main></div></div>
+
+</div>
+<aside class="ann desk"><b>Notes · Mail tags</b><ul>
+<li><span class="xt"><svg class="i"><use href="#i-shield"/></svg>Platform</span> Admin page lives in the Admin console (<i>/admin</i>), Mail section.</li>
+<li><span class="xt"><svg class="i"><use href="#i-bell"/></svg>Notifications</span> Optional later: a URGENT tag could raise toast priority. Not in this mockup.</li>
+<li>A tag is recognised when it starts the subject: <code>[KPI]</code>, any case. Unknown brackets like <code>[External]</code> stay plain text.</li>
+<li>Personal tags: Mail settings › Labels &amp; tags (mail-settings-panel.html). Tag picker in the New Message window: mail-compose-window.html.</li>
+<li>Tags (square, caps) are not labels (round, dot). Labels still sit at the right of the row.</li></ul></aside>
+
+<script>
+const b=document.body,d=b.dataset.d||'';
+function go(h){const p=h.replace('#','').split('/');b.dataset.v=p[0]||'before';b.dataset.s=p[1]||d;
+ document.querySelectorAll('[data-go]').forEach(e=>{const q=e.dataset.go.split('/');e.classList.toggle('on',q[0]===b.dataset.v&&(q[1]||d)===b.dataset.s)})}
+document.addEventListener('click',e=>{const t=e.target.closest('[data-go]');if(t)location.hash=t.dataset.go});
+addEventListener('hashchange',()=>go(location.hash));go(location.hash);
+
+</script>
+</body>
+</html>

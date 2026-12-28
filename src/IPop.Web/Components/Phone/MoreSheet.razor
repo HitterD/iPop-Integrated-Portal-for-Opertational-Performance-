@@ -8,7 +8,7 @@
    (Admin settings only for admins), then Edit tabs / Settings / Sign out. Never shows the NIK. *@
 <BottomSheet Open="Open" OpenChanged="OpenChanged" Label="More" Class="ph-more">
     <button type="button" class="ph-prof" @onclick="OnProfile">
-        <span class="ph-av" style="@AvatarPhotos.Style(Auth.Me?.Nik)">@Initials</span>
+        <span class="ph-av" style="@AvatarPhotos.Style(Auth.Me?.UserId)">@Initials</span>
         <span class="ph-prof-m">
             <b>@Name</b>
             <small>@Auth.Me?.Email</small>
@@ -59,7 +59,7 @@
     private string Name => Auth.Me is null ? "…" : IPop.Application.PersonName.Display(Auth.Me.Name);
     private string Initials => Auth.Me is null ? "·"
         : string.Concat(Auth.Me.Name.Split(' ', StringSplitOptions.RemoveEmptyEntries).Select(w => w[0]).Take(2)).ToUpperInvariant();
-    private string StatusLabel => Auth.MyStatus switch { "on" => "Available", "away" => "Away", "busy" => "Busy", _ => "Offline" };
+    private string StatusLabel => Auth.MyStatus switch { "on" => "Available", "away" => "Away", "busy" => "Busy", "leave" => "On leave", _ => "Offline" };
 
     private Task Close() => OpenChanged.InvokeAsync(false);
 

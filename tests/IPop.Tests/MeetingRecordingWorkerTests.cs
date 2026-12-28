@@ -55,7 +55,7 @@ public class MeetingRecordingWorkerTests : IDisposable
         public void DropSession(Guid userId, string server) => throw new NotSupportedException();
         public void DropAllSessions(Guid userId) => throw new NotSupportedException();
     }
-    private sealed class Gateway : INotificationGatewayService
+    internal sealed class Gateway : INotificationGatewayService
     {
         public List<(string EventType, string Title, NotificationTarget Target, string? Url)> Sent { get; } = [];
 

@@ -107,27 +107,28 @@ public partial class Files
     private async Task ExecuteMoveCopy()
     {
         showMoveCopyModal = false;
+        // Paste can bring items from another site (Ctrl+X on SPJ, Ctrl+V on JTB): the source is the clipboard's site then.
+        var source = moveCopySource ?? server;
+        moveCopySource = null;
         if (moveCopyPaths.Count == 0 || string.IsNullOrWhiteSpace(targetDestDir)) return;
 
-        if (targetServer.Equals(server, StringComparison.OrdinalIgnoreCase))
+        if (targetServer.Equals(source, StringComparison.OrdinalIgnoreCase) && source == server)
         {
-            var endpoint = moveCopyMode == "move" ? "/api/files/move" : "/api/files/copy";
-            var res = await Auth.SendAsync(HttpMethod.Post, endpoint, new { server, paths = moveCopyPaths, destDir = targetDestDir, overwrite = true });
-            if (res.IsSuccessStatusCode)
+            // Nothing is overwritten silently: every name that is already taken is asked about first (B-4).
+            var verb = moveCopyMode == "move" ? ConflictVerb.Move : ConflictVerb.Copy;
+            var placed = await PlaceWithConflictsAsync(verb, moveCopyPaths, targetDestDir.Trim());
+            if (placed is null) return;
+            if (placed.Paths.Count > 0)
             {
-                if (moveCopyMode == "move") await LeaveItemsAsync(moveCopyPaths);
-                Toasts.ShowDetailed("Completed", $"Items {(moveCopyMode == "move" ? "moved" : "copied")} successfully.", ToastKind.Success, "folder-check");
-                selectedPaths.Clear();
-                await Reload();
+                if (verb == ConflictVerb.Move) await LeaveItemsAsync(placed.Paths);
+                Toasts.ShowDetailed("Completed", placed.Text(verb == ConflictVerb.Move ? "moved" : "copied"), ToastKind.Success, "folder-check");
             }
-            else
-            {
-                Toasts.Show("Move/Copy operation failed.", ToastKind.Error);
-            }
+            selectedPaths.Clear();
+            await Reload(bypassCache: true);
         }
         else
         {
-            var res = await Auth.SendAsync(HttpMethod.Post, "/api/files/transfer", new { sourceServer = server, paths = moveCopyPaths, destServer = targetServer, destDir = targetDestDir, mode = moveCopyMode });
+            var res = await Auth.SendAsync(HttpMethod.Post, "/api/files/transfer", new { sourceServer = source, paths = moveCopyPaths, destServer = targetServer, destDir = targetDestDir, mode = moveCopyMode });
             if (res.IsSuccessStatusCode)
             {
                 Toasts.ShowDetailed("Transfer Started", "Cross-server file transfer queued.", ToastKind.Success, "upload-cloud");
@@ -267,56 +268,6 @@ public partial class Files
         }
     }
 
-    private async Task RestoreSingle(SynoItemDto it)
-    {
-        var res = await Auth.SendAsync(HttpMethod.Post, "/api/files/recycle/restore", new { server, paths = new[] { it.Path }, destDir = "" });
-        if (res.IsSuccessStatusCode)
-        {
-            await LeaveItemsAsync([it.Path]);
-            Toasts.ShowDetailed("Restored", $"\"{it.Name}\" restored.", ToastKind.Success, "undo-2");
-            await Reload();
-        }
-        else
-        {
-            Toasts.Show("Could not restore item.", ToastKind.Error);
-        }
-    }
-
-    private async Task RestoreSelected()
-    {
-        if (selectedPaths.Count == 0) return;
-        var res = await Auth.SendAsync(HttpMethod.Post, "/api/files/recycle/restore", new { server, paths = selectedPaths.ToArray(), destDir = "" });
-        if (res.IsSuccessStatusCode)
-        {
-            await LeaveItemsAsync(selectedPaths);
-            Toasts.ShowDetailed("Restored", $"{selectedPaths.Count} items restored.", ToastKind.Success, "undo-2");
-            selectedPaths.Clear();
-            await Reload();
-        }
-        else
-        {
-            Toasts.Show("Could not restore selected items.", ToastKind.Error);
-        }
-    }
-
-    private async Task EmptyRecycleBin()
-    {
-        var ok = await Confirm.AskAsync("Empty Recycle Bin?", "All items in the Recycle Bin will be permanently deleted.", "Empty Bin", danger: true);
-        if (!ok) return;
-
-        var res = await Auth.SendAsync(HttpMethod.Post, "/api/files/recycle/empty", new { server });
-        if (res.IsSuccessStatusCode)
-        {
-            Toasts.ShowDetailed("Emptied", "Recycle Bin emptied successfully.", ToastKind.Success, "trash-2");
-            await Reload();
-        }
-        else
-        {
-            Toasts.Show(await ErrorTextAsync(res, "Could not empty Recycle Bin."), ToastKind.Error);
-            await Reload();
-        }
-    }
-
     private static async Task<string> ErrorTextAsync(HttpResponseMessage res, string fallback)
     {
         try
@@ -333,12 +284,13 @@ public partial class Files
         if (selectedPaths.Count == 0) return;
         try
         {
-            var res = await Auth.SendAsync(HttpMethod.Post, "/api/files/bulk-download", new { server, paths = selectedPaths.ToArray() });
+            // The API builds the zip and answers with a signed URL; the browser downloads it itself (no byte[] or base64 in the tab).
+            var res = await Auth.SendAsync(HttpMethod.Post, "/api/files/bulk-download-ticket", new { server, paths = selectedPaths.ToArray() });
             if (res.IsSuccessStatusCode)
             {
-                var bytes = await res.Content.ReadAsByteArrayAsync();
-                var stamp = DateTime.Now.ToString("yyyyMMdd-HHmm");
-                await JS.InvokeVoidAsync("ipop.download", Convert.ToBase64String(bytes), $"files_{server}_{stamp}.zip");
+                var ticket = await res.Content.ReadFromJsonAsync<FileLinks.Ticket>();
+                if (ticket?.Url is not { Length: > 0 } url) { Toasts.Show("Could not create the ZIP archive.", ToastKind.Error); return; }
+                await FileLinks.SaveAsync(JS, new Uri(Http.BaseAddress!, url).ToString(), "");
                 Toasts.ShowDetailed("Download Ready", "ZIP archive downloaded.", ToastKind.Success, "download");
             }
             else

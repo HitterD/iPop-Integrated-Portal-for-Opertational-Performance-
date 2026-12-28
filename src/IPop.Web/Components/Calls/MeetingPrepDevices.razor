@@ -1,0 +1,146 @@
+@* Meeting rooms 10 prep screen (mockup 5, left column): camera preview with mic / camera buttons, and the Microphone
+   (with a level bar), Camera and Speaker pickers. Nothing is sent anywhere: the preview and the level are local.
+   The chosen mic / speaker go to ipopCallDevices (the meeting uses that selection); the camera and the two buttons are
+   read by the page when it joins. *@
+@implements IAsyncDisposable
+@inject IJSRuntime JS
+@inject CallState CallSvc
+
+<div class="ml-prev">
+    <video @ref="video" class="ml-video @(camOn && camOk ? "" : "off")" playsinline muted autoplay aria-label="Camera preview"></video>
+    @if (!camOn || !camOk)
+    {
+        <div class="ml-prev-off"><i data-lucide="video-off"></i><span>@(camOn ? camNote : "Camera off")</span></div>
+    }
+    <span class="ml-prev-tag">Camera preview</span>
+    <div class="ml-prev-btns">
+        <button type="button" class="ml-round @(MicOn ? "" : "off")" aria-pressed="@(MicOn ? "true" : "false")"
+                aria-label="@(MicOn ? "Join with microphone on" : "Join muted")" title="@(MicOn ? "Join with microphone on" : "Join muted")" @onclick="ToggleMic">
+            <i data-lucide="@(MicOn ? "mic" : "mic-off")"></i></button>
+        <button type="button" class="ml-round @(camOn ? "" : "off")" aria-pressed="@(camOn ? "true" : "false")"
+                aria-label="@(camOn ? "Join with camera on" : "Join with camera off")" title="@(camOn ? "Join with camera on" : "Join with camera off")" @onclick="ToggleCamAsync">
+            <i data-lucide="@(camOn ? "video" : "video-off")"></i></button>
+    </div>
+</div>
+<div class="ml-devs">
+    <div class="ml-dev">
+        <span class="ml-dev-k"><i data-lucide="mic"></i>Microphone</span>
+        <div class="ml-dev-v">
+            <AppSelect Value="@micId" ValueChanged="OnMicAsync" Options="MicOptions" Label="Microphone" Block="true" Disabled="@(devices.Inputs.Count == 0)" />
+            <span class="callx-meter wide ml-meter" data-meter="test" aria-hidden="true"><span></span></span>
+        </div>
+    </div>
+    <div class="ml-dev">
+        <span class="ml-dev-k"><i data-lucide="video"></i>Camera</span>
+        <div class="ml-dev-v"><AppSelect Value="@CameraId" ValueChanged="OnCamAsync" Options="CamOptions" Label="Camera" Block="true" Disabled="@(cameras.Count == 0)" /></div>
+    </div>
+    <div class="ml-dev">
+        <span class="ml-dev-k"><i data-lucide="volume-2"></i>Speaker</span>
+        <div class="ml-dev-v"><AppSelect Value="@speakerId" ValueChanged="OnSpeakerAsync" Options="SpeakerOptions" Label="Speaker" Block="true" Disabled="@(!outputSelect)" /></div>
+    </div>
+</div>
+
+@code {
+    /// Join with the microphone on (Meeting Rooms join muted by default).
+    public bool MicOn { get; private set; }
+    public bool CameraOn => camOn && camOk;
+    public string? CameraId { get; private set; }
+
+    private ElementReference video;
+    private bool camOn = true, camOk, outputSelect, started, disposed;
+    private string camNote = "Starting the camera…";
+    private string micId = "", speakerId = "";
+    private AudioDevices devices = new([], []);
+    private List<Cam> cameras = [];
+    private record Cam(string Id, string Label);
+    private record Started(bool Ok, string? Id, string? Message);
+    private record MicCheck(bool Ok, string? Label, string? Message);
+
+    private List<AppOption> MicOptions => devices.Inputs.Count == 0 ? [new("", "Default microphone")] : devices.Inputs.Select(d => new AppOption(d.Id, d.Label)).ToList();
+    private List<AppOption> SpeakerOptions => devices.Outputs.Count == 0 ? [new("", "System default")] : devices.Outputs.Select(d => new AppOption(d.Id, d.Label)).ToList();
+    private List<AppOption> CamOptions => cameras.Count == 0 ? [new("", "No camera found")] : cameras.Select(c => new AppOption(c.Id, c.Label)).ToList();
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        await Quietly(() => JS.InvokeVoidAsync("ipop.icons").AsTask());
+        if (!firstRender) return;
+        started = true;
+        await StartCameraAsync(null);
+        await Quietly(async () => await JS.InvokeAsync<MicCheck>("ipopAudio.startMicTest", ""));
+        await RefreshAsync();
+    }
+
+    private async Task RefreshAsync()
+    {
+        await Quietly(async () =>
+        {
+            var d = await CallSvc.ListDevicesAsync();
+            devices = d is null ? new([], []) : new(d.Inputs ?? [], d.Outputs ?? [], d.InputId, d.OutputId);
+            micId = devices.InputId ?? devices.Inputs.FirstOrDefault()?.Id ?? "";
+            speakerId = devices.OutputId ?? devices.Outputs.FirstOrDefault()?.Id ?? "";
+            outputSelect = (await JS.InvokeAsync<CallSupport?>("ipopAudio.checkSupport"))?.OutputSelect == true;
+            cameras = await JS.InvokeAsync<List<Cam>?>("ipopMeetingPrep.cameras") ?? [];
+        });
+        if (!disposed) StateHasChanged();
+    }
+
+    private async Task StartCameraAsync(string? id)
+    {
+        Started? r = null;
+        await Quietly(async () => r = await JS.InvokeAsync<Started>("ipopMeetingPrep.start", video, id ?? ""));
+        camOk = r?.Ok == true;
+        camNote = r?.Message ?? "The camera couldn't start.";
+        if (camOk && !string.IsNullOrEmpty(r!.Id)) CameraId = r.Id;
+    }
+
+    private void ToggleMic() => MicOn = !MicOn;
+
+    private async Task ToggleCamAsync()
+    {
+        camOn = !camOn;
+        if (camOn) await StartCameraAsync(CameraId);
+        else await Quietly(() => JS.InvokeVoidAsync("ipopMeetingPrep.stop").AsTask());
+    }
+
+    private async Task OnMicAsync(string? id)
+    {
+        micId = id ?? "";
+        await Quietly(async () =>
+        {
+            await JS.InvokeAsync<bool>("ipopCallDevices.setInput", string.IsNullOrEmpty(micId) ? null : micId);
+            await JS.InvokeAsync<MicCheck>("ipopAudio.startMicTest", micId);
+        });
+    }
+
+    private async Task OnSpeakerAsync(string? id)
+    {
+        speakerId = id ?? "";
+        await Quietly(async () => await JS.InvokeAsync<bool>("ipopCallDevices.setOutput", string.IsNullOrEmpty(speakerId) ? null : speakerId));
+    }
+
+    private async Task OnCamAsync(string? id)
+    {
+        CameraId = string.IsNullOrEmpty(id) ? null : id;
+        if (camOn) await StartCameraAsync(CameraId);
+    }
+
+    /// Frees the camera and the mic test before the meeting takes them.
+    public async Task ReleaseAsync()
+    {
+        if (!started) return;
+        await Quietly(() => JS.InvokeVoidAsync("ipopMeetingPrep.stop").AsTask());
+        await Quietly(() => JS.InvokeVoidAsync("ipopAudio.stopMicTest").AsTask());
+    }
+
+    private static async Task Quietly(Func<Task> f)
+    {
+        try { await f(); }
+        catch (Exception e) when (e is JSException or JSDisconnectedException or TaskCanceledException or InvalidOperationException) { }
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        disposed = true;
+        await ReleaseAsync();
+    }
+}

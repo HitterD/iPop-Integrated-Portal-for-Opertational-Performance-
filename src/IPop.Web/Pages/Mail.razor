@@ -19,6 +19,7 @@
 @inject IPop.Web.Services.PageCache Cache
 @inject IPop.Web.Services.MailReadingPrefs Prefs
 @inject IPop.Web.Services.PhoneState Phone
+@inject IServiceProvider Services
 
 <PageTitle>Mail — IPop</PageTitle>
 <IPop.Web.Components.Phone.PullRefresh Prefix="/mail" OnRefresh="ReloadAll" />
@@ -32,9 +33,7 @@
         {
             <IPop.Web.Components.Phone.Mail.MailboxesSheet Open="true" OnClose="() => mFolderSheet = false"
                 Boxes="PhoneBoxes" Labels="DisplayLabels" ActiveLabel="@labelFilter"
-                OnBox="PhoneSelectBox" OnLabel="PhoneSelectLabel" OnSettings="PhoneOpenSettings"
-                DensityLabel="@(density == MailListDensity.Compact ? "Comfortable rows" : "Compact rows")" OnDensity="PhoneToggleDensity"
-                OnEmptyTrash="() => { mFolderSheet = false; return EmptyTrashFromMenu(); }" />
+                OnBox="PhoneSelectBox" OnLabel="PhoneSelectLabel" OnSettings="PhoneOpenSettings" TagsContent="TagsSheetSection" />
         }
         else if (mFolderSheet)
         {
@@ -82,10 +81,10 @@
                             @if (lbl.Count > 0) { <span class="mlx-n">@lbl.Count.ToString("N0")</span> }
                         </button>
                     }
+                    @TagsSection
                 </div>
                 <div class="mlx-foot">
-                    @SettingsMenu
-                    <button type="button" class="mlx-setbtn @(settingsMenuOpen ? "on" : "")" aria-haspopup="menu" aria-expanded="@(settingsMenuOpen ? "true" : "false")" @onclick="() => settingsMenuOpen = !settingsMenuOpen">
+                    <button type="button" class="mlx-setbtn" @onclick='() => OpenSettings("display")'>
                         <i data-lucide="settings"></i><span>Mail settings</span>
                     </button>
                 </div>
@@ -110,8 +109,7 @@
                 }
                 <span class="mlx-sp"></span>
                 <span class="mlx-railset">
-                    @SettingsMenu
-                    <button type="button" class="mlx-rb @(settingsMenuOpen ? "on" : "")" title="Mail settings" aria-label="Mail settings" aria-haspopup="menu" @onclick="() => settingsMenuOpen = !settingsMenuOpen"><i data-lucide="settings"></i></button>
+                    <button type="button" class="mlx-rb" title="Mail settings" aria-label="Mail settings" @onclick='() => OpenSettings("display")'><i data-lucide="settings"></i></button>
                 </span>
             </div>
         </section>
@@ -209,6 +207,7 @@
                     }
                 </div>
                 <button type="button" class="mlx-ib mlx-refresh" title="Sync mailbox" aria-label="Sync mailbox" @onclick="ReloadAll"><i data-lucide="refresh-cw"></i></button>
+                @TagStrip
 
                 @if (Items.Count > 0 && selected.Count > 0)
                 {
@@ -265,14 +264,11 @@
                 <div class="mlx-trash" role="note">
                     <i data-lucide="info"></i>
                     <span>Deleting a message from Trash removes it forever. Use Restore to move it back.</span>
-                    @if (Items.Count > 0)
-                    {
-                        <button type="button" class="mlx-linkbtn" @onclick="ConfirmEmptyTrash">Empty Trash</button>
-                    }
+                    <button type="button" class="mlx-linkbtn" title="Empty Trash lives in Mail settings › Display › Maintenance" @onclick='() => OpenSettings("display")'>Trash settings</button>
                 </div>
             }
 
-            @if (AdvancedActive || !string.IsNullOrWhiteSpace(search) || labelFilter is not null || tabFilter != "all")
+            @if (AdvancedActive || !string.IsNullOrWhiteSpace(search) || labelFilter is not null || tagFilter is not null || tabFilter != "all")
             {
                 <div class="mlx-banner">
                     <i data-lucide="search"></i>
@@ -281,6 +277,7 @@
                         @if (!string.IsNullOrWhiteSpace(search)) { <text> for "@search"</text> }
                         @if (tabFilter != "all") { <text> · @(tabFilter == "unread" ? "Unread" : "Starred")</text> }
                         @if (labelFilter is not null) { <span class="mlr-chip k1" style="--c:@LabelColor(labelFilter);margin-left:4px"><i></i><span>@labelFilter</span></span> }
+                        @TagPill
                     </span>
                     <button type="button" class="mlx-linkbtn" @onclick="ResetAdvancedSearch"><i data-lucide="rotate-ccw"></i> Reset</button>
                 </div>
@@ -316,7 +313,7 @@
                         <MailListRow @key="item.Id" Item="item" Comfortable="@(Phone.IsPhone || density == MailListDensity.Comfortable)"
                                      Selected="@(selectedMail == item.Id)" Checked="@selected.Contains(item.Id)"
                                      ExtraClass="@(returningIds.Contains(item.Id) ? "mi-returning" : null)"
-                                     Time="@FormatTime(item.ReceivedAt ?? item.ScheduledAt)" LabelColor="LabelColor" Highlight="Hl"
+                                     Time="@FormatTime(item.ReceivedAt ?? item.ScheduledAt)" LabelColor="LabelColor" Highlight="Hl" ParseSubject="ParseSubject"
                                      OnOpen="OpenDetail" OnCheck="ToggleSelect" Actions="RowActions(item)" />
                     }
                 }
@@ -353,7 +350,7 @@
                     <button type="button" class="mlx-back" aria-label="Back to @ListTitle" @onclick="MobileBackClick"><i data-lucide="chevron-left"></i><span>@ListTitle</span></button>
                     <span class="mlx-sp"></span>
                     <button type="button" class="mlx-pb" aria-label="Previous message" disabled="@(SelectedIndex <= 0)" @onclick="() => StepDetail(-1)"><i data-lucide="chevron-up"></i></button>
-                    <button type="button" class="mlx-pb" aria-label="Next message" disabled="@(SelectedIndex < 0 || SelectedIndex >= Items.Count - 1)" @onclick="() => StepDetail(1)"><i data-lucide="chevron-down"></i></button>
+                    <button type="button" class="mlx-pb" aria-label="Next message" disabled="@(SelectedIndex < 0 || (SelectedIndex >= Items.Count - 1 && !HasMore) || loadingMore)" @onclick="() => StepDetail(1)"><i data-lucide="chevron-down"></i></button>
                     @if (DetailFolder != "trash")
                     {
                         <button type="button" class="mlx-pb" aria-label="Archive" @onclick="() => MoveDetail(MailFolder.Archive)"><i data-lucide="archive"></i></button>
@@ -364,9 +361,9 @@
                 <div class="mlx-rbar" role="toolbar" aria-label="Message actions">
                     @if (canReply)
                     {
-                        <button type="button" class="mlx-pbtn" title="Reply (R)" @onclick="() => ToolbarReply(false)"><i data-lucide="reply"></i><span class="mlx-lb">Reply</span></button>
-                        <button type="button" class="mlx-pbtn all" title="@(target.CanReplyAll ? "Reply all (A)" : "Reply all is turned off for mass mail")" @onclick="() => ToolbarReply(true)"><i data-lucide="reply-all"></i><span class="mlx-lb">Reply all</span></button>
-                        <button type="button" class="mlx-pbtn fwd" title="Forward (F)" @onclick="() => ForwardMessage(target)"><i data-lucide="forward"></i><span class="mlx-lb">Forward</span></button>
+                        <button type="button" class="mlx-pbtn @Cur(MailReplyMode.Reply)" title="Reply (R)" @onclick="() => ToolbarReply(false)"><i data-lucide="reply"></i><span class="mlx-lb">Reply</span></button>
+                        <button type="button" class="mlx-pbtn all @Cur(MailReplyMode.ReplyAll)" title="@(target.CanReplyAll ? "Reply all (A)" : "Reply all is turned off for mass mail")" @onclick="() => ToolbarReply(true)"><i data-lucide="reply-all"></i><span class="mlx-lb">Reply all</span></button>
+                        <button type="button" class="mlx-pbtn fwd @Cur(MailReplyMode.Forward)" title="Forward (F)" @onclick="() => ForwardOrSwitch(target)"><i data-lucide="forward"></i><span class="mlx-lb">Forward</span></button>
                         <span class="mlx-vsep"></span>
                     }
                     @if (DetailFolder == "trash")
@@ -418,20 +415,20 @@
                     <span class="mlx-navpos">
                         @if (SelectedIndex >= 0) { <span class="mlx-pos">@((SelectedIndex + 1).ToString("N0")) of @pageTotal.ToString("N0")</span> }
                         <button type="button" title="Previous (K)" aria-label="Previous message" disabled="@(SelectedIndex <= 0)" @onclick="() => StepDetail(-1)"><i data-lucide="chevron-up"></i></button>
-                        <button type="button" title="Next (J)" aria-label="Next message" disabled="@(SelectedIndex < 0 || SelectedIndex >= Items.Count - 1)" @onclick="() => StepDetail(1)"><i data-lucide="chevron-down"></i></button>
+                        <button type="button" title="Next (J)" aria-label="Next message" disabled="@(SelectedIndex < 0 || (SelectedIndex >= Items.Count - 1 && !HasMore) || loadingMore)" @onclick="() => StepDetail(1)"><i data-lucide="chevron-down"></i></button>
                     </span>
                 </div>
 
                 <div class="mlx-rscroll" tabindex="-1">
                     @* Slim sticky header: fades in once the newest sender row has scrolled under the toolbar (js/mail-layout.js). *@
                     <button type="button" class="mlx-slim" data-mlx-act="totop" title="Back to top" tabindex="-1">
-                        <PersonAvatar Nik="@target.SenderNik" Name="@MailReceiptView.TitleCase(target.SenderName)" Size="24" Decorative="true" />
+                        <PersonAvatar UserId="@target.SenderId" Name="@MailReceiptView.TitleCase(target.SenderName)" Size="24" Decorative="true" />
                         <span class="mlx-slim-t"><b>@SubjectText</b><span>@(IsMyMail(target) ? "You" : MailReceiptView.TitleCase(target.SenderName)) · @FormatTime(target.SentAt ?? target.ScheduledAt)</span></span>
                         <i data-lucide="chevron-up"></i>
                     </button>
 
                     <div class="mlx-rhead">
-                        <h2 class="mlx-subj">@SubjectText</h2>
+                        <h2 class="mlx-subj">@DetailTagChips @SubjectText</h2>
                         <span class="mlx-schips">
                             @if (detail.Importance == "high") { <span class="mlx-imp high">High importance</span> }
                             else if (detail.Importance == "low") { <span class="mlx-imp">Low importance</span> }
@@ -472,8 +469,9 @@
                                     </div>
                                 }
                             </span>
-                            @if (detail.ThreadCount > 1 || threadCountShown > 1) { <span class="mlx-tcount">· @(Math.Max(detail.ThreadCount, threadCountShown)) messages</span> }
+                            @if (ThreadShown > 1) { <span class="mlx-tcount">· @ThreadShown messages</span> }
                         </span>
+                        @DetailTagInfo
                     </div>
 
                     @* Scheduled send banner *@
@@ -520,7 +518,7 @@
                         <MeetingRsvpPanel
                             Meeting="@(new MeetingRsvpPanel.MeetingModel(meetingForDetail.Id, meetingForDetail.Title, meetingForDetail.StartAt, meetingForDetail.EndAt, meetingForDetail.Location, meetingForDetail.Link))"
                             CurrentResponse="@meetingForDetail.MyResponse"
-                            ShowSummary="@(meetingForDetail.OrganizerNik == Auth.Me?.Nik)"
+                            ShowSummary="@(meetingForDetail.OrganizerId == Auth.Me?.UserId)"
                             Attendees="@(meetingForDetail.Attendees.Select(a => new MeetingRsvpPanel.AttendeeModel(a.Name, a.RsvpStatus)).ToList())"
                             OnRespond="OnRsvpRespond" />
                     }
@@ -539,7 +537,7 @@
                         }
                         <MailThreadStack @ref="threadStackRef"
                                          Detail="detail"
-                                         MyNik="@Auth.Me?.Nik"
+                                         MyId="@Auth.Me?.UserId"
                                          FromEpop="@DetailFromEpop"
                                          CanReply="canReply"
                                          OnReply="ReplyMessage"
@@ -547,6 +545,7 @@
                                          OnForward="ForwardMessage"
                                          QuickSend="SendQuickReply"
                                          OnOpenFull="OpenFullReply"
+                                         OnQuickMode="m => quickMode = m"
                                          OnNewest="OnThreadNewest" />
                     </div>
                 </div>
@@ -554,9 +553,9 @@
                 @if (canReply)
                 {
                     <nav class="mlx-pact" aria-label="Reply actions">
-                        <button type="button" class="r" @onclick="() => ToolbarReply(false)"><span class="ti"><i data-lucide="reply"></i></span>Reply</button>
-                        <button type="button" class="a" @onclick="() => ToolbarReply(true)"><span class="ti"><i data-lucide="reply-all"></i></span>Reply all</button>
-                        <button type="button" class="f" @onclick="() => ForwardMessage(target)"><span class="ti"><i data-lucide="forward"></i></span>Forward</button>
+                        <button type="button" class="r @Cur(MailReplyMode.Reply)" @onclick="() => ToolbarReply(false)"><span class="ti"><i data-lucide="reply"></i></span>Reply</button>
+                        <button type="button" class="a @Cur(MailReplyMode.ReplyAll)" @onclick="() => ToolbarReply(true)"><span class="ti"><i data-lucide="reply-all"></i></span>Reply all</button>
+                        <button type="button" class="f @Cur(MailReplyMode.Forward)" @onclick="() => ForwardOrSwitch(target)"><span class="ti"><i data-lucide="forward"></i></span>Forward</button>
                         <button type="button" class="m" @onclick="ToggleMoreMenu"><span class="ti"><i data-lucide="more-horizontal"></i></span>More</button>
                     </nav>
                 }
@@ -569,14 +568,7 @@
 </div>
 
 @* ============ FLOATING DOCKED COMPOSER ============ *@
-@if (settingsSection is not null)
-{
-    <MailSettingsModal Section="@settingsSection"
-                       OnClose="CloseSettings"
-                       OnLabelsChanged="OnLabelsEdited"
-                       OnUseTemplate="UseTemplateFromSettings" />
-}
-
+@MyTagsDialog
 @if (kbdSheetOpen)
 {
     <div class="mail-kbd-backdrop" @onclick="() => kbdSheetOpen = false"></div>
@@ -700,7 +692,7 @@
     /// Calendar everywhere: the one meeting form with everyone on this mail and its subject as the title.
     private string MeetingFromMail(MailDetail d) => CalLinks.NewMeeting(
         System.Text.RegularExpressions.Regex.Replace(d.Subject ?? "", @"^\s*((re|fw|fwd)\s*:\s*)+", "", System.Text.RegularExpressions.RegexOptions.IgnoreCase),
-        d.Recipients.Select(r => r.Nik).Append(d.SenderNik), from: $"From mail “{d.Subject}”");
+        userIds: MailAddressing.MeetingInvitees(d, Auth.Me?.UserId), from: $"From mail “{d.Subject}”");
 }
 
 @code {
@@ -754,22 +746,26 @@
 
     // ── Outlook layout (mockup mail-layout-outlook.html v3) ──
 
-    /// The newest message of the open conversation (top of the thread): what the toolbar and slim header act on.
-    private MailDetail? threadNewest;
-    private int threadCountShown;
-    private MailDetail ActionTarget => threadNewest is { } n && detail is not null && SameThread(n, detail) ? n : detail!;
-    private static bool SameThread(MailDetail a, MailDetail b) => (a.ThreadRootId ?? a.Id) == (b.ThreadRootId ?? b.Id);
-
-    private Task OnThreadNewest(MailDetail n)
-    {
-        threadNewest = n;
-        StateHasChanged();
-        return Task.CompletedTask;
-    }
-
     private string RailTitle(MailFolder f, int badge) => badge > 0 ? $"{FolderLabel(f)} · {badge}" : FolderLabel(f);
 
-    private string SubjectText => string.IsNullOrWhiteSpace(detail?.Subject) ? "(no subject)" : detail!.Subject;
+    // ── Subject tags: markup pieces (logic in Mail.Tags.cs) ──
+    private RenderFragment TagsSection => @<text>@if (TagSvc is not null) { <MailTagSidebar Official="Official" Mine="MyTags" Unread="TagUnread" Active="@tagFilter" OnPick="PickTag" OnManage="OpenMyTags" /> }</text>;
+    private RenderFragment TagsSheetSection => @<text>@if (TagSvc is not null) { <IPop.Web.Components.Phone.Mail.MailTagSheetSection Official="Official" Mine="MyTags" Unread="TagUnread" Active="@tagFilter" OnPick="PickTag" OnManage="OpenMyTags" /> }</text>;
+    private RenderFragment TagStrip => @<text>@if (TagSvc is not null && Phone.IsPhone) { <MailTagStrip Official="Official" Mine="MyTags" Unread="TagUnread" Active="@tagFilter" OnPick="PickTag" /> }</text>;
+    private RenderFragment MyTagsDialog => @<text>@if (myTagsOpen && TagSvc is not null) { <MailMyTagsDialog OnClose="CloseMyTags" /> }</text>;
+    private RenderFragment TagPill => @<text>@if (tagFilter is not null)
+    {
+        <span class="mtag-pill"><i data-lucide="tag"></i>Tag: @tagFilter<button type="button" class="mlx-ib" title="Clear tag filter" aria-label="Clear tag filter" @onclick="ClearTagFilter"><i data-lucide="x"></i></button></span>
+    }</text>;
+    /// The tag chips before the title in the reading pane; clicking one filters the list by it.
+    private RenderFragment DetailTagChips => @<text>@if (detail is not null) { @foreach (var t in ParseSubject(detail.Subject).Tags) { var tag = t; <MailTagChip Tag="tag" Large="true" OnClick="() => PickTag(tag.Name)" /> } }</text>;
+    /// "KPI · meaning" under the title for an official tag in the subject.
+    private RenderFragment DetailTagInfo => @<text>@if (detail is not null && ParseSubject(detail.Subject).Tags.FirstOrDefault(t => t.IsOfficial && !string.IsNullOrWhiteSpace(t.Description)) is { } first)
+    {
+        <div class="mtag-info"><b>@first.Name</b> · @first.Description · click the tag to show only these mails</div>
+    }</text>;
+
+    private string SubjectText => string.IsNullOrWhiteSpace(detail?.Subject) ? "(no subject)" : DetailSubjectText(detail!.Subject);
     private string ListTitle => labelFilter ?? FolderLabel(activeFolder);
     private int SelectedIndex => selectedMail is { } id ? Items.FindIndex(m => m.Id == id) : -1;
 
@@ -785,13 +781,6 @@
     // List density: Compact (2 lines) by default, Comfortable (3 lines) — per user per device.
     private string density = MailListDensity.Compact;
     private bool scrollReaderTop;
-
-    private async Task SetDensity(string d)
-    {
-        density = MailListDensity.Parse(d);
-        await Auth.SetUserSettingAsync(MailListDensity.Key, density);
-        await JS.InvokeVoidAsync("ipop.icons");
-    }
 
     private void OnCheckKey(KeyboardEventArgs e) { if (e.Key is " " or "Enter") ToggleSelectAll(); }
 
@@ -869,6 +858,7 @@
         ComposerHost.Sent += OnHostComposerSent;
         ComposerHost.Discarded += OnHostComposerDiscarded;
         ComposerHost.OpenTemplatesRequested += OnHostOpenTemplates;
+        InitTags();
         UpdateHeader();
         if (Auth.IsAuthenticated)
         {
@@ -913,12 +903,14 @@
             var c = await CountsAndLabelsAsync();
             var fresh = new List<MailSummary>();
             var total = 0;
+            string? cursor = null;
             var pages = Math.Max(1, page);
             for (var p = 1; p <= pages; p++)
             {
-                var res = await MailSvc.GetFolderAsync(activeFolder, p, pageSize, q, starredOnly, unreadOnly, labelFilter, advDateFrom, advDateTo, advHasAttachment ? true : null);
+                var res = await MailSvc.GetFolderAsync(activeFolder, p, pageSize, q, starredOnly, unreadOnly, labelFilter, advDateFrom, advDateTo, advHasAttachment ? true : null, tag: tagFilter);
                 if (res is null) return;
                 total = res.TotalCount;
+                cursor = res.NextCursor;
                 var seen = fresh.Select(x => x.Id).ToHashSet();
                 fresh.AddRange((res.Items ?? []).Where(i => seen.Add(i.Id)));
                 if (fresh.Count >= total) break;
@@ -929,6 +921,7 @@
             if (c is not null) counts = c;
             Items = fresh;
             pageTotal = total;
+            nextCursor = cursor;
             selected.IntersectWith(Items.Select(i => i.Id));
             lastSyncedTime = DateTime.Now.ToString("HH:mm");
             UpdateHeader();
@@ -1005,11 +998,11 @@
             else parsed[Uri.UnescapeDataString(part[..eq])] = Uri.UnescapeDataString(part[(eq + 1)..]);
         }
 
-        if (parsed.TryGetValue("settings", out var settingsVal) && settingsVal is "signature" or "ooo" or "rules" or "labels" or "templates")
+        // Older links (/mail?settings=ooo) open the settings panel on that part.
+        if (parsed.TryGetValue("settings", out var settingsVal) && MailSettingsSections.Canonical(settingsVal) is not null)
         {
             _lastHandledQuery = query;
-            settingsSection = settingsVal;
-            StateHasChanged();
+            OpenSettings(settingsVal);
             return;
         }
 
@@ -1037,7 +1030,7 @@
             toEmail = toEmail.Trim();
             var hit = await FindUserByEmailAsync(toEmail);
             if (hit is not null)
-                OpenComposer(initialTo: [new MemberSearchRow(hit.Nik, hit.Name, null, null)]);
+                OpenComposer(initialTo: [new MemberSearchRow(hit.Nik ?? "", hit.Name, null, null, hit.Id)]);   // keyed by the user id; the NIK may be empty for a normal user
             else
             {
                 OpenComposer();
@@ -1068,11 +1061,8 @@
             if (toList.Count > 0)
             {
                 var rows = new List<MemberSearchRow>();
-                foreach (var nik in toList)
-                {
-                    var name = await ResolveNameFromNikAsync(nik);
-                    rows.Add(new MemberSearchRow(nik, name, null, null));
-                }
+                foreach (var key in toList)
+                    rows.Add(await ResolveRecipientAsync(key));
                 OpenComposer(initialTo: rows);
             }
             else
@@ -1083,7 +1073,7 @@
         }
     }
 
-    private sealed record EmailUserHit(Guid Id, string Nik, string Name, string? Email);
+    private sealed record EmailUserHit(Guid Id, string? Nik, string Name, string? Email);
 
     private async Task<EmailUserHit?> FindUserByEmailAsync(string email)
     {
@@ -1126,7 +1116,10 @@
 
     private int NewCount => counts?.InboxUnread ?? 0;
 
-    private bool HasMore => Items.Count < pageTotal;
+    /// "Load more" continues after the last mail on screen (server cursor), so mail moved away meanwhile
+    /// cannot make one unseen mail slip past the page edge. No cursor = the server has no more rows.
+    private string? nextCursor;
+    private bool HasMore => nextCursor is not null && Items.Count < pageTotal;
 
     // ── Advanced Search ──
     private bool advSearchOpen;
@@ -1204,7 +1197,7 @@
     private async Task ResetAdvancedSearch()
     {
         advFrom = ""; advQuery = ""; advDateFrom = null; advDateTo = null; advHasAttachment = false; advLabel = "";
-        labelFilter = null; search = ""; tabFilter = "all";
+        labelFilter = null; search = ""; tabFilter = "all"; tagFilter = null;
         UpdateHeader();
         await LoadPage(1);
     }
@@ -1231,20 +1224,8 @@
     private async Task<MailCounts?> CountsAndLabelsAsync()
     {
         var c = MailSvc.GetCountsAsync();
-        await Task.WhenAll(c, LoadLabelsAsync());
+        await Task.WhenAll(c, LoadLabelsAsync(), LoadTagsAsync());
         return await c;
-    }
-
-    /// Labels changed in Settings: a deleted label that is open leaves its view.
-    private async Task OnLabelsEdited()
-    {
-        await LoadLabelsAsync();
-        if (labelFilter is { } open && !serverLabels.Any(l => l.Name == open))
-        {
-            labelFilter = null; advLabel = "";
-            UpdateHeader();
-            await LoadPage(1);
-        }
     }
 
     private async Task LoadLabelsAsync()
@@ -1264,124 +1245,6 @@
         UpdateHeader();
         await LoadPage(1);
         UpdateHeader();
-    }
-
-    /// The plain first page of a folder (no search or filters) is what a return visit shows
-    /// while it refreshes. Memory only: summaries carry body snippets.
-    private string? ListCacheKey(int p) =>
-        p == 1 && string.IsNullOrWhiteSpace(search) && tabFilter is not ("unread" or "starred") && labelFilter is null
-        && advDateFrom is null && advDateTo is null && !advHasAttachment ? $"mail.{activeFolder}" : null;
-
-    /// Bumped by every list reset (folder, tab, label, search, filters). A response that started
-    /// under an older generation is dropped: checking only folder + search let a slow load for the
-    /// previous tab/label/filter overwrite the new list, and a late "Load more" append old rows.
-    private int _listGen;
-
-    /// Re-reads every page already on screen (1..page). Refreshing with LoadPage(page) after an
-    /// action replaced a list grown by "Load more" with only its last page.
-    private async Task RefreshLoadedAsync()
-    {
-        if (page <= 1) { await LoadPage(1); return; }
-        var gen = _listGen;
-        try
-        {
-            var q = string.IsNullOrWhiteSpace(search) ? null : search;
-            bool? unreadOnly = tabFilter == "unread" ? true : null;
-            bool? starredOnly = tabFilter == "starred" ? true : null;
-            var fresh = new List<MailSummary>();
-            var total = 0;
-            for (var p = 1; p <= page; p++)
-            {
-                var res = await MailSvc.GetFolderAsync(activeFolder, p, pageSize, q, starredOnly, unreadOnly, labelFilter, advDateFrom, advDateTo, advHasAttachment ? true : null);
-                if (res is null || gen != _listGen) return;
-                total = res.TotalCount;
-                var seen = fresh.Select(x => x.Id).ToHashSet();
-                fresh.AddRange((res.Items ?? []).Where(i => seen.Add(i.Id)));
-                if (fresh.Count >= total) break;
-            }
-            Items = fresh;
-            pageTotal = total;
-            selected.IntersectWith(Items.Select(i => i.Id));
-            lastSyncedTime = DateTime.Now.ToString("HH:mm");
-            UpdateHeader();
-        }
-        catch (Exception ex) when (ex is not OperationCanceledException) { Toasts.Show(ex.Message, ToastKind.Error); }
-        StateHasChanged();
-        await JS.InvokeVoidAsync("ipop.icons");
-    }
-
-    private async Task LoadPage(int p, bool append = false)
-    {
-        var gen = append ? _listGen : ++_listGen;
-        if (!append) loading = true;
-        if (!append && ListCacheKey(p) is { } ck && Cache.Peek<MailPaged<MailSummary>>(ck) is { } cached)
-        {
-            Items = cached.Items.ToList();
-            pageTotal = cached.TotalCount;
-        }
-        StateHasChanged();
-        try
-        {
-            var folderAtStart = activeFolder;
-            var searchAtStart = search;
-            var q = string.IsNullOrWhiteSpace(search) ? null : search;
-            bool? unreadOnly = tabFilter == "unread" ? true : null;
-            bool? starredOnly = tabFilter == "starred" ? true : null;
-
-            var res = await MailSvc.GetFolderAsync(activeFolder, p, pageSize, q, starredOnly, unreadOnly, labelFilter, advDateFrom, advDateTo, advHasAttachment ? true : null);
-            if (gen != _listGen || folderAtStart != activeFolder || searchAtStart != search) return;
-            // Unreachable API: keep what is on screen (the shell shows the "couldn't load" bar).
-            if (res is null) return;
-            if (!append && ListCacheKey(p) is { } key) Cache.Put(key, res);
-
-            var fetched = res.Items?.ToList() ?? [];
-            pageTotal = res.TotalCount;
-            page = p;
-
-            if (append)
-            {
-                var existingIds = Items.Select(x => x.Id).ToHashSet();
-                foreach (var item in fetched)
-                {
-                    if (existingIds.Add(item.Id))
-                    {
-                        Items.Add(item);
-                    }
-                }
-            }
-            else
-            {
-                Items = fetched;
-                // Ids no longer listed must not ride along into the next bulk action.
-                selected.IntersectWith(Items.Select(i => i.Id));
-            }
-
-            lastSyncedTime = DateTime.Now.ToString("HH:mm");
-            UpdateHeader();
-        }
-        catch (Exception ex) { Toasts.Show(ex.Message, ToastKind.Error); }
-        finally
-        {
-            // Only the newest load ends the spinner: an older one finishing first used to clear
-            // `loading` while the current one was still running.
-            if (gen == _listGen) loading = false;
-            StateHasChanged();
-            await JS.InvokeVoidAsync("ipop.icons");
-        }
-    }
-
-    private async Task LoadMore()
-    {
-        if (loadingMore || !HasMore) return;
-        loadingMore = true;
-        try
-        {
-            await LoadPage(page + 1, append: true);
-        }
-        finally
-        {
-            loadingMore = false;
-        }
     }
 
     private async Task SelectFolder(MailFolder f)
@@ -1406,7 +1269,7 @@
         var changed = selectedMail != id;
         selectedMail = id;
         moreMenuOpen = false; labelMenuOpen = false;
-        if (changed) { threadNewest = null; threadCountShown = 0; scrollReaderTop = true; }
+        if (changed) { threadNewest = null; scrollReaderTop = true; }
         var fetched = await MailSvc.GetAsync(id);
         // A slower response for a previously clicked mail must not fill the pane.
         if (id != selectedMail) return;
@@ -1457,8 +1320,6 @@
         mFolderSheet = false;
         OpenSettings(section);
     }
-
-    private Task PhoneToggleDensity() => SetDensity(density == MailListDensity.Compact ? MailListDensity.Comfortable : MailListDensity.Compact);
 
     /// <summary>Phone Back (popstate): close the composer first, else the reader.</summary>
     [JSInvokable]
@@ -1532,7 +1393,7 @@
     private void BackToList()
     {
         selectedMail = null; detail = null; moreMenuOpen = false; labelMenuOpen = false;
-        threadNewest = null; threadCountShown = 0;
+        threadNewest = null;
         // Phone: drop the reader's history entry (no-op on desktop / when Back already popped it).
         if (!composerOpen) _ = JS.InvokeVoidAsync("ipop.mobile.popDetail").AsTask().ContinueWith(_ => { });
     }
@@ -2199,7 +2060,6 @@
                 else if (moreMenuOpen) moreMenuOpen = false;
                 else if (labelMenuOpen) labelMenuOpen = false;
                 else if (bulkLabelOpen) bulkLabelOpen = false;
-                else if (settingsMenuOpen) settingsMenuOpen = false;
                 else return;
                 break;
             case "?": kbdSheetOpen = !kbdSheetOpen; break;
@@ -2221,6 +2081,12 @@
     {
         if (Items.Count == 0) return;
         var i = selectedMail is { } id ? Items.FindIndex(m => m.Id == id) : -1;
+        // "N of M" counts the whole folder: at the last loaded mail, Next fetches the following page and goes on.
+        if (delta > 0 && i >= Items.Count - 1 && HasMore)
+        {
+            if (loadingMore) return;
+            await LoadMore();
+        }
         var next = i < 0 ? 0 : Math.Clamp(i + delta, 0, Items.Count - 1);
         if (i == next) return;
         await OpenDetail(Items[next].Id);
@@ -2305,11 +2171,11 @@
             try
             {
                 if (await MailSvc.GetReplyAllAsync(d.Id) is { } full)
-                    return MailAddressing.ForReplyAll(d, Auth.Me?.Nik, full);
+                    return MailAddressing.ForReplyAll(d, Auth.Me?.UserId, full);
             }
             catch (Exception ex) when (ex is not OperationCanceledException) { }
         }
-        return MailAddressing.ForReply(d, Auth.Me?.Nik, all);
+        return MailAddressing.ForReply(d, Auth.Me?.UserId, all);
     }
 
     private async Task ToggleMuteThread(Guid mailId)
@@ -2327,119 +2193,16 @@
         }
     }
 
-    private async Task ConfirmEmptyTrash()
-    {
-        var ok = await Confirm.AskAsync("Empty Trash?", "Messages in Trash will be deleted forever.", "Empty Trash", danger: true);
-        if (!ok) return;
-
-        var res = await Auth.SendAsync(HttpMethod.Post, "/api/mail/empty-trash");
-        if (res.IsSuccessStatusCode)
-        {
-            Toasts.Show("Trash emptied.", ToastKind.Success);
-            detail = null;
-            selectedMail = null;
-            await ReloadAll();
-        }
-        else Toasts.Show("Could not empty Trash.", ToastKind.Error);
-    }
-
-    // ── Mail settings popover (mockup v6) ──
-    private bool settingsMenuOpen;
-    private string? settingsSection;
-
-    private void OpenSettings(string section)
-    {
-        settingsMenuOpen = false;
-        settingsSection = section;
-    }
-
-    private Task CloseSettings()
-    {
-        settingsSection = null;
-        StateHasChanged();
-        return Task.CompletedTask;
-    }
-
-    private async Task EmptyTrashFromMenu()
-    {
-        settingsMenuOpen = false;
-        await ConfirmEmptyTrash();
-    }
-
-    private void UseTemplateFromSettings((string Subject, string Body) tpl)
-    {
-        settingsSection = null;
-        OpenComposer(initialSubject: tpl.Subject, initialBody: tpl.Body);
-    }
+    // ── Mail settings: a full panel at /mail/settings/<part> (Display has density and Empty Trash) ──
+    private void OpenSettings(string section) => Nav.NavigateTo(MailSettingsSections.Href(section));
 
     private record MuteResponseDto(bool Muted);
 
     private void ForwardMessage(MailDetail d)
     {
-        var subj = d.Subject.StartsWith("Fwd:", StringComparison.OrdinalIgnoreCase) ? d.Subject : $"Fwd: {d.Subject}";
-        var bodyQuote = $"<br/><br/>——— Forwarded from {System.Net.WebUtility.HtmlEncode(d.SenderName)} ———<br/>{(d.IsHtml ? d.Body : MailAddressing.PlainToHtml(d.Body))}";
+        var subj = MailAddressing.ForwardSubject(d.Subject);
+        var bodyQuote = MailForward.Body(d, Auth.Me?.UserId);
         WithComposer(c => c.OpenForward(d, subj, bodyQuote));
-    }
-
-    /// Quick reply from the thread (under the newest message): the typed text to exactly the message it answers.
-    private async Task<bool> SendQuickReply(MailReplyStart r)
-    {
-        var req = MailAddressing.QuickReply(r.Target, r.Text, Auth.Me?.Nik, r.All, r.Attachments.Select(a => a.Id).ToList());
-        // Reply all of a group / 50+ mail needs the full list and the "Send to N people?" check,
-        // which live in the full editor: open it there with the typed text (nothing is lost).
-        if (r.All && r.Target.CanReplyAll
-            && (r.Target.RecipientGroups.Count > 0 || r.Target.RecipientTotal > r.Target.Recipients.Count(x => x.RecipientType != "from")))
-        {
-            if (!await OpenFullReplyAsync(r)) return false; // the text stays in the quick-reply box
-            Toasts.Show("This reply goes to groups or many people — check the recipients, then send.", ToastKind.Info);
-            return true;
-        }
-        if (req.To.Count == 0)
-        {
-            Toasts.Show(MailAddressing.ForReply(r.Target, Auth.Me?.Nik, all: false).Notice
-                ?? "There is no one to send this reply to.", ToastKind.Warning);
-            return false;
-        }
-        try
-        {
-            var res = await MailSvc.SendAsync(req);
-            if (res?.Success == true)
-            {
-                Toasts.Show("Reply sent.", ToastKind.Success);
-                await ReloadDetail();
-                await ReloadAll();
-                if (threadStackRef is not null) await threadStackRef.ReloadAsync(expandLatest: true);
-                return true;
-            }
-            // The typed text stays in the box so nothing is lost.
-            Toasts.Show(res?.Error ?? "Couldn't send the reply. Try again.", ToastKind.Error);
-        }
-        catch (Exception ex) when (ex is not OperationCanceledException)
-        {
-            Toasts.Show("Couldn't send the reply. Check your connection and try again.", ToastKind.Error);
-        }
-        return false;
-    }
-
-    /// "Open full editor": the composer opens as Reply / Reply all with what was typed above the quote.
-    private Task OpenFullReply(MailReplyStart r) => OpenFullReplyAsync(r);
-
-    private async Task<bool> OpenFullReplyAsync(MailReplyStart r)
-    {
-        var plan = await PlanReplyAsync(r.Target, r.All && r.Target.CanReplyAll);
-        var typed = string.IsNullOrWhiteSpace(r.Text) ? "<p><br/></p>" : MailAddressing.TypedHtml(r.Text);
-        var opened = WithComposer(c =>
-        {
-            c.OpenNew(r.Target.Id, r.Target.ThreadRootId ?? r.Target.Id, MailAddressing.ReplySubject(r.Target.Subject),
-                $"{typed}{QuoteOf(r.Target)}", plan.To);
-            if (plan.Cc.Count > 0) c.SetCcRows(plan.Cc);
-            if (plan.ToGroups.Count + plan.CcGroups.Count > 0) c.SetGroups(plan.ToGroups, plan.CcGroups);
-            if (r.Attachments.Count > 0) c.AddAttachments(r.Attachments);
-            // What was typed in the quick reply is unsaved work: closing must keep it in Drafts.
-            if (!string.IsNullOrWhiteSpace(r.Text) || r.Attachments.Count > 0) c.MarkDirty();
-        });
-        if (opened && plan.Notice is not null) Toasts.Show(plan.Notice, ToastKind.Warning);
-        return opened;
     }
 
     private static string QuoteOf(MailDetail d) => MailAddressing.QuoteOf(d);
@@ -2450,15 +2213,17 @@
         if (threadStackRef is not null) await threadStackRef.ReloadAsync(expandLatest: true);
     }
 
-    private async Task<string> ResolveNameFromNikAsync(string nik)
+    /// A /mail?to= link carries a user id or (older links) a NIK: the row keeps the user id the server finds (as its key too,
+    /// the composer sends the row's Nik and the mail server takes a user id there).
+    private async Task<MemberSearchRow> ResolveRecipientAsync(string key)
     {
         try
         {
-            var hit = await Auth.GetAsync<DirectoryEmployeeDto>($"/api/chat/users/{Uri.EscapeDataString(nik)}");
-            if (hit is not null) return hit.Name;
+            var hit = await Auth.GetAsync<DirectoryEmployeeDto>($"/api/chat/users/{Uri.EscapeDataString(key)}");
+            if (hit is not null) return new MemberSearchRow(hit.UserId?.ToString() ?? hit.Nik, hit.Name, null, hit.Department, hit.UserId, hit.Email, hit.Site);
         }
         catch { }
-        return nik;
+        return new MemberSearchRow(key, key, null, null);
     }
 
     /// Awaits the action: an async lambda never throws synchronously, so the old `return f()`
@@ -2514,7 +2279,7 @@
     /// The opened mail came from the EPop archive import: it carries the importer's label.
     private bool DetailFromEpop => detail is not null && serverLabels.Any(l => l.Name.Equals(MailEpop.Label, StringComparison.OrdinalIgnoreCase) && detail.LabelIds.Contains(l.Id));
 
-    private bool IsMyMail(MailDetail d) => string.Equals(d.SenderNik, Auth.Me?.Nik, StringComparison.OrdinalIgnoreCase);
+    private bool IsMyMail(MailDetail d) => d.SenderId == Auth.Me?.UserId;
     /// Hidden recipient list: everyone but the sender sees "undisclosed recipients".
     private bool IsUndisclosed => detail is { HideRecipients: true } d && !IsMyMail(d);
 
@@ -2529,13 +2294,6 @@
 
     private static string FormatDetailDate(DateTime? t)
         => t is null ? "" : t.Value.ToLocalTime().ToString("ddd, dd MMM yyyy, HH:mm");
-
-    private string SenderPresence(string? nik)
-    {
-        if (string.IsNullOrEmpty(nik)) return "off";
-        if (nik == Auth.Me?.Nik) return Auth.MyStatus;
-        return "off";
-    }
 
     // Deterministic palette for label colors
     private static readonly string[] LabelPalette = ["#2e7d5b", "#7d5ba6", "#8a6d3b", "#b3543f", "#4f6d8f", "#5b7d2e"];
@@ -2554,6 +2312,7 @@
         cts?.Cancel();
         cts?.Dispose();
         _mailSub?.Dispose();
+        DisposeTags();
         Auth.HubReconnected -= OnMailChanged;
         _liveCts?.Cancel();
         _liveCts?.Dispose();
@@ -2616,34 +2375,5 @@
         <button type="button" class="@(item.IsPinned ? "active" : "")" title="@(item.IsPinned ? "Unpin" : "Pin")" aria-label="@(item.IsPinned ? "Unpin" : "Pin")" @onclick="() => TogglePin(item.Id)"><i data-lucide="pin"></i></button>
         <button type="button" class="@(item.IsStarred ? "active" : "")" title="@(item.IsStarred ? "Unstar" : "Star")" aria-label="@(item.IsStarred ? "Unstar" : "Star")" @onclick="() => ToggleStar(item.Id)"><i data-lucide="star"></i></button>
         <button type="button" title="@(item.IsRead ? "Mark unread" : "Mark read")" aria-label="@(item.IsRead ? "Mark unread" : "Mark read")" @onclick="() => QuickToggleRead(item)"><i data-lucide="@(item.IsRead ? "mail-x" : "mail-check")"></i></button>
-    };
-
-    /// Mail settings popover (Mailboxes footer and the rail): list density, the settings pages, pane reset.
-    private RenderFragment SettingsMenu => __builder =>
-    {
-        if (!settingsMenuOpen) return;
-        <div class="mlx-catch" @onclick="() => settingsMenuOpen = false"></div>
-        <div class="mlx-pop mlx-spop" role="menu" aria-label="Mail settings">
-            <div class="mlx-mhd">List density</div>
-            <div class="mlx-seg" role="radiogroup" aria-label="List density">
-                <button type="button" role="radio" class="@(density == MailListDensity.Compact ? "on" : "")" aria-checked="@(density == MailListDensity.Compact ? "true" : "false")"
-                        @onclick="() => SetDensity(MailListDensity.Compact)"><i data-lucide="rows-2"></i>Compact</button>
-                <button type="button" role="radio" class="@(density == MailListDensity.Comfortable ? "on" : "")" aria-checked="@(density == MailListDensity.Comfortable ? "true" : "false")"
-                        @onclick="() => SetDensity(MailListDensity.Comfortable)"><i data-lucide="rows-3"></i>Comfortable</button>
-            </div>
-            <div class="mlx-dprev">
-                @if (density == MailListDensity.Compact) { <b>2 lines</b><text> · sender + date / subject — preview. More mail on screen.</text> }
-                else { <b>3 lines</b><text> · sender + date / subject / preview. Easier to scan.</text> }
-            </div>
-            <div class="mlx-msep" role="separator"></div>
-            <button type="button" class="mlx-mi" role="menuitem" @onclick='() => OpenSettings("signature")'><i data-lucide="pen-line"></i><span>Signature</span></button>
-            <button type="button" class="mlx-mi" role="menuitem" @onclick='() => OpenSettings("ooo")'><i data-lucide="plane"></i><span>Out of office</span></button>
-            <button type="button" class="mlx-mi" role="menuitem" @onclick='() => OpenSettings("rules")'><i data-lucide="list-filter"></i><span>Rules &amp; filters</span></button>
-            <button type="button" class="mlx-mi" role="menuitem" @onclick='() => OpenSettings("labels")'><i data-lucide="tag"></i><span>Manage labels</span></button>
-            <button type="button" class="mlx-mi" role="menuitem" @onclick='() => OpenSettings("templates")'><i data-lucide="layout-template"></i><span>Templates</span></button>
-            <div class="mlx-msep" role="separator"></div>
-            <button type="button" class="mlx-mi" role="menuitem" data-mlx-act="reset" @onclick="() => settingsMenuOpen = false"><i data-lucide="rotate-ccw"></i><span>Reset pane widths</span></button>
-            <button type="button" class="mlx-mi danger" role="menuitem" @onclick="EmptyTrashFromMenu"><i data-lucide="trash-2"></i><span>Empty Trash</span></button>
-        </div>
     };
 }

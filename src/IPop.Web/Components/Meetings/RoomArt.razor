@@ -1,0 +1,23 @@
+@* The drawing of a meeting room (Meeting rooms 10): white shapes on the room's two colours, one style, readable at 40 px in light
+   and dark. All drawings are symbols of one file, so a page loads them once. Always decorative: the room's name stands next to it. *@
+@namespace IPop.Web.Components.Meetings
+@if (Bare)
+{
+    <svg class="@($"room-draw {Class}")" viewBox="0 0 48 48" aria-hidden="true"><use href="@Href"></use></svg>
+}
+else
+{
+    <span class="@($"room-art r-{Key} {Class}")" aria-hidden="true"><svg viewBox="0 0 48 48"><use href="@Href"></use></svg></span>
+}
+
+@code {
+    /// Bump when img/rooms.svg changes (tests/asset-versions.test.cjs checks it).
+    private const string File = "img/rooms.svg?v=20261222-rooms2";
+
+    [Parameter, EditorRequired] public string Key { get; set; } = "";
+    [Parameter] public string? Class { get; set; }
+    /// Only the drawing, for a surface that already has the room's colours (class r-{key}).
+    [Parameter] public bool Bare { get; set; }
+
+    private string Href => $"{File}#{Key}";
+}

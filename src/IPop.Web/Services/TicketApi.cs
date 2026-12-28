@@ -22,6 +22,11 @@ public enum TicketCallStatus
     Unreachable,
     /// 409 "not_pending": retry/discard on a ticket that already reached iDesk.
     NotPending,
+    /// Confirming only. 400 "not_resolved": already closed or reopened. 403 "not_requester". 409 "still_running": the
+    /// request behind the ticket is not finished.
+    NotResolved,
+    NotRequester,
+    StillRunning,
     NotFound,
     Failed,
 }
@@ -53,6 +58,14 @@ public sealed class TicketApi(AuthState auth)
     /// The ticket's public chat from iDesk; opening it clears the unread reply count.
     public Task<TicketCall<TicketMessagesDto>> GetMessagesAsync(Guid id, CancellationToken ct = default)
         => GetAsync<TicketMessagesDto>($"/api/tickets/{id}/messages", ct);
+
+    /// Text reply to the ticket's chat. clientRequestId: the same when this reply is sent again, so iDesk stores it once.
+    public Task<TicketCall<object>> ReplyAsync(Guid id, string content, Guid clientRequestId, CancellationToken ct = default)
+        => SendAsync<object>(HttpMethod.Post, $"/api/tickets/{id}/reply", new { content, clientRequestId }, ct);
+
+    /// "It works, close it": iPop's server confirms at iDesk as the signed-in user. The value is the closed ticket.
+    public Task<TicketCall<TicketDetailDto>> ConfirmAsync(Guid id, CancellationToken ct = default)
+        => SendAsync<TicketDetailDto>(HttpMethod.Post, $"/api/tickets/{id}/confirm", null, ct);
 
     public Task<TicketCall<CreateTicketResultDto>> CreateAsync(CreateTicketRequest req, CancellationToken ct = default)
         => SendAsync<CreateTicketResultDto>(HttpMethod.Post, "/api/tickets", req, ct);
@@ -106,6 +119,9 @@ public sealed class TicketApi(AuthState auth)
     internal static TicketCallStatus Classify(HttpStatusCode code, string? errorCode) => (code, errorCode) switch
     {
         (HttpStatusCode.BadRequest, "rejected") => TicketCallStatus.Rejected,
+        (HttpStatusCode.BadRequest, "not_resolved") => TicketCallStatus.NotResolved,
+        (HttpStatusCode.Forbidden, "not_requester") => TicketCallStatus.NotRequester,
+        (HttpStatusCode.Conflict, "still_running") => TicketCallStatus.StillRunning,
         (HttpStatusCode.BadRequest, _) => TicketCallStatus.Invalid,
         (HttpStatusCode.UnprocessableEntity, _) => TicketCallStatus.NotRegistered,
         (HttpStatusCode.Conflict, _) => TicketCallStatus.NotPending,

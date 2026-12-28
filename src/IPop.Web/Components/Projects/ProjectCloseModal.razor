@@ -87,7 +87,7 @@
 
     protected override async Task OnInitializedAsync()
     {
-        templateName = ProjectName + " template";
+        templateName = ProjectUiHelpers.NameWithSuffix(ProjectName, " template");
         await Load();
     }
 
@@ -117,7 +117,7 @@
         busy = true; error = null;
         try
         {
-            var name = string.IsNullOrWhiteSpace(templateName) ? ProjectName + " template" : templateName.Trim();
+            var name = string.IsNullOrWhiteSpace(templateName) ? ProjectUiHelpers.NameWithSuffix(ProjectName, " template") : templateName.Trim();
             var req = new CloseProjectRequest(string.IsNullOrWhiteSpace(lessons) ? null : lessons.Trim(), saveTemplate, saveTemplate ? name : null, postChat);
             var r = await Auth.SendAsync(HttpMethod.Post, $"/api/projects/{ProjectId}/close", req);
             if (!r.IsSuccessStatusCode)

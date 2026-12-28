@@ -1,0 +1,61 @@
+@* Before a new repeating room booking saves (v3 §3): which dates clash, and for each one Skip or Move to a free room
+   (every room free on that date, from a small menu with the room colours). The page keeps the choices; the open menu is
+   local. *@
+@using IPop.Web.Components.Meetings
+@inject IJSRuntime JS
+
+<div class="cal-rcheck" role="group" aria-label="Repeat check">
+    <div class="cal-rcheck-h"><i data-lucide="triangle-alert"></i><span><b>@Check.Booked of @Check.Total dates are booked</b><span>Skip them or move them to a free room, then Save.</span></span></div>
+    @foreach (var o in Check.Occurrences.Where(o => !o.Free))
+    {
+        var occ = o;
+        var pick = Choices.TryGetValue(occ.Date, out var c) ? c : null;
+        <div class="cal-rcheck-row">
+            <span><b>@occ.Date.ToDateTime(TimeOnly.MinValue).ToString("ddd d MMM")</b><small>@MeetingKinds.BookedByText(occ.BookedBy)</small></span>
+            <span class="cal-seg sm" role="radiogroup" aria-label="@($"What to do on {occ.Date:ddd d MMM}")">
+                <button type="button" role="radio" aria-checked="@(pick is null ? "true" : "false")" class="cal-seg-item @(pick is null ? "on" : "")" @onclick="() => Choose(occ.Date, null)">Skip</button>
+                @if (occ.FreeRooms.Count > 0)
+                {
+                    <button type="button" role="radio" aria-checked="@(pick is not null ? "true" : "false")" aria-haspopup="menu" aria-expanded="@(menu == occ.Date ? "true" : "false")"
+                            class="cal-seg-item cal-move @(pick is not null ? "on" : "")" @onclick="() => menu = menu == occ.Date ? null : occ.Date">
+                        @if (pick is not null) { <i class="@($"mk-sw r-{pick}")"></i><text>Move to @MeetingKinds.RoomName(pick)</text> } else { <text>Move to…</text> }<i data-lucide="chevron-down"></i>
+                    </button>
+                }
+            </span>
+            @if (menu == occ.Date)
+            {
+                <div class="cal-move-menu" role="menu" aria-label="@($"Move {occ.Date:ddd d MMM} to")" @onkeydown="MenuKey" @onkeydown:stopPropagation="true">
+                    <div class="cal-move-h">Free at @occ.StartAt.ToLocalTime().ToString("HH:mm")–@occ.EndAt.ToLocalTime().ToString("HH:mm")</div>
+                    @foreach (var room in occ.FreeRooms)
+                    {
+                        var rk = room;
+                        <button type="button" role="menuitemradio" aria-checked="@(pick == rk ? "true" : "false")" class="cal-move-opt" @onclick="() => Choose(occ.Date, rk)"><i class="@($"mk-sw r-{rk}")"></i>@MeetingKinds.RoomName(rk)@if (pick == rk) {<i data-lucide="check" class="cal-move-ok"></i>}</button>
+                    }
+                </div>
+            }
+        </div>
+    }
+</div>
+
+@code {
+    [Parameter, EditorRequired] public IPop.Web.Pages.Calendar.SeriesCheck Check { get; set; } = default!;
+    /// date → the room a clashing date moves to; no entry = skipped.
+    [Parameter] public IReadOnlyDictionary<DateOnly, string?> Choices { get; set; } = new Dictionary<DateOnly, string?>();
+    [Parameter] public EventCallback<(DateOnly Date, string? Room)> OnChoice { get; set; }
+
+    private DateOnly? menu;
+
+    private Task Choose(DateOnly date, string? room)
+    {
+        menu = null;
+        return OnChoice.InvokeAsync((date, room));
+    }
+
+    private void MenuKey(Microsoft.AspNetCore.Components.Web.KeyboardEventArgs e) { if (e.Key == "Escape") menu = null; }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        try { await JS.InvokeVoidAsync("ipop.icons"); }
+        catch (Exception e) when (e is JSException or InvalidOperationException or TaskCanceledException or JSDisconnectedException) { }
+    }
+}

@@ -12,7 +12,8 @@ html, body { width: 100%; height: 100%; margin: 0; overflow: hidden; }
 .name { position: absolute; z-index: 1; left: 14px; bottom: 12px; max-width: calc(100% - 28px); padding: 6px 11px; border-radius: 8px; background: #131619d9; font-size: 20px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .share-main { background: #101214; }
 #badge { position: absolute; top: 20px; left: 24px; right: 24px; height: 38px; display: flex; align-items: center; gap: 12px; font-size: 18px; overflow: hidden; }
-#swatch { width: 14px; height: 14px; border-radius: 50%; background: #c47b45; flex: none; }
+#swatch { width: 30px; height: 30px; border-radius: 8px; background: radial-gradient(120% 120% at 0% 0%, var(--a, #e2a965), var(--b, #8e5228)); flex: none; display: grid; place-items: center; }
+#swatch svg { width: 82%; height: 82%; }
 #room-name { flex: none; }
 #meeting-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: #c6ccd1; }
 #meeting-date { color: #c6ccd1; white-space: nowrap; margin-left: auto; }

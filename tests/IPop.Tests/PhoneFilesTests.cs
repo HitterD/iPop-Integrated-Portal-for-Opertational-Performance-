@@ -91,7 +91,7 @@ public class PhoneFilesTests
         using var ctx = Context(); var cut = Page(ctx, true);
         Set(cut.Instance, "showPreview", true);
         var field = typeof(IPop.Web.Pages.Files).GetField("previewItem", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!;
-        var item = Activator.CreateInstance(field.FieldType, "guide.pdf", "/ICT/guide.pdf", false, 100L, 0L)!;
+        var item = Activator.CreateInstance(field.FieldType, "guide.pdf", "/ICT/guide.pdf", false, 100L, 0L, 0L, null)!;
         field.SetValue(cut.Instance, item);
         Set(cut.Instance, "previewUrl", "blob:actual"); Set(cut.Instance, "previewMime", "application/pdf");
         cut.Render();
@@ -120,23 +120,42 @@ public class PhoneFilesTests
         Assert.Contains("2", cut.Find("button[data-place=starred]").TextContent);
         Assert.DoesNotContain("Shared with me", cut.Markup);
         Assert.Equal(4, cut.FindAll("button[data-site]").Count);
-        Assert.Contains("Not connected", cut.Markup);
+        Assert.Contains("Not signed in", cut.Markup);
         Assert.DoesNotContain("192.168", cut.Markup);
     }
 
     [Fact]
-    public void Locations_show_connected_rejected_unreachable_without_exposing_credential_usernames()
+    public void Locations_show_each_sites_real_state_and_action()
     {
-        using var ctx = Context(); string? site = null;
+        // BIGIS #55: signed in / wrong password / not answering / blocked, each with its action.
+        using var ctx = Context(); string? site = null; (string Kind, string Site)? action = null;
+        var views = new Dictionary<string, IPop.Web.Services.NasSiteView>
+        {
+            ["spj"] = IPop.Web.Services.NasSiteView.For("blocked", "SPJ", null),
+            ["krw"] = IPop.Web.Services.NasSiteView.For("timeout", "KRW", null),
+            ["jtb"] = IPop.Web.Services.NasSiteView.For("ok", "JTB", "dimas"),
+            ["smg"] = IPop.Web.Services.NasSiteView.For("wrong", "SMG", null),
+        };
         var cut = Render(ctx, "LocationsPhone", new() {
-            ["States"] = new Dictionary<string, string> { ["spj"] = "on", ["krw"] = "warn", ["smg"] = "err" },
-            ["OnSite"] = EventCallback.Factory.Create<string>(this, value => site = value)
+            ["Views"] = views, ["ProblemCount"] = 3,
+            ["OnSite"] = EventCallback.Factory.Create<string>(this, value => site = value),
+            ["OnAction"] = EventCallback.Factory.Create<(string Kind, string Site)>(this, value => action = value),
         });
-        Assert.Contains("Connected", cut.Find("button[data-site=spj]").TextContent);
-        Assert.Contains("Sign in again", cut.Find("button[data-site=krw]").TextContent);
-        Assert.Contains("Unreachable", cut.Find("button[data-site=smg]").TextContent);
+        // Item 62 U-1: one line per site. A working site shows its code; a problem shows icon + title, and its fix as a pill.
+        Assert.Contains("JTB", cut.Find("[data-site-row=jtb]").TextContent);
+        Assert.Empty(cut.FindAll("[data-site-row=jtb] .p62-m-act"));
+        Assert.Contains("Blocked by this NAS", cut.Find("[data-site-row=spj]").TextContent);
+        Assert.Equal("Contact ICT", cut.Find("[data-site-row=spj] .p62-m-act").TextContent.Trim());
+        Assert.Contains("Not answering", cut.Find("[data-site-row=krw]").TextContent);
+        Assert.Equal("Try again", cut.Find("[data-site-row=krw] .p62-m-act").TextContent.Trim());
+        Assert.Contains("Wrong password", cut.Find("[data-site-row=smg]").TextContent);
+        Assert.NotNull(cut.Find("[data-site-row=krw] .p62-stat i[data-lucide=wifi-off]"));   // icon, not colour alone
+        Assert.Contains("3 of 4 sites need you", cut.Markup);
         cut.Find("button[data-site=jtb]").Click(); Assert.Equal("jtb", site);
-        Assert.Contains("Connect", cut.Find("button[data-site=jtb]").TextContent);
+        cut.Find("button[data-site=krw]").Click(); Assert.Equal("krw", site);          // the row opens the site's full explanation
+        cut.Find("[data-site-row=krw] .p62-m-act").Click(); Assert.Equal(("retry", "krw"), action);
+        cut.Find("[data-site-row=spj] .p62-m-act").Click(); Assert.Equal(("ict", "spj"), action);
+        cut.Find("[data-site-row=smg] .p62-m-act").Click(); Assert.Equal(("signin", "smg"), action);
     }
 
     [Fact]

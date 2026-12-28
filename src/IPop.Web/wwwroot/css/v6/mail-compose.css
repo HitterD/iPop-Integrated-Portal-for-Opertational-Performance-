@@ -1,0 +1,97 @@
+/* Mail: inline composer (mode switch, recipient chips, attachments with progress), drop overlays, attachment viewer extras.
+   Mockup: BIGIS 56 "ipop-mail-compose". Loaded after mail-layout.css. */
+
+/* ---------- attachment viewer: zoom ---------- */
+.mail-preview-zoom { display: inline-flex; align-items: center; gap: 2px; padding: 2px; border-radius: 10px; background: rgba(255, 255, 255, .08); font-size: 12.5px; color: #d1d1d6; }
+.mail-preview-zoom > span { min-width: 46px; text-align: center; font-variant-numeric: tabular-nums; }
+.mail-preview-zoom .icon-btn:disabled { opacity: .35; }
+.mail-preview-zoomwrap { max-width: 100%; max-height: 100%; overflow: auto; display: flex; }
+.mail-preview-zoomwrap img { margin: auto; }
+
+/* ---------- attachment chips (composer) ---------- */
+.mac-list { display: flex; flex-wrap: wrap; gap: 6px; padding: 4px 12px 6px; }
+.mac { position: relative; display: inline-flex; align-items: center; gap: 4px; min-height: 40px; max-width: 300px; padding: 0 4px 0 6px; border-radius: 10px; overflow: hidden;
+  background: var(--mlx-fill-2, var(--surface-2)); box-shadow: inset 0 0 0 .5px var(--mlx-hair, var(--line)); }
+.mac-main { display: inline-flex; align-items: center; gap: 8px; min-width: 0; border: 0; background: none; padding: 4px 0; font: inherit; color: inherit; text-align: left; cursor: pointer; }
+.mac:hover { background: var(--mlx-fill, var(--surface-3)); }
+.mac-main:hover .mac-n { text-decoration: underline; text-underline-offset: 2px; }
+.mac-main:focus-visible { outline: 2px solid var(--accent, #2e9e5b); outline-offset: 2px; border-radius: 8px; }
+.mac-th { flex: none; width: 28px; height: 28px; border-radius: 6px; display: grid; place-items: center; font-size: 8.5px; font-weight: 800; letter-spacing: .02em; color: #fff; }
+.mac-tx { display: flex; flex-direction: column; min-width: 0; line-height: 1.25; padding: 4px 0; }
+.mac-main .mac-tx { padding: 0; }
+.mac-n { font-size: 12.5px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--ink); }
+.mac-s { font-size: 11px; color: var(--ink-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.mac-x, .mac-mv { flex: none; width: 24px; height: 24px; border: 0; border-radius: 7px; background: none; display: grid; place-items: center; color: var(--ink-3); cursor: pointer; padding: 0; }
+.mac-x:hover, .mac-mv:hover:not(:disabled) { background: var(--mlx-fill, var(--surface-3)); color: var(--ink); }
+.mac-mv { width: 20px; } .mac-mv:disabled { opacity: .3; cursor: default; }
+.mac-x .lucide, .mac-mv .lucide { width: 13px; height: 13px; }
+.mac-bar { position: absolute; left: 0; right: 0; bottom: 0; height: 3px; background: var(--mlx-fill, var(--surface-3)); }
+.mac-bar i { display: block; height: 100%; background: var(--mlx-green, #2e9e5b); border-radius: 0 2px 2px 0; transition: width .15s linear; }
+.mac.up .mac-th { opacity: .7; }
+.mac.err { background: rgba(255, 59, 48, .07); box-shadow: inset 0 0 0 1px rgba(255, 59, 48, .45); }
+.mac.err .mac-th { background: rgba(255, 59, 48, .14); color: #d70015; font-size: 14px; }
+.mac.err .mac-s { color: #d70015; font-weight: 600; white-space: normal; }
+[data-theme="dark"] .mac.err .mac-s { color: #ff8a80; }
+[data-theme="dark"] .mac.err .mac-th { color: #ff8a80; }
+.mac-sum { display: flex; align-items: center; gap: 6px; margin: 4px 12px 2px; padding: 6px 10px; border-radius: 9px; background: rgba(255, 59, 48, .07); color: #b3261e; font-size: 12px; font-weight: 550; }
+[data-theme="dark"] .mac-sum { color: #ff8a80; }
+.mac-sum .lucide { width: 14px; height: 14px; flex: none; }
+.mac-sum span { flex: 1; min-width: 0; }
+.mac-sum button { border: 0; background: none; white-space: nowrap; font: inherit; font-weight: 650; color: inherit; text-decoration: underline; text-underline-offset: 2px; cursor: pointer; }
+
+/* ---------- toolbar: the button of the mode the inline reply is in ---------- */
+.mlx .mlx-pbtn.cur { box-shadow: inset 0 0 0 1.5px var(--t); background: color-mix(in srgb, var(--t) var(--t-bg-h), transparent); }
+.mlx .mlx-pact button.cur .ti { box-shadow: inset 0 0 0 1.5px var(--t); }
+
+/* ---------- inline reply: mode switch + recipients ---------- */
+.mqr-e { position: relative; }
+.mqr-seg { display: inline-flex; padding: 2px; border-radius: 9px; background: var(--mlx-fill-2); gap: 2px; flex: none; }
+.mqr-seg .mqr-mode { --t: var(--ink-3); height: 26px; padding: 0 10px; border-radius: 7px; background: transparent; color: var(--ink-3); font-size: 12.5px; font-weight: 600; gap: 5px; white-space: nowrap; }
+.mqr-seg .mqr-mode .lucide { width: 14px; height: 14px; }
+.mqr-seg .mqr-mode:hover:not(.on) { color: var(--ink); }
+.mqr-seg .mqr-mode.on { background: var(--mlx-card); color: var(--ink); box-shadow: 0 1px 2px rgba(0, 0, 0, .12), 0 0 0 .5px var(--mlx-hair); }
+.mqr-seg .mqr-mode.on .lucide { color: var(--mlx-green); }
+[data-theme="dark"] .mqr-seg .mqr-mode.on { background: var(--surface-3); }
+.mqr-h { padding: 8px 8px 6px 10px; }
+.mqr-flash { display: inline-flex; align-items: center; gap: 4px; font-size: 12px; font-weight: 600; color: var(--mlx-green); white-space: nowrap; animation: mqr-in .2s ease-out; }
+.mqr-flash .lucide { width: 14px; height: 14px; }
+@keyframes mqr-in { from { opacity: 0; transform: translateY(2px); } to { opacity: 1; transform: none; } }
+.mqr-rr { display: flex; align-items: flex-start; gap: 8px; padding: 3px 10px 3px 12px; min-height: 34px; border-top: .5px solid var(--mlx-hair); }
+.mqr-rl { flex: none; width: 24px; padding-top: 7px; font-size: 12.5px; font-weight: 600; color: var(--ink-3); }
+.mqr-chips { flex: 1; min-width: 0; display: flex; flex-wrap: wrap; gap: 5px; align-items: center; padding: 2px 0; }
+.mqr-chips .member-picker { flex: 1; min-width: 120px; }
+.mqr-chips .member-picker-input { border: 0; background: none; box-shadow: none; padding: 0; min-height: 26px; }
+.mqr-chips .member-picker-input > .lucide { display: none; }
+.mqr-chips .member-picker-input input { font-size: 12.5px; background: none; border: 0; outline: 0; box-shadow: none; padding: 0 4px; height: 26px; }
+.mqr-pc { display: inline-flex; align-items: center; gap: 6px; height: 26px; padding: 0 3px; border-radius: 13px; max-width: 240px; background: var(--mlx-fill-2); box-shadow: inset 0 0 0 .5px var(--mlx-hair); font-size: 12.5px; font-weight: 550; color: var(--ink); transition: background .3s, box-shadow .3s; }
+.mqr-pc > span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.mqr-pc button { width: 20px; height: 20px; border: 0; border-radius: 10px; background: none; display: grid; place-items: center; color: var(--ink-3); cursor: pointer; padding: 0; }
+.mqr-pc button:hover { background: var(--mlx-fill); color: var(--ink); }
+.mqr-pc button .lucide { width: 12px; height: 12px; }
+.mqr-pc.new { background: var(--mlx-green-soft); box-shadow: inset 0 0 0 1px rgba(46, 158, 91, .45); }
+.mqr-tog { flex: none; display: flex; gap: 2px; padding-top: 3px; }
+.mqr-tog button { height: 24px; padding: 0 7px; border: 0; border-radius: 7px; background: none; font-size: 12px; font-weight: 600; color: var(--ink-3); cursor: pointer; }
+.mqr-tog button:hover { background: var(--mlx-fill-2); color: var(--ink); }
+.mqr-e textarea { border-top: .5px solid var(--mlx-hair); padding-top: 10px; }
+.mqr-note { font-size: 12px; color: var(--ink-3); margin-right: 6px; white-space: nowrap; }
+.mqr-send:disabled { cursor: not-allowed; }
+@media (max-width: 1280px) { .mqr-seg .mqr-mode { padding: 0 8px; gap: 4px; } .mqr-pc { max-width: 190px; } }
+
+/* ---------- drop overlay (reading pane + inline reply + full editor) ---------- */
+.mlx-read.mi-drop-zone > .mi-drop-ov { inset: 8px; z-index: 60; backdrop-filter: blur(3px); }
+.mlx-read .mi-drop-ov small { display: block; max-width: 360px; margin: 2px auto 0; line-height: 1.4; }
+.mqr-e.mi-drop-zone > .mi-drop-ov { inset: 4px; border-radius: 12px; }
+.mqr-chips .member-picker-input > .lucide, .mqr-chips .member-picker-input > svg { display: none !important; }
+.mqr-e textarea:focus, .mqr-e textarea:focus-visible { outline: 0; box-shadow: none; }
+.mqr-e:focus-within { box-shadow: 0 0 0 1.5px var(--mlx-green), 0 10px 30px -12px rgba(0, 0, 0, .25); }
+.mqr-chips .member-picker-input > :not(input):not(.member-picker-spin) { display: none !important; }
+.mqr-e .mac-list { max-height: 136px; overflow-y: auto; }
+
+/* ---------- pasted screenshot in the full editor: Inline / Make attachment ---------- */
+.mail-paste-choice { position: fixed; z-index: 1500; display: flex; gap: 2px; padding: 3px; border-radius: 9px; background: var(--surface, #fff); box-shadow: 0 8px 24px rgba(0, 0, 0, .25), 0 0 0 .5px var(--line, rgba(0, 0, 0, .15)); }
+.mail-paste-choice button { height: 26px; padding: 0 9px; border: 0; border-radius: 7px; background: none; font: inherit; font-size: 12px; font-weight: 600; color: var(--ink-2); cursor: pointer; }
+.mail-paste-choice button:hover { background: var(--mlx-fill, rgba(118, 118, 128, .12)); }
+.mail-paste-choice button.on { background: var(--mlx-green-soft, rgba(46, 158, 91, .12)); color: var(--mlx-green, #2e9e5b); }
+
+/* The composer is position: fixed; the drop overlay's `.mi-drop-zone { position: relative }` must not undo that. */
+.outlook-composer.mi-drop-zone { position: fixed; }

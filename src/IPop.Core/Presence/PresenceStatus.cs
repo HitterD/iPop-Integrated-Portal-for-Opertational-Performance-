@@ -21,6 +21,17 @@ public static class PresenceStatus
         : idle ? "away"
         : "on";
 
+    /// Calendar leave (#206): an active Cuti-type event covers the user's local today and its type is shown to colleagues.
+    public const string Leave = "leave";
+
+    /// The leave overlay on top of <see cref="ComputeStatus"/>: "leave" beats on, away, busy and off alike (open app or
+    /// not). Pure: the caller decides onLeave (CalendarLeaveLookup) for its own now.
+    public static string ApplyLeave(string status, bool onLeave) => onLeave ? Leave : status;
+
+    /// Returns "on" | "away" | "busy" | "off" | "leave". <see cref="ComputeStatus"/> with the leave overlay applied.
+    public static string ComputeStatusWithLeave(DateTime? lastSeenAt, string? manualStatus, DateTime now, bool idle, bool onLeave) =>
+        ApplyLeave(ComputeStatus(lastSeenAt, manualStatus, now, idle), onLeave);
+
     /// "Last seen" time: the real last heartbeat, falling back to the (possibly aged) status clock
     /// for rows written before the beat column existed.
     public static DateTime? LastSeen(DateTime? lastBeatAt, DateTime? lastSeenAt) => lastBeatAt ?? lastSeenAt;
@@ -50,7 +61,8 @@ public static class PresenceStatus
     public static string? EffectiveManual(string? manualStatus, DateTime? busyUntilUtc, DateTime now) =>
         manualStatus == "busy" && busyUntilUtc is { } end && end <= now ? null : manualStatus;
 
-    /// Busy mutes banners, sounds and ringing — but only while the user is actually online.
+    /// Busy mutes banners, sounds and ringing — but only while the user is actually online. Leave never mutes (v1
+    /// decision, #206): it is built on <see cref="ComputeStatus"/>, which never returns "leave".
     public static bool IsBusy(DateTime? lastSeenAt, string? manualStatus, DateTime? busyUntilUtc, DateTime now) =>
         ComputeStatus(lastSeenAt, EffectiveManual(manualStatus, busyUntilUtc, now), now) == "busy";
 }

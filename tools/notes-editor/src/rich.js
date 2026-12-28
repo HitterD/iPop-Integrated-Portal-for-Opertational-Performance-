@@ -7,6 +7,8 @@ import { TaskItem } from '@tiptap/extension-list';
 import { Table, TableRow, TableHeader, TableCell } from '@tiptap/extension-table';
 import { COLORS, cap, el, esc, loadBlob } from './nodes.js';
 import { place } from './menus.js';
+import { withPersonHints } from './people-label.js';
+import { previewPath } from './link-preview.js';
 
 const SNAPS = [33, 60, 100];
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
@@ -311,22 +313,24 @@ export function parseEmbed(url) {
 const previewCaches = new WeakMap();
 const PREVIEW_TTL = 5 * 60 * 1000;
 function linkPreview(host, url) {
+  const path = previewPath(url);   // also the cache key: two fragments of one page are one preview
+  if (!path) return Promise.resolve(null);
   let previewCache = previewCaches.get(host);
   if (!previewCache) { previewCache = new Map(); previewCaches.set(host, previewCache); }
-  const cached = previewCache.get(url);
-  if (cached && cached.expires <= Date.now()) previewCache.delete(url);
-  if (!previewCache.has(url)) {
+  const cached = previewCache.get(path);
+  if (cached && cached.expires <= Date.now()) previewCache.delete(path);
+  if (!previewCache.has(path)) {
     const p = (async () => {
-      const r = await host.fetch(`/api/link-preview?url=${encodeURIComponent(url)}`);
+      const r = await host.fetch(path);
       if (r.status === 204) return null;
       if (!r.ok) throw new Error(String(r.status));
       return r.json();
     })();
     const entry = { promise: p, expires: Date.now() + PREVIEW_TTL };
-    previewCache.set(url, entry);
-    p.catch(() => { if (previewCache.get(url) === entry) previewCache.delete(url); });
+    previewCache.set(path, entry);
+    p.catch(() => { if (previewCache.get(path) === entry) previewCache.delete(path); });
   }
-  return previewCache.get(url).promise;
+  return previewCache.get(path).promise;
 }
 const navigate = path => { try { window.Blazor.navigateTo(path); } catch { location.assign(path); } };
 const INTERNAL_ICON = { news: '📰', project: '📁', task: '☑', page: '📄' };
@@ -777,7 +781,7 @@ export function createRichUi(editor, host) {
   const peopleIn = people.querySelector('input'), peopleRes = people.querySelector('.res');
   const paintPeople = () => {
     peopleRes.innerHTML = peopleItems.length
-      ? peopleItems.map((p, k) => `<div class="it ${k === peopleSel ? 'sel' : ''}" data-k="${k}"><span class="nt-av" style="background:${host.avatarColor?.(p.nik)}">${esc(host.initials?.(p.name))}</span><span class="nm">${esc(p.name)}</span></div>`).join('')
+      ? peopleItems.map((p, k) => `<div class="it ${k === peopleSel ? 'sel' : ''}" data-k="${k}"><span class="nt-av" style="background:${host.avatarColor?.(p.id)}">${esc(host.initials?.(p.name))}</span><span class="nm">${esc(p.name)}</span>${p.hint ? `<span class="ds" style="margin-left:6px;opacity:.6;font-size:11px">${esc(p.hint)}</span>` : ''}</div>`).join('')
       : `<div class="empty">${peopleIn.value.trim().length < 2 ? 'Type at least 2 letters of a name' : 'No one found'}</div>`;
   };
   function openPeople(pos, anchor) {
@@ -795,7 +799,7 @@ export function createRichUi(editor, host) {
     const q = peopleIn.value.trim(), seq = ++searchSeq;
     if (q.length < 2) { peopleItems = []; paintPeople(); return; }
     const r = await host.searchPeople(q);
-    if (seq === searchSeq) { peopleItems = (r || []).slice(0, 8); peopleSel = 0; paintPeople(); }
+    if (seq === searchSeq) { peopleItems = withPersonHints(r || []).slice(0, 8); peopleSel = 0; paintPeople(); }
   });
   on(peopleIn, 'keydown', e => {
     if (e.key === 'ArrowDown' && peopleItems.length) { e.preventDefault(); peopleSel = (peopleSel + 1) % peopleItems.length; paintPeople(); }

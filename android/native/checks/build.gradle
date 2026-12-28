@@ -1,0 +1,50 @@
+// JVM checks for the pure self-update, call-ring and push-sound rules. Compiles UpdateJson/UpdateManifest/UpdateFile/CallRing
+// straight from :app (no android.* in them) together with checks/src. No test library: main() prints ok/FAIL and
+// exits 1 on a failure.
+//   .\gradlew.bat :checks:updaterChecks :checks:callChecks      (both also run with `check`)
+plugins {
+    id 'org.jetbrains.kotlin.jvm'
+}
+
+def pure = ['UpdateJson.kt', 'UpdateManifest.kt', 'UpdateFile.kt', 'CallRing.kt', 'CallMedia.kt', 'PushSound.kt']
+
+sourceSets {
+    main {
+        kotlin {
+            srcDir '../app/src/main/java'
+            include 'id/co/santos/ipop/checks/**'
+            pure.each { include "id/co/santos/ipop/$it" }
+        }
+    }
+}
+
+java {
+    sourceCompatibility = JavaVersion.VERSION_17
+    targetCompatibility = JavaVersion.VERSION_17
+}
+kotlin {
+    compilerOptions { jvmTarget = org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17 }
+}
+
+def updaterChecks = tasks.register('updaterChecks', JavaExec) {
+    group = 'verification'
+    description = 'Runs the updater manifest / hash / certificate checks on the JVM.'
+    classpath = sourceSets.main.runtimeClasspath
+    mainClass = 'id.co.santos.ipop.checks.UpdaterChecksKt'
+    args file('../app/src/main/res/raw/update_pub.der').absolutePath
+}
+// android.jar of compileSdk 36, to compare CallRing's AudioManager constants with the real ones.
+def sdkDir = {
+    def props = new Properties()
+    def f = rootProject.file('local.properties')
+    if (f.exists()) f.withInputStream { props.load(it) }
+    props.getProperty('sdk.dir') ?: System.getenv('ANDROID_HOME') ?: System.getenv('ANDROID_SDK_ROOT') ?: ''
+}
+def callChecks = tasks.register('callChecks', JavaExec) {
+    group = 'verification'
+    description = 'Runs the incoming-call ring / call volume (CallRing), video-call service / metered (CallMedia) and silent push (PushSound) checks on the JVM.'
+    classpath = sourceSets.main.runtimeClasspath
+    mainClass = 'id.co.santos.ipop.checks.CallRingChecksKt'
+    args new File(sdkDir(), 'platforms/android-36/android.jar').absolutePath
+}
+tasks.named('check') { dependsOn updaterChecks, callChecks }

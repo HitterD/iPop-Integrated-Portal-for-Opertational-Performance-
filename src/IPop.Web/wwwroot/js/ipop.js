@@ -166,6 +166,19 @@ window.ipop = {
       else if (e.key === "Tab" && el.getAttribute("data-tab-trap") === "1") e.preventDefault();
     });
   },
+  // Ctrl+K arrow keys: keep the active People row clear of the sticky "People · N" header. Measured, not scrollIntoView:
+  // Chromium 141 leaves a row that is inside the scroll box but under the sticky header where it is (scroll-margin ignored).
+  cpReveal(card) {
+    const row = card && card.querySelector(".ppl .cp-row.active");
+    if (!row) return;
+    const box = row.closest(".ppl-bounded") || row.closest(".cp-results");
+    if (!box) return;
+    const head = row.closest(".ppl")?.querySelector(".ppl-head");
+    const b = box.getBoundingClientRect(), r = row.getBoundingClientRect();
+    const top = head ? Math.max(b.top, head.getBoundingClientRect().bottom) : b.top;
+    if (r.top < top) box.scrollTop -= Math.ceil(top - r.top);
+    else if (r.bottom > b.bottom) box.scrollTop += Math.ceil(r.bottom - b.bottom);
+  },
   // Ctrl+K: a recent search fills the box without waiting for Blazor's next input event.
   cpSetValue(el, value) {
     if (!el) return;
@@ -460,43 +473,6 @@ window.ipop = {
   },
   revokePreview() {
     if (this.previewUrl) { URL.revokeObjectURL(this.previewUrl); this.previewUrl = null; }
-  },
-  // Client-side Office preview — rendered into #office-preview host
-  renderOffice(b64, ext) {
-    const host = document.getElementById("office-preview");
-    if (!host) return false;
-    const bin = Uint8Array.from(atob(b64), c => c.charCodeAt(0));
-    try {
-      if (ext === "xlsx" || ext === "xls" || ext === "csv") {
-        if (!window.XLSX) return false;
-        const wb = XLSX.read(bin, { type: "array" });
-        const renderSheet = name => {
-          const html = XLSX.utils.sheet_to_html(wb.Sheets[name], { editable: false });
-          return '<div style="overflow:auto; max-height:calc(100dvh - 230px); border:1px solid var(--line-soft); border-radius:12px; background:var(--surface); padding:12px">' + html + '</div>';
-        };
-        const styleSheet = root => {
-          root.querySelectorAll("table").forEach(t => { t.style.width="100%"; t.style.borderCollapse="collapse"; t.style.fontSize="12px"; });
-          root.querySelectorAll("td,th").forEach(c => { c.style.border="1px solid var(--line-soft)"; c.style.padding="6px 8px"; });
-        };
-        // Active tab mirrors the app's .nav-item.active / .admin-tab.active pattern:
-        // soft accent fill + accent-ink text (WCAG AA in both themes).
-        const tabCss = a => a
-          ? "border:1px solid rgba(46,125,91,0.3); background:var(--accent-soft); color:var(--accent-ink)"
-          : "border:1px solid var(--line); background:var(--surface); color:var(--ink)";
-        const tabs = wb.SheetNames.map((n, i) =>
-          '<button data-sheet="' + n + '" style="' + tabCss(i === 0) + '; padding:4px 10px; border-radius:7px; cursor:pointer; font-size:11px; font-weight:600">' + n + '</button>'
-        ).join('');
-        host.innerHTML = '<div style="display:flex; flex-wrap:wrap; gap:4px; margin-bottom:8px; padding:4px 2px; border-bottom:1px solid var(--line-soft)">' + tabs + '</div><div id="sheet-view">' + renderSheet(wb.SheetNames[0]) + '</div>';
-        host.querySelectorAll('[data-sheet]').forEach(b => b.addEventListener("click", () => {
-          host.querySelectorAll('[data-sheet]').forEach(x => x.style.cssText = tabCss(x === b));
-          document.getElementById("sheet-view").innerHTML = renderSheet(b.dataset.sheet);
-          styleSheet(document.getElementById("sheet-view"));
-        }));
-        styleSheet(document.getElementById("sheet-view"));
-        return true;
-      }
-    } catch { host.innerHTML = '<div class="note err"><span>Preview failed - use Download.</span></div>'; return true; }
-    return false;
   },
   openExplorer(url) {
     // Try custom protocol ipop:// — tray agent handles it; fallback is handled by caller
@@ -1002,15 +978,31 @@ window.ipop = {
       }
       return e.clipboardData && e.clipboardData.files ? Array.from(e.clipboardData.files) : [];
     };
+    // Files dropped anywhere on the open conversation (messages + composer) attach to the
+    // composer, so the target is the whole pane rather than the thin composer strip.
+    const zone = wrap.closest(".conv-pane") || wrap;
     const onPaste = async e => {
+      if (e.defaultPrevented) return;
+      if (zone !== wrap && e.target && e.target.closest) {
+        const inZone = wrap.contains(e.target) || !!e.target.closest(".comp-overlay");
+        const overlayOpen = !!zone.querySelector(".comp-overlay");
+        const inOtherInput = !!e.target.closest("input, textarea, [contenteditable]") && !inZone;
+        if ((!inZone && !overlayOpen) || inOtherInput) return;
+      }
       const files = filesFromClipboard(e);
       if (!files.length) return;
       e.preventDefault();
       deliver(files);
     };
-    // Files dropped anywhere on the open conversation (messages + composer) attach to the
-    // composer, so the target is the whole pane rather than the thin composer strip.
-    const zone = wrap.closest(".conv-pane") || wrap;
+    const onDocPaste = async e => {
+      if (e.defaultPrevented || !zone.isConnected || zone.contains(e.target)) return;
+      if (!zone.querySelector(".comp-overlay")) return;
+      if (e.target && e.target.closest && e.target.closest("input, textarea, [contenteditable]")) return;
+      const files = filesFromClipboard(e);
+      if (!files.length) return;
+      e.preventDefault();
+      deliver(files);
+    };
     const onDrop = async e => {
       const files = e.dataTransfer && e.dataTransfer.files;
       if (!files || files.length === 0) return;
@@ -1028,7 +1020,11 @@ window.ipop = {
       if (!zone.contains(e.relatedTarget)) wrap.classList.remove("drag-over");
     };
     window.ipopMicro && ipopMicro.registerDrop(zone, "Drop to send", "Images, PDF, Office files — they attach to your message");
-    wrap.addEventListener("paste", onPaste);
+    zone.addEventListener("paste", onPaste);
+    if (zone !== wrap && typeof document !== "undefined") {
+      document.addEventListener("paste", onDocPaste);
+      wrap._ipopDocPaste = onDocPaste;
+    }
     zone.addEventListener("drop", onDrop);
     zone.addEventListener("dragover", onDragOver);
     zone.addEventListener("dragleave", onDragLeave);
@@ -1042,7 +1038,11 @@ window.ipop = {
     if (!wrap || !wrap._ipopPaste) return;
     const zone = wrap._ipopZone || wrap;
     window.ipopMicro && ipopMicro.unregisterDrop(zone);
-    wrap.removeEventListener("paste", wrap._ipopPaste);
+    zone.removeEventListener("paste", wrap._ipopPaste);
+    if (wrap._ipopDocPaste && typeof document !== "undefined") {
+      document.removeEventListener("paste", wrap._ipopDocPaste);
+      delete wrap._ipopDocPaste;
+    }
     zone.removeEventListener("drop", wrap._ipopDrop);
     zone.removeEventListener("dragover", wrap._ipopDragOver);
     zone.removeEventListener("dragleave", wrap._ipopDragLeave);
@@ -1056,39 +1056,50 @@ window.ipop = {
   // Mail composer: drag-and-drop file zone (Fase 2). Meneruskan FileList ke
   // input[type=file] tersembunyi di dalam composer, lalu memicu event change
   // agar Blazor InputFile mengambilnya.
-  mailBindDropZone(el, fileInputSelector) {
+  mailBindDropZone(el, fileInputSelector, title, hint) {
     if (!el || el._ipopMailDrop) return;
-    const input = el.querySelector(fileInputSelector) || document.querySelector(fileInputSelector);
-    if (!input) return;
+    // Looked up when the drop happens: the inline composer's input only exists while it is open.
+    const findInput = () => el.querySelector(fileInputSelector) || document.querySelector(fileInputSelector);
     const onDragOver = e => {
       if (e.dataTransfer && Array.from(e.dataTransfer.types || []).includes("Files")) {
         e.preventDefault();
         el.classList.add("drag-over");
       }
     };
-    const onDragLeave = e => {
-      if (!el.contains(e.relatedTarget)) el.classList.remove("drag-over");
-    };
+    // dragenter / dragleave fire for every child the pointer crosses (relatedTarget is null in some browsers),
+    // so the class is held by a counter, and cleared on drop and when the drag ends anywhere.
+    let depth = 0;
+    const isFiles = e => e.dataTransfer && Array.from(e.dataTransfer.types || []).includes("Files");
+    const onDragEnter = e => { if (isFiles(e)) depth++; };
+    const onDragLeave = () => { if (--depth <= 0) { depth = 0; el.classList.remove("drag-over"); } };
+    const onDragEnd = () => { depth = 0; el.classList.remove("drag-over"); };
     // Capture phase: the rich-text editor (Jodit) handles drops on its body itself and, with no
     // upload URL, swallows anything that isn't an image ("Need URL for AJAX request"). Take the drop
     // first: images dropped onto the message body stay inline as before, everything else (and images
     // dropped outside the body) becomes an attachment through the same InputFile path as the picker.
     const isImage = f => /^image\//.test(f.type || "");
     const onDrop = e => {
-      const files = e.dataTransfer && e.dataTransfer.files;
-      if (!files || files.length === 0) return;
+      depth = 0;
+      const input = findInput();
+      if (!input || !isFiles(e)) return;
+      let split = { files: [], folders: [] };
+      try { split = ipop.mailSplitDrop(e.dataTransfer); } catch (err) { console.warn("mail drop: the dropped items could not be read", err); }
       el.classList.remove("drag-over", "mi-drag-over");
       const inBody = e.target && e.target.closest && e.target.closest(".jodit-wysiwyg, [contenteditable='true']");
-      const list = Array.from(files);
-      if (inBody && list.every(isImage)) return; // the editor inserts these inline
+      // A dropped folder is refused by name (the browser says it is a directory); the files still attach.
+      // A drop that gave nothing readable says so too: silence looks like a broken button.
+      ipop._mailRejected = split.folders.map(name => ({ name, size: 0, error: "Folders can't be attached. Zip it, then attach the zip." }));
+      if (!split.files.length && !split.folders.length) ipop._mailRejected.push({ name: "Dropped files", size: 0, error: "Couldn't read what was dropped. Attach the files with the paperclip instead." });
+      const list = split.files;
+      if (inBody && list.length && list.every(isImage)) return; // the editor inserts these inline
       e.preventDefault();
       e.stopPropagation();
       const attach = inBody ? list.filter(f => !isImage(f)) : list;
       const inline = inBody ? list.filter(isImage) : [];
       try {
         const dt = new DataTransfer();
-        attach.slice(0, 5).forEach(f => dt.items.add(f));
-        if (dt.files.length) {
+        attach.forEach(f => dt.items.add(f)); // the upload itself enforces the file limit and says which were refused
+        if (dt.files.length || ipop._mailRejected.length) {
           input.files = dt.files;
           input.dispatchEvent(new Event("change", { bubbles: true }));
         }
@@ -1103,10 +1114,31 @@ window.ipop = {
       }
     };
     el.addEventListener("dragover", onDragOver, true);
+    el.addEventListener("dragenter", onDragEnter);
     el.addEventListener("dragleave", onDragLeave);
+    window.addEventListener("dragend", onDragEnd);
     el.addEventListener("drop", onDrop, true);
-    el._ipopMailDrop = { onDragOver, onDragLeave, onDrop };
-    window.ipopMicro && ipopMicro.registerDrop(el, "Drop to attach", "Images, PDF, Office files");
+    el._ipopMailDrop = { onDragOver, onDragEnter, onDragLeave, onDragEnd, onDrop };
+    window.ipopMicro && ipopMicro.registerDrop(el, title || "Drop files to attach", hint || "Up to 20 files, 500 MB each");
+  },
+  // A drop split into real files and folders. A folder is told apart by the browser's own directory entry
+  // (webkitGetAsEntry().isDirectory), never by its size or type, so small files without an extension (LICENSE) stay files.
+  // Without that API every dropped item is treated as a file.
+  mailSplitDrop(dt) {
+    const files = [], folders = [];
+    const items = Array.from((dt && dt.items) || []);
+    if (!items.length || !items.some(i => i.webkitGetAsEntry)) return { files: Array.from((dt && dt.files) || []), folders };
+    for (const it of items) {
+      if (it.kind !== "file") continue;
+      let entry = null;
+      try { entry = it.webkitGetAsEntry ? it.webkitGetAsEntry() : null; } catch { /* the file itself is still readable below */ }
+      if (entry && entry.isDirectory) { folders.push(entry.name); continue; }
+      const f = it.getAsFile();
+      if (f) files.push(f);
+    }
+    // Items that yielded nothing while the plain file list has entries: never lose the drop.
+    if (!files.length && !folders.length && dt.files && dt.files.length) return { files: Array.from(dt.files), folders };
+    return { files, folders };
   },
   // Mail composer: the latest unsaved draft request, sent with keepalive if the tab closes
   // or reloads before the 2 s autosave fires. Called with nulls once it is saved.
@@ -1188,16 +1220,23 @@ window.ipop = {
     const all = input && input.files ? Array.from(input.files) : [];
     const errors = [];
     const mb = n => Math.round(n / 1048576);
-    let picked = all.filter(f => {
-      if (f.size <= 0) { errors.push(`${f.name} is empty.`); return false; }
-      if (f.size > maxBytes) { errors.push(`${f.name} is larger than ${mb(maxBytes)} MB.`); return false; }
-      return true;
-    });
-    if (picked.length > maxFiles) {
-      errors.push(`Only the first ${maxFiles} files were attached.`);
-      picked = picked.slice(0, maxFiles);
+    // One row per file the person offered (dropped folders included), in order: the page shows each with its own state.
+    const refused = ipop._mailRejected || [];
+    ipop._mailRejected = [];
+    const plan = refused.map(r => ({ name: r.name, size: r.size, error: r.error }));
+    const picked = [];
+    for (const f of all) {
+      const row = { name: f.name, size: f.size };
+      if (f.size <= 0) row.error = "Empty file.";
+      else if (f.size > maxBytes) row.error = `Over ${mb(maxBytes)} MB.`;
+      else if (picked.length >= maxFiles) row.error = `Over the ${maxFiles}-file limit for one upload.`;
+      else picked.push({ file: f, index: plan.length });
+      plan.push(row);
     }
-    const total = picked.reduce((s, f) => s + f.size, 0);
+    for (const r of plan) if (r.error) errors.push(`${r.name}: ${r.error}`);
+    const say = (method, ...args) => { try { const p = bridge.invokeMethodAsync(method, ...args); if (p && p.catch) p.catch(() => { }); } catch { /* page gone */ } };
+    if (plan.length) say("Queue", plan);
+    const total = picked.reduce((s, p) => s + p.file.size, 0);
     let done = 0, last = 0;
     const report = (loaded, force) => {
       const now = performance.now();
@@ -1205,12 +1244,12 @@ window.ipop = {
       last = now;
       bridge.invokeMethodAsync("Progress", done + loaded, total).catch(() => { });
     };
-    const send = (file, token, reservation) => new Promise(resolve => {
+    const send = (file, token, reservation, index) => new Promise(resolve => {
       const xhr = new XMLHttpRequest();
       xhr.open("POST", url);
       if (token) xhr.setRequestHeader("Authorization", "Bearer " + token);
       xhr.setRequestHeader("X-Upload-Reservation", reservation);
-      xhr.upload.onprogress = e => report(e.loaded, false);
+      xhr.upload.onprogress = e => { report(e.loaded, false); say("FileProgress", index, e.loaded); };
       xhr.onload = () => {
         let body = null;
         try { body = JSON.parse(xhr.responseText || "null"); } catch { /* not JSON */ }
@@ -1223,21 +1262,26 @@ window.ipop = {
       xhr.send(form);
     });
     const files = [];
-    for (const f of picked) {
-      let lease;
+    for (const { file: f, index } of picked) {
+      let lease, failure = null;
       try {
         lease = await ipop.reserveUpload(url, bridge);
         // Never retry this POST: a transport failure may hide a successfully stored attachment.
-        const res = await send(f, lease.token, lease.reservation);
-        if (res.status >= 200 && res.status < 300 && Array.isArray(res.body)) files.push(...res.body);
-        else if (res.status === 413) errors.push(`${f.name} is too large to upload.`);
-        else errors.push((res.body && res.body.message) || (res.status === 0 ? `${f.name}: connection lost; upload result is uncertain. It was not automatically retried.` : `${f.name}: upload failed (${res.status}).`));
+        const res = await send(f, lease.token, lease.reservation, index);
+        if (res.status >= 200 && res.status < 300 && Array.isArray(res.body)) { files.push(...res.body); say("FileDone", index, res.body[0] || null, null); }
+        else if (res.status === 413) failure = "Too large to upload.";
+        else {
+          console.warn("mail upload failed", f.name, res.status, res.body);
+          failure = res.status === 0 ? "The connection dropped, so it may or may not have uploaded. Check the attachments before trying again." : "Couldn't be uploaded. Check your connection and try again.";
+        }
       } catch (error) {
-        errors.push(`${f.name}: ${error?.message || "upload failed."}`);
+        console.warn("mail upload failed", f.name, error);
+        failure = "Couldn't be uploaded. Check your connection and try again.";
       } finally {
         // Cancels unused leases (including XHR setup failures). Active transfers cannot be released here.
         if (lease) await lease.cancel();
       }
+      if (failure) { errors.push(`${f.name}: ${failure}`); say("FileDone", index, null, failure); }
       done += f.size;
       report(0, true);
     }
@@ -1249,7 +1293,9 @@ window.ipop = {
     if (!el || !el._ipopMailDrop) return;
     const h = el._ipopMailDrop;
     el.removeEventListener("dragover", h.onDragOver, true);
+    el.removeEventListener("dragenter", h.onDragEnter);
     el.removeEventListener("dragleave", h.onDragLeave);
+    window.removeEventListener("dragend", h.onDragEnd);
     el.removeEventListener("drop", h.onDrop, true);
     el.classList.remove("drag-over");
     delete el._ipopMailDrop;
@@ -1261,7 +1307,7 @@ window.ipop = {
   // Micro-interaction #14: a shimmering placeholder holds the caret spot while the file is read,
   // then the picture fades in (img.mi-revealed). Capture phase, so it runs before Jodit's own paste.
   // `onDone` lets the host editor sync its value (Jodit does not listen to "input").
-  rteBindImagePaste(el, onDone) {
+  rteBindImagePaste(el, onDone, onPasted) {
     if (!el || el._ipopRtePaste) return;
     const onPaste = e => {
       const items = e.clipboardData && e.clipboardData.items;
@@ -1303,6 +1349,7 @@ window.ipop = {
         if (ph.isConnected) ph.replaceWith(img); else el.appendChild(img);
         el.dispatchEvent(new Event("input", { bubbles: true }));
         if (onDone) onDone();
+        if (onPasted) onPasted(img, file);
       };
       reader.readAsDataURL(file);
     };
@@ -1497,11 +1544,23 @@ window.ipop = {
   // `status` is always reported so the caller can tell an expired token (401 — retry after a
   // refresh) from a genuinely absent file (404 — do not retry). status 0 means the request never
   // reached the server (offline, DNS, CORS), which is also worth one retry.
+  // A type a browser would run as a page or script when opened from a blob: URL. Exact matches only (lower-cased,
+  // parameters dropped): Office files such as application/vnd.openxmlformats-officedocument.* also contain "xml"
+  // and must keep their type for the Mail/Chat viewers.
+  scriptableType(type) {
+    const t = String(type || "").split(";")[0].trim().toLowerCase();
+    return ["text/html", "application/xhtml+xml", "image/svg+xml", "text/xml", "application/xml",
+      "text/javascript", "application/javascript", "application/ecmascript", "text/ecmascript"].includes(t);
+  },
+
   async authBlob2(url, token) {
     try {
       const res = await fetch(url, { headers: token ? { Authorization: "Bearer " + token } : {} });
       if (!res.ok) return { url: null, type: "", size: 0, status: res.status };
-      const blob = await res.blob();
+      let blob = await res.blob();
+      // A blob: URL runs at the app's origin (the server's CSP sandbox doesn't follow it). Anything that could run
+      // as a document (HTML, SVG, XML, script) is shown as plain text instead.
+      if (ipop.scriptableType(blob.type || res.headers.get("content-type"))) blob = new Blob([await blob.arrayBuffer()], { type: "text/plain" });
       return { url: URL.createObjectURL(blob), type: blob.type || res.headers.get("content-type") || "", size: blob.size, status: res.status };
     } catch {
       return { url: null, type: "", size: 0, status: 0 };
@@ -1669,36 +1728,6 @@ window.ipop = {
     }
   },
 
-  // ---- Legacy .xls preview -------------------------------------------------
-  // SheetJS is already loaded globally (index.html) and reads the old binary
-  // format that RadzenSpreadsheet cannot open.
-  async renderXls(hostId, blobUrl) {
-    const host = document.getElementById(hostId);
-    if (!host || !blobUrl) return "no-host";
-    try {
-      if (!window.XLSX) return "no-lib";
-      const buf = await (await fetch(blobUrl)).arrayBuffer();
-      const wb = XLSX.read(new Uint8Array(buf), { type: "array" });
-      const draw = name => {
-        host.querySelector(".xls-sheet").innerHTML = XLSX.utils.sheet_to_html(wb.Sheets[name], { editable: false });
-        host.querySelectorAll(".xls-sheet table").forEach(t => { t.style.width = "100%"; t.style.borderCollapse = "collapse"; t.style.fontSize = "12px"; });
-        host.querySelectorAll(".xls-sheet td, .xls-sheet th").forEach(c => { c.style.border = "1px solid var(--line-soft)"; c.style.padding = "6px 8px"; });
-      };
-      const tabs = wb.SheetNames.map(n => `<button class="xls-tab" data-sheet="${n}">${n}</button>`).join("");
-      host.innerHTML = `<div class="xls-tabs">${tabs}</div><div class="xls-sheet"></div>`;
-      const buttons = Array.from(host.querySelectorAll(".xls-tab"));
-      buttons.forEach(b => b.addEventListener("click", () => {
-        buttons.forEach(x => x.classList.toggle("on", x === b));
-        draw(b.dataset.sheet);
-      }));
-      if (buttons[0]) buttons[0].classList.add("on");
-      draw(wb.SheetNames[0]);
-      return "ok";
-    } catch (e) {
-      return "error:" + (e && e.message ? e.message : "unknown");
-    }
-  },
-
   // Print whatever the viewer currently shows.
   printFrame(id) {
     const f = document.getElementById(id);
@@ -1719,6 +1748,7 @@ window.ipop = {
       else if (e.key === "+" || e.key === "=") name = "ZoomIn";
       else if (e.key === "-" || e.key === "_") name = "ZoomOut";
       else if (e.key === "0") name = "ZoomReset";
+      else if (e.key === "1") name = "ZoomActual";
       if (!name) return;
       e.preventDefault();
       dotNet.invokeMethodAsync("OnViewerKey", name);
@@ -1877,16 +1907,17 @@ window.ipop = {
         return;
       }
       // @person mention → open their profile.
-      const u = e.target.closest('.mention[data-nik]');
+      // data-userid is the key (item 237); data-nik only exists on spans an older build rendered.
+      const u = e.target.closest('.mention[data-userid], .mention[data-nik]');
       if (u) {
-        const nik = u.getAttribute('data-nik');
-        if (nik) { e.preventDefault(); e.stopPropagation(); dotNet.invokeMethodAsync('OnMentionUserClick', nik); }
+        const key = u.getAttribute('data-userid') || u.getAttribute('data-nik');
+        if (key) { e.preventDefault(); e.stopPropagation(); dotNet.invokeMethodAsync('OnMentionUserClick', key); }
       }
     };
     // Keyboard: Enter/Space on a focused @person mention behaves like a click.
     const k = (e) => {
       if (e.key !== 'Enter' && e.key !== ' ') return;
-      const u = e.target.closest && e.target.closest('.mention[data-nik]');
+      const u = e.target.closest && e.target.closest('.mention[data-userid], .mention[data-nik]');
       if (u) { e.preventDefault(); u.click(); }
     };
     container.addEventListener('click', h);
@@ -2091,10 +2122,14 @@ window.ipop = {
   _audioLimitTimer: null,
 
   async startAudioRecord(dotNet) {
+    // A later start or a cancel makes this one stale: its microphone is closed as soon as the browser hands it over.
+    const mine = this._audioStart = (this._audioStart || 0) + 1;
     try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      if (mine !== this._audioStart) { stream.getTracks().forEach(t => t.stop()); return false; }
       this._audioDotNet = dotNet;
       this._audioChunks = [];
-      this._audioStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      this._audioStream = stream;
       this._mediaRecorder = new MediaRecorder(this._audioStream);
       this._mediaRecorder.ondataavailable = e => {
         if (e.data && e.data.size > 0) this._audioChunks.push(e.data);
@@ -2105,6 +2140,9 @@ window.ipop = {
       return true;
     } catch (e) {
       console.warn("Audio record permission error:", e);
+      // The microphone may already have been handed over (the recorder failed after it): switch it off. A stale start has
+      // nothing of its own to close, and cancelling for it would drop the newer one.
+      if (mine === this._audioStart) this.cancelAudioRecord();
       return false;
     }
   },
@@ -2143,6 +2181,7 @@ window.ipop = {
   },
 
   cancelAudioRecord() {
+    this._audioStart = (this._audioStart || 0) + 1;
     clearTimeout(this._audioLimitTimer);
     this._audioLimitTimer = null;
     if (this._mediaRecorder && this._mediaRecorder.state !== "inactive") {
@@ -2197,7 +2236,9 @@ window.ipop = {
       const st = { ed, dotNet, range: null, lastState: "", lastValue: "", changeT: 0, stateT: 0 };
       this._eds[id] = st;
       // #14: pasted screenshots show a placeholder, then fade in (size/format still checked on change).
-      ipop.rteBindImagePaste(ed.editor, () => { try { ed.synchronizeValues(); ed.e.fire("change"); } catch { } });
+      ipop.rteBindImagePaste(ed.editor, () => { try { ed.synchronizeValues(); ed.e.fire("change"); } catch { } },
+        // Inline stays the default; the person may turn the screenshot into an attachment instead.
+        (img, file) => window.ipopMailAttach && ipopMailAttach.pasteChoice(img, file, () => { try { ed.synchronizeValues(); ed.e.fire("change"); } catch { } }));
       // Stored images (drafts, reply/forward quotes) show through blob: URLs in this tab only;
       // every value read from the editor carries the /api/attachments/{id} src again.
       ed.e.on("afterGetValueFromEditor", d => { if (d && typeof d.value === "string") d.value = ipop.mailImages.restoreSrc(d.value); });
@@ -2634,6 +2675,7 @@ ipop.isStandalone = () => matchMedia("(display-mode: standalone)").matches || ma
 /** Go to a page asked for from outside (toast click, Notifier link); a locked tab passes it to the active one. */
 ipop.openFromOutside = url => {
   if (!url) return;
+  url = ipopOpenTarget(url);
   if (window.ipopSession?.isLocked()) { ipopSession.forwardOpen(url); return; }
   if (window.ipopSession?.openHere) { ipopSession.openHere(url); return; }
   try { Blazor.navigateTo(url); } catch { location.href = url; }
@@ -2674,6 +2716,9 @@ if ("serviceWorker" in navigator) {
 
 // Installed app (manifest launch_handler "focus-existing"): a web+ipop: link or Notifier click focuses
 // this window and hands the target here instead of opening a second app window.
+// Closing or reloading the tab: a microphone still recording is released before the page goes.
+window.addEventListener("pagehide", () => window.ipop.cancelAudioRecord());
+
 if ("launchQueue" in window && ipop.isStandalone()) {
   window.launchQueue.setConsumer(p => {
     const to = p?.targetURL && window.ipopTargetFromLaunch ? ipopTargetFromLaunch(p.targetURL) : null;

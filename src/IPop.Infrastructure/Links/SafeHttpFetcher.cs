@@ -13,7 +13,7 @@ public sealed class SystemDnsResolver : IDnsResolver
     public Task<IPAddress[]> ResolveAsync(string host, CancellationToken ct) => Dns.GetHostAddressesAsync(host, ct);
 }
 
-/// Outcome codes are coarse on purpose: callers log them with the host, never the full URL.
+/// Outcome codes are coarse on purpose: callers log them alone, never the URL or its host.
 public enum FetchOutcome { Ok, BadUrl, Blocked, DnsFailed, HttpError, WrongType, TooLarge, TooManyRedirects, Timeout, Failed }
 
 public sealed record FetchResult(FetchOutcome Outcome, Uri? FinalUri = null, string? MediaType = null, string? Charset = null, byte[]? Body = null, bool Truncated = false)

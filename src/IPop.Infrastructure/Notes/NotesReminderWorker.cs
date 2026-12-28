@@ -30,7 +30,7 @@ public sealed class NotesReminderWorker(IServiceScopeFactory scopes, ILogger<Not
                     var gateway = scope.ServiceProvider.GetService<INotificationGatewayService>();
                     if (gateway is null) continue;
                     var sent = await NotesTrashWorker.RunWithAdvisoryLockAsync(db, "ipop-notes-reminder-worker",
-                        () => RunOnceAsync(db, new NoteService(db), gateway, DateTime.UtcNow, log, stoppingToken), 0, stoppingToken);
+                        () => RunOnceAsync(db, new NoteService(db, scope.ServiceProvider.GetService<ILogger<NoteService>>()), gateway, DateTime.UtcNow, log, stoppingToken), 0, stoppingToken);
                     if (sent > 0) log.LogInformation("Notes reminders: sent {Count}", sent);
                 }
                 catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested) { break; }
@@ -112,6 +112,7 @@ public sealed class NotesReminderWorker(IServiceScopeFactory scopes, ILogger<Not
                         title: dueToday ? "To-do due today" : "To-do due tomorrow",
                         message: $"“{r.Text}” in {title}", target: new NotificationTarget(UserId: user.Id), priority: "normal",
                         targetUrl: $"/notes/{r.PageId}", ct: ct);
+                    await notes.RecheckNotificationsAsync(r.PageId, [user.Id], null, ct);
                     sent++;
                     if (dueToday) left++;
                 }

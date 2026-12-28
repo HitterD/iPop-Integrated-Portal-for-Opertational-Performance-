@@ -134,7 +134,7 @@
     {
         roomNames = ChatSvc.GroupRooms.Concat(ChatSvc.DirectRooms)
             .ToDictionary(r => r.Id, r => r.Type == "dm"
-                ? (r.RecipientName ?? r.RecipientNik ?? "Direct message")
+                ? (r.RecipientName ?? "Direct message")
                 : (r.Name ?? "Group"));
     }
 
@@ -146,7 +146,6 @@
         {
             await ChatSvc.LoadRoomsAsync();
             BuildRoomNames();
-            var myNik = Auth.Me?.Nik;
 
             try
             {
@@ -172,8 +171,7 @@
                     var page = await Auth.GetAsync<PagedResult<MessageDto>>($"/api/chat/rooms/{r.Id}/messages?page=1&pageSize=50");
                     var hits = (page?.Items ?? (IReadOnlyList<MessageDto>)[])
                         .Where(m => !m.IsDeleted && m.Type != "system" &&
-                                    (m.MentionsAll ||
-                                     (myNik != null && m.MentionedNiks.Contains(myNik, StringComparer.OrdinalIgnoreCase))))
+                                    ChatIdentity.MentionsMe(m, Auth.Me))
                         .OrderByDescending(m => m.CreatedAt)
                         .ToList();
                     return new RoomMentions { RoomId = r.Id, Items = hits };
@@ -200,7 +198,7 @@
     private static string Snippet(string? content)
     {
         if (string.IsNullOrWhiteSpace(content)) return "(attachment)";
-        var text = content.StartsWith("[forwarded]") ? content["[forwarded]".Length..].TrimStart() : content;
+        var text = content.StartsWith("[forwarded]", StringComparison.Ordinal) ? content["[forwarded]".Length..].TrimStart() : content;
         return text.Length <= 160 ? text : text[..160] + "…";
     }
 

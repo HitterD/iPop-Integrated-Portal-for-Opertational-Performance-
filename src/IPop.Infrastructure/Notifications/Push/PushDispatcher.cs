@@ -3,6 +3,8 @@ using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using IPop.Application.Calls;
+using IPop.Application.Notifications;
+using IPop.Application.Notifier;
 using IPop.Core.Entities;
 using IPop.Core.Presence;
 using IPop.Infrastructure.Persistence;
@@ -26,17 +28,23 @@ public sealed record PushPayload(
     string? JobId = null,
     string? Acct = null,
     string? Sender = null,
-    Guid? SenderId = null);
+    Guid? SenderId = null,
+    Guid? MessageId = null,
+    /// PushSessions.Report / Require: the service worker looks for an open iPop tab first.
+    string? TabCheck = null,
+    /// NotificationEffects.SoundOf: "none" = the toast shows without sound or vibration. Null = as always.
+    string? Sound = null);
 
 /// Web Push from the durable outbox. A <see cref="PushJob"/> is expanded once into one
 /// <see cref="PushDelivery"/> per browser; each delivery is sent and retried on its own, and the
 /// toast is rebuilt from current data on every attempt so a retry never shows something the
 /// user may no longer see (left room, muted, preview off, call already answered). Runs in
 /// <see cref="PushWorker"/>, never on a request.
-public sealed class PushDispatcher(IPopDbContext db, IWebPushTransport transport, IDataProtectionProvider dataProtection,
+public sealed partial class PushDispatcher(IPopDbContext db, IWebPushTransport transport, IDataProtectionProvider dataProtection,
     ILogger<PushDispatcher> log, IDesktopToastSink? desktop = null, INativePushTransport? native = null,
-    IPop.Application.Realtime.IRealtime? realtime = null)
+    IPop.Application.Realtime.IRealtime? realtime = null, NotificationOptions? options = null)
 {
+    private readonly NotificationOptions opts = options ?? NotificationOptions.Default;
     private bool NativeOn => native is { IsConfigured: true };
     private bool AnyOn => transport.IsConfigured || NativeOn;
     internal static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web)
@@ -118,9 +126,10 @@ public sealed class PushDispatcher(IPopDbContext db, IWebPushTransport transport
     {
         // iPop Notifier (desktop app): chat messages have no gateway notification, so their toast goes to the app here,
         // with the same mute/block/quiet-hours audience as the browser toast. Independent of Web Push being configured.
-        var desktopUsers = await DesktopUsersAsync(job, now, ct);
+        var desktopPcs = await DesktopUsersAsync(job, now, ct);
         if (job.Kind == "chat") await ChatHistoryAsync(job, ct);
         if (job.Kind == "call") await MissedCallHistoryAsync(job, ct);
+        if (job.Kind == "close") { await ExpandCloseAsync(job, now, ct); return; }
         if (!AnyOn)
         {
             job.LastError = "push-disabled";
@@ -132,13 +141,15 @@ public sealed class PushDispatcher(IPopDbContext db, IWebPushTransport transport
         var audience = await AudienceAsync(job, null, now, ct);
         if (audience is null || audience.Users.Count == 0 || audience.ExpiresAt <= now) return;
         var subs = await db.PushSubscriptions.AsNoTracking().Where(s => audience.Users.Contains(s.UserId))
-            .Select(s => new { s.Id, s.UserId, s.Endpoint, s.Label }).ToListAsync(ct);
+            .Select(s => new { s.Id, s.UserId, s.Endpoint, s.Label, s.ClientIp, s.SessionFamilyId, s.LastSeenAt }).ToListAsync(ct);
+        var live = await PushSessions.LiveAsync(db, subs.ConvertAll(s => new PushSessions.Device(s.Id, s.UserId, s.Endpoint, s.SessionFamilyId, s.LastSeenAt)), now, ct);
+        subs.RemoveAll(s => !live.ContainsKey(s.Id));   // before nativeUsers: a signed-out app must not silence the phone's browser
         var nativeUsers = subs.Where(s => NativePush.IsNative(s.Endpoint)).Select(s => s.UserId).ToHashSet();
         foreach (var s in subs)
         {
             if (!Deliverable(s.Endpoint)) continue;
-            // The app shows this on the user's Windows PC already; a browser toast there would be the same thing twice.
-            if (desktopUsers.Contains(s.UserId) && IsWindowsBrowser(s.Label)) continue;
+            // The app shows this on the user's Windows PC already; a browser toast on that same PC would be the same thing twice.
+            if (desktopPcs.TryGetValue(s.UserId, out var pcs) && NotifierPresence.CoversBrowser(s.Label, s.ClientIp, pcs)) continue;
             // The native Android app owns this user's phone notifications; the phone browser would duplicate them
             // and open the browser on tap.
             if (nativeUsers.Contains(s.UserId) && IsAndroidBrowser(s.Endpoint, s.Label)) continue;
@@ -146,9 +157,11 @@ public sealed class PushDispatcher(IPopDbContext db, IWebPushTransport transport
         }
     }
 
-    /// Users with the desktop app online. For chat jobs they also get the toast through <see cref="IDesktopToastSink"/>;
-    /// for gateway notifications the app already receives them over the notification hub.
-    private async Task<HashSet<Guid>> DesktopUsersAsync(PushJob job, DateTime now, CancellationToken ct)
+    /// Users with the desktop app online, with their PCs. For chat jobs they also get the toast through
+    /// <see cref="IDesktopToastSink"/>; for gateway notifications the app already receives them over the notification hub.
+    /// Web Push skips only the browsers on those same PCs (<see cref="NotifierPresence"/>); a Notifier that stopped
+    /// heartbeating (<see cref="NotifierDevice.OnlineWindow"/>) or was never installed leaves the normal push untouched.
+    private async Task<Dictionary<Guid, List<NotifierPc>>> DesktopUsersAsync(PushJob job, DateTime now, CancellationToken ct)
     {
         if (job.Kind is not ("chat" or "notif")) return [];
         var audience = await AudienceAsync(job, null, now, ct);
@@ -156,18 +169,19 @@ public sealed class PushDispatcher(IPopDbContext db, IWebPushTransport transport
         var since = now - NotifierDevice.OnlineWindow;
         var users = audience.Users;
         var online = (await db.NotifierDevices.AsNoTracking().Where(d => users.Contains(d.UserId) && d.LastSeenAt >= since)
-            .Select(d => d.UserId).Distinct().ToListAsync(ct)).ToHashSet();
+            .Select(d => new { d.UserId, d.RemoteIp, d.LocalIps }).ToListAsync(ct))
+            .GroupBy(d => d.UserId).ToDictionary(g => g.Key, g => g.Select(d => new NotifierPc(d.RemoteIp, d.LocalIps)).ToList());
         if (job.Kind == "chat" && desktop is not null)
-            foreach (var uid in online)
+            foreach (var uid in online.Keys)
                 if (audience.PayloadFor(uid) is { } payload)
                 {
-                    try { await desktop.SendAsync(uid, payload, ct); }
+                    try { await desktop.SendAsync(uid, HidePasscodes(payload), ct); }
                     catch (Exception ex) { log.LogWarning("Desktop toast for job {JobId} failed ({Error}).", job.Id, ex.GetType().Name); }
                 }
         return online;
     }
 
-    internal static bool IsWindowsBrowser(string? label) => label is not null && label.EndsWith("· Windows", StringComparison.Ordinal);
+    internal static bool IsWindowsBrowser(string? label) => NotifierPresence.IsWindowsBrowser(label);
     /// A browser (Web Push) on an Android phone. The native app's own row is never one, whatever its label says.
     internal static bool IsAndroidBrowser(string endpoint, string? label) =>
         !NativePush.IsNative(endpoint) && label is not null && label.EndsWith("· Android", StringComparison.Ordinal);
@@ -205,10 +219,12 @@ public sealed class PushDispatcher(IPopDbContext db, IWebPushTransport transport
 
         var users = plan.Select(p => p.UserId).Distinct().ToList();
         var subs = await db.PushSubscriptions.AsNoTracking().Where(s => users.Contains(s.UserId))
-            .Select(s => new { s.Id, s.UserId, s.Endpoint, s.Label }).ToListAsync(ct);
-        var nativeUsers = subs.Where(s => NativePush.IsNative(s.Endpoint)).Select(s => s.UserId).ToHashSet();
+            .Select(s => new { s.Id, s.UserId, s.Endpoint, s.Label, s.SessionFamilyId, s.LastSeenAt }).ToListAsync(ct);
+        var live = await PushSessions.LiveAsync(db, subs.ConvertAll(s => new PushSessions.Device(s.Id, s.UserId, s.Endpoint, s.SessionFamilyId, s.LastSeenAt)), now, ct);
+        // A "close" still goes everywhere: it only takes a ringing toast away.
+        var nativeUsers = subs.Where(s => NativePush.IsNative(s.Endpoint) && live.ContainsKey(s.Id)).Select(s => s.UserId).ToHashSet();
         foreach (var p in plan)
-        foreach (var s in subs.Where(s => s.UserId == p.UserId && Deliverable(s.Endpoint)
+        foreach (var s in subs.Where(s => s.UserId == p.UserId && Deliverable(s.Endpoint) && (p.Kind == "close" || live.ContainsKey(s.Id))
                      && !(nativeUsers.Contains(s.UserId) && IsAndroidBrowser(s.Endpoint, s.Label))))
             db.PushDeliveries.Add(NewDelivery(job, s.Id, s.UserId, s.Endpoint, p.Kind, p.Key, p.Expires, now));
     }
@@ -240,6 +256,7 @@ public sealed class PushDispatcher(IPopDbContext db, IWebPushTransport transport
         var rows = await db.PushDeliveries.Include(d => d.Job).Where(d => claimedIds.Contains(d.Id)).ToListAsync(ct);
         var subIds = rows.Select(r => r.SubscriptionId).Distinct().ToList();
         var subs = await db.PushSubscriptions.Where(s => subIds.Contains(s.Id)).ToDictionaryAsync(s => s.Id, ct);
+        var live = await PushSessions.LiveAsync(db, subs.Values.Select(PushSessions.Device.Of).ToList(), now, ct);
         var gone = new HashSet<Guid>();
 
         foreach (var group in rows.GroupBy(r => r.JobId))
@@ -259,12 +276,14 @@ public sealed class PushDispatcher(IPopDbContext db, IWebPushTransport transport
                 if (!subs.TryGetValue(row.SubscriptionId, out var sub) || gone.Contains(sub.Id)) { Finish(row, Status.Suppressed, "unsubscribed"); continue; }
                 // The browser now belongs to someone else (re-subscribed after an account switch).
                 if (sub.UserId != row.UserId) { Finish(row, Status.Suppressed, "rebound"); continue; }
+                // Locked, signed out or the tab closed since this was queued. A "close" only takes a toast away, so it still goes.
+                if (!live.TryGetValue(sub.Id, out var tabCheck) && row.Kind != "close") { Finish(row, Status.Suppressed, "signed-out"); continue; }
 
                 var payload = job.Kind == "call" ? CallPayload(call, row, now) : audience?.PayloadFor(row.UserId);
                 if (payload is null) { Finish(row, Status.Suppressed, job.Kind == "call" ? "stale-call" : "not-authorized"); continue; }
-                payload = payload with
+                payload = HidePasscodes(payload) with
                 {
-                    ApiBase = sub.ApiBase, DeliveryId = row.Id.ToString("N"), JobId = job.Id.ToString("N"), Acct = AcctOf(sub.UserId),
+                    ApiBase = sub.ApiBase, DeliveryId = row.Id.ToString("N"), JobId = job.Id.ToString("N"), Acct = AcctOf(sub.UserId), TabCheck = tabCheck,
                 };
                 var urgent = job.Kind == "call" || job.Kind == "test" || (audience?.Urgent ?? false);
                 var ttl = row.ExpiresAt - now;
@@ -272,7 +291,9 @@ public sealed class PushDispatcher(IPopDbContext db, IWebPushTransport transport
                     ? (native is { IsConfigured: true } n
                         ? await n.SendAsync(sub, payload, ttl, urgent, ct)
                         : new PushSendOutcome(PushSendResult.Rejected, "native-disabled"))
-                    : await transport.SendAsync(sub, JsonSerializer.Serialize(payload, Json), ttl, urgent, TopicOf(payload.Tag), ct);
+                    : await transport.SendAsync(sub, JsonSerializer.Serialize(payload, Json), ttl, urgent,
+                        // A close for one message must not replace a newer message of that chat still waiting at the push service.
+                        payload is { Kind: "close", MessageId: not null } ? null : TopicOf(payload.Tag), ct);
                 Apply(row, outcome, now);
                 if (row.Status == Status.Gone) gone.Add(sub.Id);
                 // Final failures used to vanish into debug logs; a toast nobody got must be visible.
@@ -343,9 +364,67 @@ public sealed class PushDispatcher(IPopDbContext db, IWebPushTransport transport
     {
         "chat" => ChatAudienceAsync(job, only, now, ct),
         "notif" => NotifAudienceAsync(job, only, now, ct),
+        "close" => Task.FromResult<Audience?>(CloseAudience(job, only)),
         "test" => Task.FromResult<Audience?>(TestAudience(job, only)),
+        DigestKind => DigestAudienceAsync(job, only, now, ct),
         _ => Task.FromResult<Audience?>(null),
     };
+
+    /// Takes a toast away (NotificationCleanup.StageClose): RefId = what it was about, Title = its tag, EventType "message" = only
+    /// while the toast still shows that message.
+    private static Audience CloseAudience(PushJob job, IReadOnlyCollection<Guid>? only)
+    {
+        var users = Restrict(ParseIds(job.UserIds), only);
+        return new Audience("close", users,
+            uid => users.Contains(uid) ? new PushPayload("close", "", "", null, job.Title ?? "", MessageId: job.EventType == "message" ? job.RefId : null) : null,
+            false, job.CreatedAt + TimeSpan.FromHours(12));
+    }
+
+    /// Only browsers and phones that were sent such a toast: a push that shows nothing is not free on the web.
+    private async Task ExpandCloseAsync(PushJob job, DateTime now, CancellationToken ct)
+    {
+        var users = ParseIds(job.UserIds);
+        var tag = job.Title ?? "";
+        var room = tag.StartsWith("chat:") && Guid.TryParse(tag.AsSpan(5), out var r) ? r : (Guid?)null;
+        await CloseOnDesktopAsync(job, users, room, now, ct);
+        if (!AnyOn) return;
+
+        var since = now - NotificationCleanup.ToastLife;
+        var shown = db.PushDeliveries.AsNoTracking().Where(d => users.Contains(d.UserId) && d.CreatedAt >= since && d.Status == Status.Accepted);
+        var mention = $"chat-mention-{job.RefId:N}";
+        shown = room is null ? shown.Where(d => d.Job.RefId == job.RefId && d.Kind != "close")
+            : job.EventType == "message" ? shown.Where(d => d.Job.RefId == job.RefId && d.Kind != "close"
+                || d.Job.Kind == "notif" && db.NotificationRequests.Any(q => q.Id == d.Job.RefId && q.IdempotencyKey.StartsWith(mention)))
+            : shown.Where(d => d.Kind == "chat");
+        var ids = await shown.Select(d => d.SubscriptionId).Distinct().ToListAsync(ct);
+        foreach (var s in await db.PushSubscriptions.AsNoTracking().Where(s => ids.Contains(s.Id)).Select(s => new { s.Id, s.UserId, s.Endpoint }).ToListAsync(ct))
+            if (Deliverable(s.Endpoint) && users.Contains(s.UserId))
+                db.PushDeliveries.Add(NewDelivery(job, s.Id, s.UserId, s.Endpoint, "close", null, job.CreatedAt + TimeSpan.FromHours(12), now));
+    }
+
+    /// The bell everywhere, and the Notifier's popup and toast of that chat. The Notifier can only close a whole chat, so an old
+    /// message does not take a newer one's toast along. Never fails the push part.
+    private async Task CloseOnDesktopAsync(PushJob job, List<Guid> users, Guid? room, DateTime now, CancellationToken ct)
+    {
+        try
+        {
+            if (realtime is not null)
+                await realtime.ToUsersAsync(await db.Users.AsNoTracking().Where(u => users.Contains(u.Id)).Select(u => u.Nik).ToListAsync(ct),
+                    IPop.Application.Realtime.RealtimeEvents.NotificationsChanged, ct: ct);
+            if (desktop is null || room is not { } roomId) return;
+            if (job.EventType == "message")
+            {
+                var at = await db.ChatMessages.AsNoTracking().Where(m => m.Id == job.RefId).Select(m => m.CreatedAt).FirstOrDefaultAsync(ct);
+                if (now - at > TimeSpan.FromMinutes(10)
+                    && await db.ChatMessages.AsNoTracking().AnyAsync(m => m.RoomId == roomId && m.CreatedAt > at && !m.IsDeleted && m.Type != "system", ct)) return;
+            }
+            var online = now - NotifierDevice.OnlineWindow;
+            foreach (var user in await db.NotifierDevices.AsNoTracking().Where(d => users.Contains(d.UserId) && d.LastSeenAt >= online).Select(d => d.UserId).Distinct().ToListAsync(ct))
+                await desktop.ChatReadAsync(user, roomId, ct);
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
+        catch (Exception ex) { log.LogWarning("Closing toasts for job {JobId} on the Notifier failed ({Error}).", job.Id, ex.GetType().Name); }
+    }
 
     private static Audience TestAudience(PushJob job, IReadOnlyCollection<Guid>? only)
     {
@@ -385,14 +464,14 @@ public sealed class PushDispatcher(IPopDbContext db, IWebPushTransport transport
         var mentioned = await db.ChatMentions.AsNoTracking()
             .Where(m => m.MessageId == msg.Id && !m.SuppressNotification)
             .Select(m => m.UserId).ToListAsync(ct);
-        var silenced = await SilencedAsync(db, members, "chat.message", "normal", now, ct);
+        var silenced = (await ChatQuietAsync(members, msg.SenderId, msg.RoomType, now, ct)).Keys;
 
         // Emergency broadcasts ignore room mutes, quiet hours and muted types.
         var recipients = (emergency
             ? members.Except(blockers)
             : members.Except(silencedRoom).Except(blockers).Except(mentioned).Except(silenced)).ToHashSet();
 
-        var previewOff = emergency ? [] : await PreviewOffAsync(recipients, ct);
+        var previewOff = emergency ? [] : await NotificationQuiet.HidesContentAsync(db, recipients, isChat: true, opts, ct);
         var title = emergency ? $"🚨 EMERGENCY · {msg.RoomName ?? msg.SenderName}"
             : msg.RoomType == "group" ? $"{msg.SenderName} · {msg.RoomName ?? "Group"}" : msg.SenderName;
         var preview = msg.Type == "sticker" ? "🎨 Sticker" : ChatPreview(msg.Content, msg.Files);
@@ -402,7 +481,7 @@ public sealed class PushDispatcher(IPopDbContext db, IWebPushTransport transport
         return new Audience("chat", recipients.ToList(),
             uid => recipients.Contains(uid)
                 ? new PushPayload("chat", title, previewOff.Contains(uid) ? "New message" : preview, url, tag, RequireInteraction: emergency,
-                    SenderId: msg.SenderId)
+                    SenderId: msg.SenderId, MessageId: msg.Id)
                 : null,
             emergency, msg.CreatedAt + TimeSpan.FromHours(emergency ? 1 : 12));
     }
@@ -460,7 +539,8 @@ public sealed class PushDispatcher(IPopDbContext db, IWebPushTransport transport
             var name = isGroup ? (string.IsNullOrWhiteSpace(msg.RoomName) ? "Group" : msg.RoomName!) : msg.SenderName;
             var body = isGroup ? $"{msg.SenderName}: {preview}" : preview;
             var changed = await IPop.Infrastructure.Notifications.ChatHistoryNotifications.UpsertAsync(db, msg.RoomId, msg.SenderId, name, body,
-                recipients, msg.CreatedAt, ct);
+                recipients, msg.CreatedAt, ct, await ChatQuietAsync(recipients, msg.SenderId, msg.RoomType, now, ct), log);
+            await ChatNotificationCleanup.RecheckAsync(db, msg.Id, changed, ct);
             IPop.Infrastructure.Notifications.ChatHistoryNotifications.DetachRows(db);
             if (changed.Count > 0 && realtime is not null)
             {
@@ -481,8 +561,8 @@ public sealed class PushDispatcher(IPopDbContext db, IWebPushTransport transport
     private async Task<Audience?> NotifAudienceAsync(PushJob job, IReadOnlyCollection<Guid>? only, DateTime now, CancellationToken ct)
     {
         var req = await db.NotificationRequests.AsNoTracking().Where(r => r.Id == job.RefId)
-            .Select(r => new { r.Id, r.Title, r.Body, r.TargetUrl, r.EventType, r.Priority }).FirstOrDefaultAsync(ct);
-        if (req is null) return null;
+            .Select(r => new { r.Id, r.Title, r.Body, r.TargetUrl, r.EventType, r.Priority, r.TagMask, r.ActorUserId }).FirstOrDefaultAsync(ct);
+        if (req is null || NotificationCleanup.IsDeletedText(req.Body)) return null;   // deleted while this waited
         var eventType = job.EventType ?? req.EventType;
         var priority = job.Priority ?? req.Priority;
         var isChat = NotificationGatewayService.ClassifyEventType(eventType) == "chat";
@@ -490,6 +570,10 @@ public sealed class PushDispatcher(IPopDbContext db, IWebPushTransport transport
 
         var candidates = Restrict(ParseIds(job.UserIds), only);
         var users = await db.Users.AsNoTracking().Where(u => candidates.Contains(u.Id) && u.IsActive).Select(u => u.Id).ToListAsync(ct);
+        // No copy in the inbox any more (deleted, or access to a private topic was taken away): no toast either.
+        var levels = await db.NotificationDeliveries.AsNoTracking()
+            .Where(d => d.RequestId == req.Id && users.Contains(d.UserId)).ToDictionaryAsync(d => d.UserId, d => d.Level, ct);
+        users = [.. levels.Keys];
         // Chat notifications share the room's tag so they replace that room's message toast.
         var roomId = isChat ? ChatRoomOf(req.TargetUrl) : null;
         if (roomId is { } rid)
@@ -497,17 +581,19 @@ public sealed class PushDispatcher(IPopDbContext db, IWebPushTransport transport
                 .Where(m => m.RoomId == rid && m.LeftAt == null && users.Contains(m.UserId)).Select(m => m.UserId).ToListAsync(ct);
         if (!emergency)
         {
-            var silenced = await SilencedAsync(db, users, eventType, priority, now, ct, req.TargetUrl);
-            users = users.Where(u => !silenced.Contains(u)).ToList();
+            var silenced = await NotificationQuiet.ReasonsAsync(db, users, new QuietFacts(eventType, req.TargetUrl, priority, req.TagMask, req.ActorUserId, levels.GetValueOrDefault, BusyMutes: true), opts, now, ct);
+            users = users.Where(u => !silenced.ContainsKey(u)).ToList();
         }
         var recipients = users.ToHashSet();
-        var previewOff = isChat && !emergency ? await PreviewOffAsync(recipients, ct) : [];
+        var previewOff = emergency ? [] : await NotificationQuiet.HidesContentAsync(db, recipients, isChat, opts, ct);
         var tag = roomId is { } r ? $"chat:{r}" : $"notif:{req.Id:N}";
         var title = job.Title ?? req.Title;
+        var hidden = NotificationHiddenText.Of(eventType, req.TargetUrl, title, req.Body);
         return new Audience(isChat ? "chat" : "notif", recipients.ToList(),
             uid => recipients.Contains(uid)
-                ? new PushPayload(isChat ? "chat" : "notif", title, previewOff.Contains(uid) ? "New message" : req.Body,
-                    req.TargetUrl ?? "/notifications", tag, RequireInteraction: emergency)
+                ? new PushPayload(isChat ? "chat" : "notif", previewOff.Contains(uid) ? hidden.Title : title, previewOff.Contains(uid) ? hidden.Body : req.Body,
+                    req.TargetUrl ?? "/notifications", tag, RequireInteraction: emergency, MessageId: isChat ? JumpOf(req.TargetUrl) : null,
+                    Sound: NotificationEffects.SoundOf(req.TagMask, levels.GetValueOrDefault(uid)))
                 : null,
             priority == "high", job.CreatedAt + TimeSpan.FromHours(emergency ? 1 : 24));
     }
@@ -515,12 +601,23 @@ public sealed class PushDispatcher(IPopDbContext db, IWebPushTransport transport
     /// One line for the toast body: mention markup flattened, cards/attachments named.
     internal static string ChatPreview(string content, int attachments)
     {
-        if (content.StartsWith("[poll]")) return "📊 Poll";
+        if (IPop.Application.Chat.PollVotes.IsPollLike(content)) return "📊 Poll";
         if (content.StartsWith("[note]")) return "📝 Shared a note";
-        var text = IPop.Application.Chat.Mentions.MentionPlainText.Project(content, 120).Trim();
+        // Hide meeting links before the cut: no part of a passcode may be left at the end.
+        var text = MeetingLinkMask.Hide(IPop.Application.Chat.Mentions.MentionPlainText.Project(content));
+        text = (text.Length > 120 ? text[..120] : text).Trim();
         if (text.Length > 0) return text;
         return attachments switch { 0 => "New message", 1 => "📎 Attachment", _ => $"📎 {attachments} attachments" };
     }
+
+    /// Last step before Web Push, FCM and the Notifier: no meeting passcode in the text or the link.
+    /// The stored notification still has it for the invitee inside iPop.
+    private static PushPayload HidePasscodes(PushPayload p) =>
+        p with { Title = PasscodeMask.Title(p.Title), Body = PasscodeMask.Body(p.Body), Url = PasscodeMask.Url(p.Url) };
+
+    /// The message a mention links to (/chat/{room}?jump={message}).
+    private static Guid? JumpOf(string? url) =>
+        url?.IndexOf("?jump=", StringComparison.Ordinal) is > 0 and var i && Guid.TryParse(url.AsSpan(i + 6), out var id) ? id : null;
 
     internal static Guid? ChatRoomOf(string? url) =>
         url is not null && url.StartsWith("/chat/") && url.Length >= 42 && Guid.TryParse(url.AsSpan(6, 36), out var id) ? id : null;
@@ -594,59 +691,6 @@ public sealed class PushDispatcher(IPopDbContext db, IWebPushTransport transport
         }
         catch (System.Security.Cryptography.CryptographicException) { return null; }
     }
-
-    // ── Preferences ───────────────────────────────────────────────────────────
-
-    /// Users whose preferences silence this event now: a muted type, or quiet hours unless
-    /// the event is high priority and they let important ones through.
-    internal static async Task<HashSet<Guid>> SilencedAsync(IPopDbContext db, IReadOnlyCollection<Guid> userIds,
-        string eventType, string priority, DateTime now, CancellationToken ct, string? targetUrl = null)
-    {
-        var prefs = await db.NotificationPreferences.AsNoTracking()
-            .Where(p => userIds.Contains(p.UserId) && (p.QuietHoursEnabled || p.MutedTypes != ""))
-            .Select(p => new { Pref = p, p.User.TimeZoneId })
-            .ToListAsync(ct);
-        var silenced = prefs.Where(x => IsSilenced(x.Pref, x.TimeZoneId, eventType, priority, now, targetUrl))
-            .Select(x => x.Pref.UserId).ToHashSet();
-        silenced.UnionWith(await BusyAsync(db, userIds, now, ct));
-        return silenced;
-    }
-
-    /// Users whose Busy mutes alerts right now (online, and a timed Busy not yet over).
-    internal static async Task<List<Guid>> BusyAsync(IPopDbContext db, IReadOnlyCollection<Guid> userIds, DateTime now, CancellationToken ct)
-    {
-        var rows = await db.Users.AsNoTracking()
-            .Where(u => userIds.Contains(u.Id) && u.PresenceManualStatus == "busy")
-            .Select(u => new { u.Id, u.PresenceLastSeenAt, u.PresenceManualStatus, u.PresenceBusyUntilUtc })
-            .ToListAsync(ct);
-        return rows.Where(u => PresenceStatus.IsBusy(u.PresenceLastSeenAt, u.PresenceManualStatus, u.PresenceBusyUntilUtc, now))
-            .Select(u => u.Id).ToList();
-    }
-
-    internal static bool IsSilenced(NotificationPreference pref, string? timeZoneId, string eventType, string priority, DateTime now,
-        string? targetUrl = null)
-    {
-        if (!string.IsNullOrWhiteSpace(pref.MutedTypes))
-        {
-            var muted = pref.MutedTypes.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
-            if (IPop.Application.Notifications.NotificationCategory.IsMuted(muted, eventType, targetUrl,
-                    NotificationGatewayService.ClassifyEventType(eventType)))
-                return true;
-        }
-        if (pref.QuietHoursEnabled && !(priority == "high" && pref.AllowImportant))
-        {
-            TimeZoneInfo tz;
-            try { tz = TimeZoneInfo.FindSystemTimeZoneById(timeZoneId ?? "SE Asia Standard Time"); }
-            catch (TimeZoneNotFoundException) { tz = TimeZoneInfo.FindSystemTimeZoneById("SE Asia Standard Time"); }
-            if (NotificationGatewayService.IsInQuietHours(pref, now, tz)) return true;
-        }
-        return false;
-    }
-
-    private async Task<HashSet<Guid>> PreviewOffAsync(IReadOnlyCollection<Guid> userIds, CancellationToken ct) =>
-        (await db.NotificationPreferences.AsNoTracking()
-            .Where(p => userIds.Contains(p.UserId) && !p.PushShowPreview)
-            .Select(p => p.UserId).ToListAsync(ct)).ToHashSet();
 
     // ── Helpers ───────────────────────────────────────────────────────────────
 

@@ -53,11 +53,13 @@
     private bool chooseColleague;
     private async Task SelectColleague(MemberSearchRow? person)
     {
-        if (person is null) return;
+        // The chat link takes a user id (/api/chat/users/{key} accepts either), so no NIK leaves the picker.
+        if (person?.UserId is not { } id) return;
         chooseColleague = false;
-        await OnCondolencePerson.InvokeAsync(person.Nik);
+        await OnCondolencePerson.InvokeAsync(id);
     }
-    [Parameter] public EventCallback<string> OnCondolencePerson { get; set; }
+    /// The chosen colleague's user id.
+    [Parameter] public EventCallback<Guid> OnCondolencePerson { get; set; }
     [Parameter, EditorRequired] public NewsDetailDto Detail { get; set; } = default!;
     [Parameter] public NewsDiscussionDto? Discussion { get; set; }
     [Parameter] public string? DiscussionError { get; set; }

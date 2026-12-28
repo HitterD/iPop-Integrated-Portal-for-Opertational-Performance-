@@ -57,6 +57,7 @@ public class HallBookingTests
     public async Task During_a_booking_only_the_organizer_and_attendees_who_did_not_decline_may_enter()
     {
         using var t = new TestDb(); var org = t.AddUser("O1"); var guest = t.AddUser("G1"); var no = t.AddUser("N1"); var other = t.AddUser("X1");
+        SafeBookingTime.BookFromMidday(t, org.Id);
         var start = DateTime.UtcNow.AddMinutes(-10);
         var (_, id, _) = await MeetingEndpoints.ApplyCreateAsync(t.Db, org.Id, Req(start, 60, "SJA Hall · Kalosi", guest.Id, no.Id), default, nowUtc: start);
         var db = t.Verify();

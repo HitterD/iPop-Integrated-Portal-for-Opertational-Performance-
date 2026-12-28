@@ -37,8 +37,8 @@ public class CalendarKindTests
         var kinds = new List<string>();
         var cut = Picker(ctx, "", kinds: kinds);
         var tiles = cut.FindAll(".mkp-ktile");
-        Assert.Equal(["Event", "Voice call", "Meeting room", "In person"], tiles.Select(t => t.QuerySelector("b")!.TextContent.Trim()).ToArray());
-        Assert.Equal(["Just a time on the calendar", "Audio only, join from anywhere", "One of 5 rooms · video, share, record", "A place, no call link"],
+        Assert.Equal(["Event", "Group call", "Meeting room", "In person"], tiles.Select(t => t.QuerySelector("b")!.TextContent.Trim()).ToArray());
+        Assert.Equal(["Just a time on the calendar", "Audio only, join from anywhere", "Video, share, record", "A place, no call link"],
             tiles.Select(t => t.QuerySelector(".mkp-ks")!.TextContent.Trim()).ToArray());
         Assert.Equal(["k-event", "k-voice", "r-kalosi", "k-person"], tiles.Select(t => t.QuerySelector(".mk-kt")!.ClassList.Last()).ToArray());
         Assert.Equal("true", tiles[0].GetAttribute("aria-checked"));
@@ -134,16 +134,16 @@ public class CalendarKindTests
     {
         Assert.Equal(("room", "kalosi"), CalendarKinds.FromQuery("room", "kalosi"));
         Assert.Equal(("voice", (string?)null), CalendarKinds.FromQuery("voice", null));
-        Assert.Equal(((string?)null, (string?)null), CalendarKinds.FromQuery("room", "gayo"));
+        Assert.Equal(((string?)null, (string?)null), CalendarKinds.FromQuery("room", "bourbon"));
         Assert.Equal(((string?)null, (string?)null), CalendarKinds.FromQuery("weird", null));
         Assert.Equal(((string?)null, (string?)null), CalendarKinds.FromQuery(null, Guid.NewGuid().ToString()));
     }
 
     // ---------------------------------------------------------------- calendar items
 
-    private static Calendar.FeedItem Item(string source, string kind, string? meetingKind = null, string? roomKey = null, string? owner = null) =>
+    private static Calendar.FeedItem Item(string source, string kind, string? meetingKind = null, string? roomKey = null, Guid? owner = null) =>
         new("x", source, kind, "Weekly ICT", At(10), At(11), false, null, null, Guid.NewGuid(), Guid.NewGuid(), null, true, null, null,
-            OwnerNik: owner, MeetingKind: meetingKind, RoomKey: roomKey);
+            OwnerId: owner, MeetingKind: meetingKind, RoomKey: roomKey);
 
     [Fact]
     public void Meeting_items_are_coloured_by_kind_with_their_icon_and_other_items_are_unchanged()
@@ -157,32 +157,39 @@ public class CalendarKindTests
         Assert.Equal("", CalendarKinds.ItemClass(Item("personal", "event")));
         Assert.Null(CalendarKinds.ItemIcon(Item("personal", "event")));
         // Someone else's busy block keeps the person's colour.
-        Assert.Equal("", CalendarKinds.ItemClass(Item("other", "busy", "room", "kalosi", owner: "NIK1")));
+        Assert.Equal("", CalendarKinds.ItemClass(Item("other", "busy", "room", "kalosi", owner: Guid.NewGuid())));
         Assert.Equal("Kalosi", CalendarKinds.RoomLine(Item("meetings", "meeting", "room", "kalosi")));
         Assert.Null(CalendarKinds.RoomLine(Item("meetings", "meeting", "voice")));
     }
 
     [Fact]
-    public void Legend_lists_the_three_meeting_kinds_with_room_swatches()
+    public void Legend_lists_the_event_types_with_room_swatches_and_a_key()
     {
         using var ctx = Context(new Api());
-        var cut = ctx.Render<CalendarMeetingLegend>();
-        Assert.Equal("Meetings", cut.Find(".cal-lg-t").TextContent.Trim());
+        var cut = ctx.Render<CalendarMeetingLegend>(p => p.Add(c => c.Open, true));
+        // #109 S5: "Event types" (not "Meetings", which is also a source), Event first, plus a Key line (#206: inside a fold).
+        Assert.Equal("Event types", cut.Find(".cal-lg-t .cal-src-toggle").TextContent.Trim());
         var rows = cut.FindAll(".cal-lg-row");
-        Assert.Equal(3, rows.Count);
-        Assert.Contains("Meeting room", rows[0].TextContent);
-        Assert.Contains("Colour of the room", rows[0].TextContent);
-        Assert.Equal(["r-robusta", "r-arabika", "r-kalosi", "r-kapal-api", "r-toraja"], rows[0].QuerySelectorAll(".cal-lg-sws i").Select(i => i.ClassName).ToArray());
-        Assert.Contains("Voice call", rows[1].TextContent); Assert.Contains("Audio only", rows[1].TextContent);
-        Assert.Contains("k-voice", rows[1].ClassList);
-        Assert.Contains("In person", rows[2].TextContent); Assert.Contains("Place, no call link", rows[2].TextContent);
+        Assert.Equal(4, rows.Count);
+        Assert.Contains("Event", rows[0].TextContent); Assert.Contains("Just a time on the calendar", rows[0].TextContent);
+        Assert.Contains("k-event", rows[0].ClassList);
+        Assert.Contains("Meeting room", rows[1].TextContent);
+        Assert.Contains("Colour of the room", rows[1].TextContent);
+        Assert.Equal(["r-robusta", "r-arabika", "r-kalosi", "r-kapal-api", "r-toraja"], rows[1].QuerySelectorAll(".cal-lg-sws i").Select(i => i.ClassName).ToArray());
+        Assert.Contains("Group call", rows[2].TextContent); Assert.Contains("Audio only", rows[2].TextContent);
+        Assert.Contains("k-voice", rows[2].ClassList);
+        Assert.Contains("In person", rows[3].TextContent); Assert.Contains("Place, no call link", rows[3].TextContent);
+        var key = cut.Find(".cal-lg-key").TextContent;
+        Assert.Contains("Awaiting your reply", key); Assert.Contains("Tentative", key); Assert.Contains("Busy", key);
     }
 
     // ---------------------------------------------------------------- busy popover
 
     private static Calendar.FeedItem Busy(string visibility = "busy", string title = "Busy", string kind = "busy") =>
-        new("other:NIK1:1", "other", kind, title, At(11), At(12), false, null, "Jason Kristanto", null, null, null, false, null, null,
-            Visibility: visibility, OwnerNik: "NIK700001");
+        new($"other:{BusyOwner}:1", "other", kind, title, At(11), At(12), false, null, "Jason Kristanto", null, null, null, false, null, null,
+            Visibility: visibility, OwnerId: BusyOwner);
+
+    private static readonly Guid BusyOwner = Guid.Parse("7a9e0f5c-1d2b-4c3e-8f40-5a6b7c8d9e01");
 
     private static IRenderedComponent<CalendarBusyPopover> Pop(BunitContext ctx, Calendar.FeedItem item, List<string> log, bool asked = false) =>
         ctx.Render<CalendarBusyPopover>(p => p.Add(c => c.Item, item).Add(c => c.Name, "Jason Kristanto").Add(c => c.Department, "ICT")
@@ -203,8 +210,9 @@ public class CalendarKindTests
         Assert.Equal("Find another time", cut.Find(".cal-bp-find").TextContent.Trim());
         var chat = cut.Find("a.cal-bp-chat");
         Assert.Equal("Chat", chat.TextContent.Trim());
-        Assert.DoesNotContain("NIK700001", chat.GetAttribute("href"));
-        Assert.DoesNotContain("NIK700001", cut.Markup);
+        // The Chat link carries a per-tab token for the user id, never the id or a NIK itself.
+        Assert.DoesNotContain(BusyOwner.ToString(), chat.GetAttribute("href"));
+        Assert.StartsWith("/chat?p=p", chat.GetAttribute("href"));
         cut.Find(".cal-bp-ask").Click(); cut.Find(".cal-bp-find").Click(); cut.Find(".cal-bp-x").Click();
         Assert.Equal(["ask", "find", "close"], log);
 

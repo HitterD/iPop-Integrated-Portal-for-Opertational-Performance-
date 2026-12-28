@@ -14,6 +14,8 @@ public sealed class NoticeWindow : BridgedWindow
     public event Action<NoticeWindow, string, DateTime?>? Done;
     private readonly Func<object>? context;
     public event Action<NoticeWindow>? HeightChanged;
+    /// "Open inbox" on the summary pop-up.
+    public event Action? OpenInbox;
     public int WantedHeight { get; private set; }
 
     /// 1.4.0: every popup window opens at this one size, for every module (docs/mockups/notifier/aligned.html §1).
@@ -44,6 +46,32 @@ public sealed class NoticeWindow : BridgedWindow
 
     protected override void OnWindowStateChanged() => TopMost = !Maximized;
 
+    /// Chat cards (BIGIS #162): the card closes itself after this long unless hovered / replied to (0 = never).
+    public int AutoHideMs { get; private set; }
+    /// Opened by the person themselves (Notifications panel / Inbox / list), not by an incoming message: it shows the
+    /// last messages of the room whatever their read state and stays until they close it or act on it (never auto-hides,
+    /// never closes because the room was read, is not pushed aside by a newer chat).
+    public bool Manual { get; private set; }
+    public void SetAutoHide(int ms) => AutoHideMs = Manual ? 0 : ms;
+    /// An automatic card the person then opened by hand keeps staying: from now on it is a manual one.
+    public void MakeManual() { Manual = true; AutoHideMs = 0; }
+    /// The person is typing a reply here: a newer chat from another conversation waits behind "+N other chats".
+    public bool Replying { get; private set; }
+    /// An action from this window is being saved (<see cref="Writing"/>) or was saved (<see cref="Acted"/>): then the
+    /// window's own flow closes it, not the sync with what happened elsewhere.
+    public bool Writing => writes > 0;
+    public bool Acted { get; private set; }
+    private int writes;
+    /// "Open chat" / "Mark as read" on one of the "+N other chats": that conversation is dealt with (url = /chat/{room}).
+    public event Action<NoticeWindow, string>? ChatDropped;
+    private object[] others = [];
+    /// The other chats waiting behind this card, newest first (shown as "+N other chats").
+    public void SetOthers(IEnumerable<Notice> list)
+    {
+        others = list.Select(o => (object)new { url = o.TargetUrl, title = o.Title, body = o.Body, at = o.At, emergency = o.EventType == "chat.emergency" }).ToArray();
+        Send(new { type = "others", items = others });
+    }
+
     private int more;
     /// v1: "+N more waiting" on the newest card (kept until the page asks, so a fresh card shows it too).
     public void SetMore(int count)
@@ -56,6 +84,7 @@ public sealed class NoticeWindow : BridgedWindow
     public void Update(Notice next)
     {
         Notice = next;
+        Acted = false;
         Text = next.Title.Length > 80 ? next.Title[..80] + "…" : next.Title;
         OnReady();
     }
@@ -72,7 +101,11 @@ public sealed class NoticeWindow : BridgedWindow
         notice = Notice,
         me = Api.Session?.Name,
         nik = Api.Session?.Nik,
+        userId = Api.UserId,
         more,
+        autoHide = AutoHideMs,
+        manual = Manual,
+        others,
         pending = Pending is { } p ? new { index = p.Index, total = p.Total } : null,
     });
 
@@ -80,6 +113,9 @@ public sealed class NoticeWindow : BridgedWindow
     {
         switch (type)
         {
+            case "api" when msg is not null && !string.Equals(msg["method"]?.GetValue<string>() ?? "GET", "GET", StringComparison.OrdinalIgnoreCase):
+                _ = WriteAsync(msg);
+                break;
             case "size":
                 // Window style: one fixed size (only the message area scrolls). Stacked card: height follows the content.
                 if (Style != "stack") break;
@@ -95,6 +131,15 @@ public sealed class NoticeWindow : BridgedWindow
             case "focus":
                 Activate();
                 break;
+            case "openInbox":
+                OpenInbox?.Invoke();
+                break;
+            case "replying":
+                Replying = msg?["on"]?.GetValue<bool>() ?? false;
+                break;
+            case "dropChat":
+                if (msg?["url"]?.GetValue<string>() is { Length: > 0 } dropped) ChatDropped?.Invoke(this, dropped);
+                break;
             case "readFull": // "Read full message": the comfortable maximised view shows everything inline
                 if (Style == "stack") break;
                 if (WindowState != FormWindowState.Maximized) WindowState = FormWindowState.Maximized;
@@ -107,6 +152,16 @@ public sealed class NoticeWindow : BridgedWindow
                 base.HandleMessage(type, msg);
                 break;
         }
+    }
+
+    private async Task WriteAsync(JsonNode msg)
+    {
+        writes++;
+        object result;
+        try { result = await ApiBridge.CallAsync(Api, msg); }
+        finally { writes--; }
+        if (System.Text.Json.JsonSerializer.SerializeToNode(result)?["status"]?.GetValue<int>() is >= 200 and < 300) Acted = true;
+        if (!IsDisposed) Send(result);
     }
 
     /// Mail reply attachment: same upload as iPop's composer (/api/mail/attachments/upload), returns its id.

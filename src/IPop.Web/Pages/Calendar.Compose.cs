@@ -20,7 +20,7 @@ public partial class Calendar
     [SupplyParameterFromQuery(Name = "end")] public string? EndQuery { get; set; }
     [Inject] private MeetingDraftHandoff Handoff { get; set; } = default!;
 
-    private Guid? ChatRoomQuery => Guid.TryParse(RoomQuery, out var g) ? g : null;
+    internal Guid? ChatRoomQuery => Guid.TryParse(RoomQuery, out var g) ? g : null;
     [SupplyParameterFromQuery(Name = "start")] public string? StartQuery { get; set; }
     [SupplyParameterFromQuery(Name = "mins")] public int? MinsQuery { get; set; }
     [SupplyParameterFromQuery(Name = "private")] public int? PrivateQuery { get; set; }
@@ -28,10 +28,10 @@ public partial class Calendar
     [SupplyParameterFromQuery(Name = "from")] public string? FromQuery { get; set; }
 
     /// "From chat ICT Team · 6 members added" — where a prefilled form came from; × clears the prefill.
-    private string? prefillSource;
+    internal string? prefillSource;
 
     /// Opens the form from the address another module built (CalendarLinks.NewMeeting).
-    private async Task OpenFromComposeQueryAsync()
+    internal async Task OpenFromComposeQueryAsync()
     {
         if (NewQuery != 1) return;
         if (ChatSvc.GroupRooms.Count == 0 && ChatRoomQuery is not null) { try { await ChatSvc.LoadRoomsAsync(); } catch { } }
@@ -50,7 +50,7 @@ public partial class Calendar
             form.EndDate = e.Date; form.EndTime = TimeOnly.FromDateTime(e);
         }
         var (qKind, qRoom) = IPop.Web.Components.Meetings.CalendarKinds.FromQuery(KindQuery, RoomQuery);
-        if (qKind is not null) { form.Kind = qKind; form.RoomKey = qRoom; }
+        if (qKind is not null) { form.Kind = qKind; form.RoomKey = qRoom; form.AllDay = false; }
         if (!string.IsNullOrWhiteSpace(TitleQuery)) form.Title = TitleQuery.Trim().Length > 200 ? TitleQuery.Trim()[..200] : TitleQuery.Trim();
         if (!string.IsNullOrWhiteSpace(LocationQuery) && qKind is null)
         {
@@ -69,17 +69,19 @@ public partial class Calendar
             form.RoomIdText = room.ToString();
             wholeGroup = true;
         }
-        foreach (var nik in PLinks.Niks(PeopleQuery).Where(n => n != Auth.Me?.Nik).Distinct().Take(100))
+        // ?people= tokens name user ids; a NIK from an older caller (Projects until its step C) still resolves.
+        foreach (var key in PLinks.Niks(PeopleQuery).Distinct().Take(100))
         {
-            var name = await PLinks.NameAsync(Auth, nik);
-            form.People.Add(new MemberSearchRow(nik, name, null, null));
+            var row = await PersonRowAsync(key);
+            if (IsMe(row) || form.People.Any(x => KeyOf(x) == KeyOf(row))) continue;
+            form.People.Add(row);
             added++;
         }
         // People picked in the booking sheet travel in memory, never in the address.
-        foreach (var p in Handoff.Take() ?? [])
+        foreach (var row in (Handoff.Take() ?? []).Select(RowFor))
         {
-            if (p.Key == Auth.Me?.Nik || form.People.Any(x => x.Nik == p.Key)) continue;
-            form.People.Add(new MemberSearchRow(p.Key, p.Name, null, p.Department));
+            if (IsMe(row) || form.People.Any(x => KeyOf(x) == KeyOf(row))) continue;
+            form.People.Add(row);
             added++;
         }
         SyncInvitees();
@@ -90,10 +92,10 @@ public partial class Calendar
                 : added > 0 ? $"{FromQuery} · {added} {(added == 1 ? "person" : "people")} added" : FromQuery;
         if (form.People.Count > 0 && !form.AllDay) await LoadFreeBusyAsync();
         // Drop the query so a reload doesn't open the form again.
-        Nav.NavigateTo($"/calendar?date={anchor:yyyy-MM-dd}" + (managing is null ? "" : $"&manage={Uri.EscapeDataString(ManageQuery ?? managing.Nik)}"), replace: true);
+        Nav.NavigateTo($"/calendar?date={anchor:yyyy-MM-dd}" + (managing is null ? "" : $"&manage={Uri.EscapeDataString(ManageQuery ?? PLinks.Token(managing.UserId))}"), replace: true);
     }
 
-    private void ClearPrefill()
+    internal void ClearPrefill()
     {
         prefillSource = null;
         form.People.Clear(); form.RoomIdText = ""; form.Notes = null; fat = null;
@@ -102,19 +104,19 @@ public partial class Calendar
 
     // ── Repeat ──
 
-    private bool repeatOpen;
-    private string repeatFreq = "";          // "" = doesn't repeat, D, W, M
-    private string repeatMonthly = "date"; // date | weekday | last
-    private int MonthlyOrdinal => repeatMonthly == "last" ? -1 : (form.StartDate.Day - 1) / 7 + 1;
-    private HashSet<int> repeatDays = [];    // ISO 1 = Mon … 7 = Sun
-    private string repeatEnd = "never";      // never | until | count
-    private DateTime repeatUntil = DateTime.Today.AddMonths(3);
-    private int repeatCount = 10;
+    internal bool repeatOpen;
+    internal string repeatFreq = "";          // "" = doesn't repeat, D, W, M
+    internal string repeatMonthly = "date"; // date | weekday | last
+    internal int MonthlyOrdinal => repeatMonthly == "last" ? -1 : (form.StartDate.Day - 1) / 7 + 1;
+    internal HashSet<int> repeatDays = [];    // ISO 1 = Mon … 7 = Sun
+    internal string repeatEnd = "never";      // never | until | count
+    internal DateTime repeatUntil = DateTime.Today.AddMonths(3);
+    internal int repeatCount = 10;
 
-    private static readonly (int Iso, string Short)[] WeekDays = [(1, "M"), (2, "T"), (3, "W"), (4, "T"), (5, "F"), (6, "S"), (7, "S")];
-    private static int Iso(DayOfWeek d) => d == DayOfWeek.Sunday ? 7 : (int)d;
+    internal static readonly (int Iso, string Short)[] WeekDays = [(1, "M"), (2, "T"), (3, "W"), (4, "T"), (5, "F"), (6, "S"), (7, "S")];
+    internal static int Iso(DayOfWeek d) => d == DayOfWeek.Sunday ? 7 : (int)d;
 
-    private void ResetRepeat(string? rule = null)
+    internal void ResetRepeat(string? rule = null)
     {
         repeatOpen = false; repeatFreq = ""; repeatMonthly = "date"; repeatDays = []; repeatEnd = "never"; repeatCount = 10;
         repeatUntil = form.StartDate.AddMonths(3);
@@ -136,19 +138,19 @@ public partial class Calendar
         }
     }
 
-    private void SetRepeatFreq(string f)
+    internal void SetRepeatFreq(string f)
     {
         repeatFreq = f;
         if (f == "W" && repeatDays.Count == 0) repeatDays = [Iso(form.StartDate.DayOfWeek)];
     }
 
-    private void ToggleRepeatDay(int iso)
+    internal void ToggleRepeatDay(int iso)
     {
         if (!repeatDays.Remove(iso)) repeatDays.Add(iso);
         if (repeatDays.Count == 0) repeatDays.Add(Iso(form.StartDate.DayOfWeek));
     }
 
-    private string? RepeatRule => repeatFreq switch
+    internal string? RepeatRule => repeatFreq switch
     {
         "" => null,
         "M" when repeatMonthly != "date" => $"M:{MonthlyOrdinal},{Iso(form.StartDate.DayOfWeek)}" + RepeatEndRule,
@@ -156,17 +158,20 @@ public partial class Calendar
         _ => repeatFreq + RepeatEndRule,
     };
 
-    private string RepeatEndRule => repeatEnd switch
+    internal string RepeatEndRule => repeatEnd switch
     {
         "until" => $";U:{repeatUntil:yyyy-MM-dd}",
         "count" => $";C:{Math.Clamp(repeatCount, 2, 100)}",
         _ => "",
     };
 
-    private static readonly string[] DayNames = ["", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
+    /// "Friday": English whatever the browser culture (the server's repeat rule names days the same way).
+    internal static string WeekdayName(DateTime d) => IPop.Web.Components.DatePickerMath.WeekdayLong[IPop.Web.Components.DatePickerMath.MondayIndex(d.DayOfWeek)];
+
+    internal static readonly string[] DayNames = ["", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
 
     /// The plain-words line under the picker and on the Repeat row.
-    private string RepeatLabel
+    internal string RepeatLabel
     {
         get
         {
@@ -174,7 +179,7 @@ public partial class Calendar
             var what = repeatFreq switch
             {
                 "D" => "Every day",
-                "M" when repeatMonthly != "date" => $"Every month on the {(MonthlyOrdinal == -1 ? "last" : MonthlyOrdinal + Ord(MonthlyOrdinal))} {form.StartDate:dddd}",
+                "M" when repeatMonthly != "date" => $"Every month on the {(MonthlyOrdinal == -1 ? "last" : MonthlyOrdinal + Ord(MonthlyOrdinal))} {WeekdayName(form.StartDate)}",
                 "M" => $"Every month on the {form.StartDate.Day}{Ord(form.StartDate.Day)}",
                 _ => "Every " + Join(repeatDays.Order().Select(d => DayNames[d]).ToList()),
             };
@@ -188,7 +193,7 @@ public partial class Calendar
     }
 
     /// How many meetings the rule makes (shown in the picker so nobody creates 100 by accident).
-    private int RepeatOccurrences
+    internal int RepeatOccurrences
     {
         get
         {
@@ -206,21 +211,21 @@ public partial class Calendar
         }
     }
 
-    private bool MonthlyHit(DateTime day, DateTime first) => repeatMonthly == "date" ? day.Day == first.Day
+    internal bool MonthlyHit(DateTime day, DateTime first) => repeatMonthly == "date" ? day.Day == first.Day
         : day.DayOfWeek == first.DayOfWeek && (MonthlyOrdinal == -1
             ? day.AddDays(7).Month != day.Month : (day.Day - 1) / 7 + 1 == MonthlyOrdinal);
 
     // ── Room series check (v3 §3) before saving a new repeating room booking ──
 
-    private SeriesCheck? roomCheck;
-    private string roomCheckKey = "";
-    private readonly Dictionary<DateOnly, string?> roomChoices = [];
+    internal SeriesCheck? roomCheck;
+    internal string roomCheckKey = "";
+    internal readonly Dictionary<DateOnly, string?> roomChoices = [];
 
     /// Client mirror of SeriesPreviewDto (POST /api/calendar/series/preview).
     public sealed record SeriesCheck(int Total, int Booked, IReadOnlyList<SeriesCheckDate> Occurrences);
     public sealed record SeriesCheckDate(DateOnly Date, DateTime StartAt, DateTime EndAt, bool Free, string? BookedBy, IReadOnlyList<string> FreeRooms, string? Reason = null);
 
-    private async Task CheckRoomSeriesAsync(DateTime start, DateTime end, string rule)
+    internal async Task CheckRoomSeriesAsync(DateTime start, DateTime end, string rule)
     {
         roomCheck = null; roomChoices.Clear();
         var res = await Auth.SendAsync(HttpMethod.Post, "/api/calendar/series/preview", new { roomKey = form.RoomKey, startAt = start, endAt = end, recurrence = rule });
@@ -229,32 +234,27 @@ public partial class Calendar
         roomCheckKey = $"{form.RoomKey}|{start:o}|{end:o}|{rule}";
     }
 
-    private string? RoomChoice(DateOnly d) => roomChoices.TryGetValue(d, out var c) ? c : null;
-    private void SetRoomChoice(DateOnly d, string? room) => roomChoices[d] = room;
-
-    /// The open "Move to…" menu of one clashing date (v3 gaps).
-    private DateOnly? roomMoveMenu;
-    private void ToggleRoomMoveMenu(DateOnly d) => roomMoveMenu = roomMoveMenu == d ? null : d;
-    private void RoomMoveKey(Microsoft.AspNetCore.Components.Web.KeyboardEventArgs e) { if (e.Key == "Escape") roomMoveMenu = null; }
+    internal string? RoomChoice(DateOnly d) => roomChoices.TryGetValue(d, out var c) ? c : null;
+    internal void SetRoomChoice((DateOnly Date, string? Room) c) => roomChoices[c.Date] = c.Room;
 
     /// Clashing dates: skipped, or moved to the picked room.
-    private List<object> RoomOverrides() => roomCheck?.Occurrences.Where(o => !o.Free)
+    internal List<object> RoomOverrides() => roomCheck?.Occurrences.Where(o => !o.Free)
         .Select(o => RoomChoice(o.Date) is { } r ? (object)new { date = o.Date, skip = false, roomKey = r } : new { date = o.Date, skip = true })
         .ToList() ?? [];
 
-    private static string Ord(int d) => d is 11 or 12 or 13 ? "th" : (d % 10) switch { 1 => "st", 2 => "nd", 3 => "rd", _ => "th" };
-    private static string Join(List<string> n) => n.Count <= 1 ? string.Concat(n) : string.Join(", ", n.Take(n.Count - 1)) + " and " + n[^1];
+    internal static string Ord(int d) => IPop.Web.Components.Calendar.CalendarRepeatPicker.Ord(d);
+    internal static string Join(List<string> n) => n.Count <= 1 ? string.Concat(n) : string.Join(", ", n.Take(n.Count - 1)) + " and " + n[^1];
 
     // ── Scope (this / following / all) ──
 
-    private TaskCompletionSource<string?>? scopeTcs;
-    private string scopeChoice = "this";
-    private string scopeVerb = "Change";
+    internal TaskCompletionSource<string?>? scopeTcs;
+    internal string scopeChoice = "this";
+    internal string scopeVerb = "Change";
 
-    private bool InSeries => detail?.SeriesId is not null;
+    internal bool InSeries => detail?.SeriesId is not null;
 
     /// Asks which meetings of a repeating series to change or cancel; null = cancelled.
-    private Task<string?> AskScopeAsync(string verb)
+    internal Task<string?> AskScopeAsync(string verb)
     {
         scopeVerb = verb; scopeChoice = "this";
         scopeTcs = new TaskCompletionSource<string?>();
@@ -262,7 +262,7 @@ public partial class Calendar
         return scopeTcs.Task;
     }
 
-    private void AnswerScope(string? scope)
+    internal void AnswerScope(string? scope)
     {
         var t = scopeTcs; scopeTcs = null;
         t?.TrySetResult(scope);

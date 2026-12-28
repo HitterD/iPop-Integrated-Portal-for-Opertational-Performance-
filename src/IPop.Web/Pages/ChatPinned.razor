@@ -169,7 +169,7 @@
     {
         roomNames = ChatSvc.GroupRooms.Concat(ChatSvc.DirectRooms)
             .ToDictionary(r => r.Id, r => r.Type == "dm"
-                ? (r.RecipientName ?? r.RecipientNik ?? "Direct message")
+                ? (r.RecipientName ?? "Direct message")
                 : (r.Name ?? "Group"));
     }
 

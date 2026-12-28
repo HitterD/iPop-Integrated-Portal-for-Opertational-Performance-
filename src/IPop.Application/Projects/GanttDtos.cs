@@ -15,19 +15,20 @@ public record BaselineDto(Guid Id, string Name, DateTime CreatedAt, string Creat
 public record GanttV2ProjectDto(Guid Id, string Name, DateTime? Start, DateTime? Deadline);
 public record GanttWindowDto(DateTime Start, DateTime End);
 public record GanttGroupDto(Guid Id, string Name, string Color, int SortOrder);
-/// Nik is only the avatar key; never display it.
-public record GanttAssigneeDto(Guid UserId, string Name, string Nik);
+/// Nik: legacy, admins only; UserId is the key (avatar too).
+public record GanttAssigneeDto(Guid UserId, string Name, string? Nik);
 public record GanttLinkDto(Guid TaskId, string LinkType, int LagDays);
 
 /// One task row. Status is the label shown (custom status name when set, else the stage name),
 /// StageStatus is the stage (todo | doing | review | done). DurationDays is in working days (0 = undated).
+/// DefaultDays: for an undated task, the working days it gets when dropped on the timeline (estimate, else 3); 0 when dated.
 public record GanttRowDto(
     Guid Id, Guid GroupId, Guid? ParentTaskId, string WbsPath, string Title, string Status, Guid? StatusOptionId,
     string StageStatus, string? Priority, DateTime? StartDate, DateTime? DueDate, int DurationDays, int PercentDone,
     IReadOnlyList<GanttAssigneeDto> Assignees, bool IsCritical, int? SlackDays,
     DateTime? DeadlineDate, string? ConstraintType, DateTime? ConstraintDate,
     DateTime? BaselineStart, DateTime? BaselineDue, int? VarianceDays,
-    IReadOnlyList<GanttLinkDto> DependsOn, bool IsMilestoneRow = false);
+    IReadOnlyList<GanttLinkDto> DependsOn, bool IsMilestoneRow = false, int DefaultDays = 0);
 
 public record GanttMilestoneDto(Guid Id, string Title, DateTime Date, DateTime? AchievedAt,
     IReadOnlyList<Guid> LinkedTaskIds, bool IsCritical);

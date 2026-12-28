@@ -10,6 +10,10 @@ public enum IdeskOutcome
     NotRegistered,
     /// 404 on a single ticket: deleted in iDesk.
     NotFound,
+    /// 403 from iDesk itself, confirming only: this person is not the ticket's requester.
+    Forbidden,
+    /// 409 from iDesk itself, confirming only: the request behind the ticket is still running.
+    Conflict,
     /// Timeout, network error, 5xx, 429 or auth trouble: worth trying again later.
     Unreachable,
     /// IDesk:ClientSecret missing or shorter than 32 chars: nothing is sent (fail closed).
@@ -45,7 +49,11 @@ public sealed record IdeskTicket(
     /// assignee.nik — newer iDesk builds only; lets iPop notify the assigned technician. Never shown.
     string? AssigneeNik = null,
     /// When a Resolved ticket closes by itself unless the requester confirms (newer iDesk builds only).
-    DateTime? ResolutionDeadlineAt = null);
+    DateTime? ResolutionDeadlineAt = null,
+    /// The ticket's description, when iDesk sends it.
+    string? Description = null,
+    /// iDesk sent "visit": null - there is no slot. Older builds leave the field out, which says nothing.
+    bool NoVisit = false);
 
 /// The ICT visit of a hardware-installation ticket (UTC).
 public sealed record IdeskVisit(DateTime Start, DateTime End, string? HardwareType);
@@ -90,7 +98,10 @@ public interface IIdeskClient
     Task<IdeskResult<IdeskMessages>> GetMessagesAsync(string ticketNumber, CancellationToken ct = default);
     /// Posts a text reply to the ticket's public chat as the person with this NIK (requester side or the
     /// assigned agent; iDesk enforces it). ticketRef = ticket number or iDesk ticket id.
-    Task<IdeskResult<bool>> ReplyAsync(string ticketRef, string nik, string content, CancellationToken ct = default);
+    Task<IdeskResult<bool>> ReplyAsync(string ticketRef, string nik, string content, Guid? clientRequestId = null, CancellationToken ct = default);
+    /// The requester confirms a RESOLVED ticket; Ok carries it, now CLOSED. nik must come from the signed-in session:
+    /// iDesk trusts iPop for who this is. Never resent: after an unknown outcome read the ticket first.
+    Task<IdeskResult<IdeskTicket>> ConfirmResolutionAsync(string ideskTicketId, string nik, CancellationToken ct = default);
     /// Zoom bookings the user booked or is invited to, dates inclusive in WIB, at most 92 days.
     Task<IdeskResult<IReadOnlyList<IdeskBooking>>> ListZoomBookingsAsync(string nik, DateOnly from, DateOnly to, CancellationToken ct = default);
 }

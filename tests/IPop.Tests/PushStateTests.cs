@@ -153,6 +153,17 @@ public class PushStateTests
     }
 
     [Fact]
+    public async Task Too_many_devices_tells_the_person_to_remove_one_in_Settings()
+    {
+        var (push, _, api, _) = Rig();
+        api.SubscribeStatus = HttpStatusCode.Conflict;
+        await push.StartAsync();
+        Assert.Equal("too_many_devices", push.LastError!.Code);
+        Assert.Contains("Remove one you no longer use in Settings", push.LastError.Message);
+        Assert.False(push.Subscribed);
+    }
+
+    [Fact]
     public async Task Opt_out_in_another_tab_during_subscribe_wins_and_the_run_undoes_itself()
     {
         var (push, js, api, _) = Rig();

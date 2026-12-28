@@ -1,0 +1,40 @@
+@* U-9: while a folder loads for the first time, grey rows in the list's own shape (same header, same columns). *@
+
+<div class="@(Grid ? "fx-skel grid" : "fx-list p62-skel")" aria-busy="true" aria-label="Loading" style="@(Grid ? null : "--cols:" + Columns.Template())">
+    @if (Grid)
+    {
+        @for (var i = 0; i < 12; i++) { <div class="fx-skel-row" style="--d:@(i * 60)ms"><span></span><span></span></div> }
+    }
+    else
+    {
+        <div class="fx-head" aria-hidden="true">
+            <span class="c-name">Name</span>
+            @if (Columns.Where) { <span class="c-where">Where</span> }
+            <span class="c-date">Date Modified</span><span class="c-size">Size</span>
+            @if (Columns.Kind) { <span class="c-kind">Kind</span> }
+            @if (Columns.Owner) { <span class="c-owner">Owner</span> }
+            @if (Columns.Created) { <span class="c-created">Date Created</span> }
+            <span></span>
+        </div>
+        @for (var i = 0; i < Widths.Length; i++)
+        {
+            var d = $"--d:{i * 60}ms";
+            <div class="fx-item">
+                <span class="c-name"><span class="k" style="@d"></span><span class="k" style="@($"{d};width:{Widths[i]}%")"></span></span>
+                @if (Columns.Where) { <span class="c-where"><span class="k" style="@($"{d};width:70%")"></span></span> }
+                <span class="c-date"><span class="k" style="@($"{d};width:80%")"></span></span>
+                <span class="c-size"><span class="k" style="@($"{d};width:60%")"></span></span>
+                @if (Columns.Kind) { <span class="c-kind"><span class="k" style="@($"{d};width:70%")"></span></span> }
+                @if (Columns.Owner) { <span class="c-owner"><span class="k" style="@($"{d};width:65%")"></span></span> }
+                @if (Columns.Created) { <span class="c-created"><span class="k" style="@($"{d};width:80%")"></span></span> }
+                <span></span>
+            </div>
+        }
+    }
+</div>
+
+@code {
+    [Parameter] public bool Grid { get; set; }
+    [Parameter] public FileColumns Columns { get; set; } = new(false, true, false, false);
+    private static readonly int[] Widths = [62, 48, 71, 39, 55, 66, 44, 58, 50, 69, 41, 60, 53];
+}

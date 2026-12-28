@@ -1,3 +1,4 @@
+@using IPop.Web.Services
 <PhoneScreen Title="Files" Class="m-files-locations">
     <Below>@Search</Below>
     <ChildContent>
@@ -10,25 +11,42 @@
         <div class="m-files-group">
             @foreach (var site in Sites)
             {
-                var state = States.GetValueOrDefault(site.Id, "");
-                var connected = state == "on";
-                var text = state switch { "on" => "Connected", "warn" => "Sign in again", "err" => "Unreachable", _ => "Not connected" };
-                <button type="button" class="m-files-place" data-site="@site.Id" @onclick="() => OnSite.InvokeAsync(site.Id)">
-                    <i data-lucide="server" class="m-files-server"></i><span>@site.Name<small><span class="m-files-dot @state"></span>@text · @site.Id.ToUpperInvariant()</small></span>
-                    @if (!connected) { <small class="m-files-connect">Connect</small> } else { <i data-lucide="chevron-right"></i> }
-                </button>
+                var v = Views.GetValueOrDefault(site.Id) ?? NasSiteView.For("none", site.Id.ToUpperInvariant(), null);
+                @* U-1 (item 62): one line per site. A working site shows its code; a site with a problem shows its status icon
+                   (never colour alone), the title and the check time, and its one action as a separate pill. *@
+                <div class="m-files-place p62-m-site st-@v.Tone" data-site-row="@site.Id">
+                    <button type="button" class="p62-m-main" data-site="@site.Id" @onclick="() => OnSite.InvokeAsync(site.Id)">
+                        <i data-lucide="server" class="m-files-server"></i>
+                        <span>@site.Name
+                            @if (v.IsOk) { <small class="p62-m-stat">@site.Id.ToUpperInvariant()</small> }
+                            else
+                            {
+                                <small class="p62-m-stat"><span class="p62-stat st-@v.Tone" aria-hidden="true"><i data-lucide="@v.Icon" class="@(v.IsChecking ? "nas-spin" : "")"></i></span><b>@v.Title</b>@(v.CheckedAtUtc is { } t ? $" · checked {t.ToLocalTime():HH:mm}" : "")</small>
+                            }
+                        </span>
+                        @if (v.IsOk || v.Action is null) { <i data-lucide="chevron-right"></i> }
+                    </button>
+                    @if (!v.IsOk && v.Action is { } act)
+                    {
+                        <button type="button" class="p62-m-act" aria-label="@($"{act} for {site.Name}")" @onclick="() => OnAction.InvokeAsync((v.ActionKind!, site.Id))">@act</button>
+                    }
+                </div>
             }
         </div>
         <div class="m-files-group m-files-space">
             <button type="button" class="m-files-place" @onclick='() => OnFavorite.InvokeAsync("bin")'><i data-lucide="trash-2"></i><span>Recycle Bin</span><i data-lucide="chevron-right"></i></button>
-            <button type="button" class="m-files-place" @onclick="OnSignIn"><i data-lucide="key-round"></i><span>Manage sign-in</span><small>One login, 4 sites</small><i data-lucide="chevron-right"></i></button>
+            <button type="button" class="m-files-place" @onclick="OnSignIn"><i data-lucide="key-round"></i><span>Manage sign-in<small>@(ProblemCount > 0 ? $"{ProblemCount} of {Sites.Length} sites need you" : $"Signed in on all {Sites.Length} sites")</small></span><i data-lucide="chevron-right"></i></button>
         </div>
     </ChildContent>
 </PhoneScreen>
 
 @code {
     private static readonly (string Id, string Name)[] Sites = [("spj", "SJA Sepanjang"), ("krw", "SJA Karawang"), ("smg", "SJA Semarang"), ("jtb", "Jatibening")];
-    [Parameter] public Dictionary<string, string> States { get; set; } = new();
+    [Parameter] public Dictionary<string, NasSiteView> Views { get; set; } = new();
+    [Parameter] public int ProblemCount { get; set; }
+    /// (kind, site) from a site's action pill: signin | ict | retry. Tapping the row itself opens the site, whose screen
+    /// gives the full explanation.
+    [Parameter] public EventCallback<(string Kind, string Site)> OnAction { get; set; }
     [Parameter] public int StarCount { get; set; }
     [Parameter] public RenderFragment? Search { get; set; }
     [Parameter] public EventCallback<string> OnFavorite { get; set; }

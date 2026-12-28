@@ -49,11 +49,11 @@ else if (Room is not null && RoomError == ChatLoadError.None)
         </p>
         @if (Room.Type == "dm")
         {
-            var otherDm = Room.Members.FirstOrDefault(m => m.Nik != CurrentUserNik);
+            var otherDm = Room.Members.FirstOrDefault(m => m.UserId != CurrentUserId);
             if (otherDm is not null)
             {
                 <div class="conv-start-actions">
-                    <button type="button" class="conv-start-btn" @onclick="() => OnOpenProfile.InvokeAsync(otherDm.Nik)">
+                    <button type="button" class="conv-start-btn" @onclick="() => OnOpenProfile.InvokeAsync(otherDm.UserId)">
                         <i data-lucide="user"></i> View Profile
                     </button>
                 </div>
@@ -83,7 +83,7 @@ else if (Room is not null && RoomError == ChatLoadError.None)
 
     <ChatMessageRow @key="msg.Id"
                     Message="msg"
-                    CurrentUserNik="@CurrentUserNik"
+                    CurrentUserId="@CurrentUserId"
                     RoomType="@roomType"
                     IsGrouped="isGrouped"
                     ContinuesNext="continuesNext"
@@ -101,10 +101,10 @@ else if (Room is not null && RoomError == ChatLoadError.None)
                     IsKeepTools="@(ReactPickerMsgId == msg.Id)"
                     IsToolsActive="@(_activeToolsMsgId == msg.Id)"
                     IsEditing="@(EditingMsgId == msg.Id)"
+                    IsFlash="@(FlashMsgId == msg.Id)"
                     IsThreadOpen="@(ExpandedThreadId == msg.Id)"
                     A11yLabel="@A11yLabel(msg)"
                     ReactEmojis="ReactEmojis"
-                    EditContent="@(EditingMsgId == msg.Id && EditTemplate is not null ? EditTemplate(msg) : null)"
                     OnActivateTools="ActivateTools"
                     OnToggleMobileTools="OnToggleMobileTools"
                     OnCtx="OnCtx"

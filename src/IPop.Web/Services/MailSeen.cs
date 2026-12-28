@@ -12,10 +12,10 @@ public sealed class MailSeen(MailService mail)
 
     /// Whether a shown message may record a receipt: someone else's delivered mail (not my own copy,
     /// not a draft or a scheduled one). Bodies that pass carry data-mail-seen="{id}".
-    public static bool Applies(MailDetail? d, string? myNik)
+    public static bool Applies(MailDetail? d, Guid? myId)
         => d is not null
            && d.Folder is not ("draft" or "scheduled" or "sent")
-           && !string.Equals(d.SenderNik, myNik, StringComparison.Ordinal);
+           && d.SenderId != myId;
 
     /// Called by the JS tracker. True when this call posted successfully.
     [JSInvokable("OnMailSeen")]

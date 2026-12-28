@@ -72,4 +72,20 @@ public sealed class NotifierUpdateInstallTests
         Assert.Equal(NotifierUpdatePolicy.InstallResult.UnknownCallStatus, result);
         Assert.False(applied);
     }
+
+    [Fact]
+    public async Task A_waiting_update_asks_about_calls_only_when_the_next_step_would_act()
+    {
+        var ready = new DateTime(2026, 12, 1, 8, 0, 0, DateTimeKind.Utc);
+        var probes = 0;
+        // "Later" at 08:00, the PC stays in use: nothing can happen before the 4-hour reminder.
+        for (var minute = 1; minute <= 4 * 60; minute++)
+        {
+            var now = ready.AddMinutes(minute);
+            var step = NotifierUpdatePolicy.Next(now, ready, askedAt: ready, mandatory: false, asking: false, busy: false, idle: TimeSpan.Zero);
+            var inCall = await NotifierUpdatePolicy.CallStatusIfNeededAsync(step, () => { probes++; return Task.FromResult<bool?>(false); });
+            Assert.Equal(step == NotifierUpdatePolicy.Step.Wait ? null : false, inCall);
+        }
+        Assert.Equal(1, probes); // was 240
+    }
 }

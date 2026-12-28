@@ -1,0 +1,34 @@
+@using IPop.Application.Tickets
+
+@* Reply box under the chat (text only; files are added in iDesk). A finished ticket offers a new one instead.
+   Enter sends and Shift+Enter breaks the line (js/tickets.js). *@
+@if (!TicketStatus.IsOpen(Status))
+{
+    <div class="tk2-done">
+        <i data-lucide="@(Status == TicketStatus.Closed ? "circle-check" : "circle-slash")"></i>
+        <span>@(Status == TicketStatus.Closed ? "This ticket is closed" : "This ticket was cancelled")</span>
+        <a class="tk-btn pri" href="/tickets/new"><i data-lucide="plus"></i>New ticket</a>
+    </div>
+}
+else
+{
+    <div class="tk2-cmp">
+        @if (!string.IsNullOrEmpty(Url))
+        {
+            <a class="tk2-clip" href="@Url" target="_blank" rel="noopener noreferrer" title="Add files in iDesk" aria-label="Add files in iDesk"><i data-lucide="paperclip"></i></a>
+        }
+        <textarea rows="1" maxlength="4000" placeholder="Reply to ICT" aria-label="Reply to ICT" value="@Draft"
+                  @oninput='e => DraftChanged.InvokeAsync(e.Value?.ToString() ?? "")'></textarea>
+        @if (Draft.Length > 3500) { <span class="tk2-cnt">@Draft.Length / 4000</span> }
+        <button type="button" class="tk2-send" title="Send" aria-label="Send reply" disabled="@string.IsNullOrWhiteSpace(Draft)" @onclick="OnSend"><i data-lucide="arrow-up"></i></button>
+    </div>
+}
+
+@code {
+    [Parameter] public string Status { get; set; } = "";
+    [Parameter] public string Draft { get; set; } = "";
+    [Parameter] public EventCallback<string> DraftChanged { get; set; }
+    [Parameter] public EventCallback OnSend { get; set; }
+    /// The ticket in iDesk, for adding files.
+    [Parameter] public string? Url { get; set; }
+}

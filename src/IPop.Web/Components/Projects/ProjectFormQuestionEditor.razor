@@ -1,0 +1,81 @@
+@using IPop.Application.Projects
+
+@* The open question in the Form builder (theme D): label, answer type (7), what it fills, choices as chips, required.
+   Changes go up as whole questions; the builder owns the list and the autosave. *@
+<div class="pv2fm-qedit" data-q-edit="@Question.Key">
+    <div class="pv2f"><label class="pv2f-l" for="pv2fm-ql-@Question.Key">Question</label>
+        <input id="pv2fm-ql-@Question.Key" class="pv2-nm pv2f-in" maxlength="120" value="@Question.Label" @oninput="e => Changed(Question with { Label = e.Value?.ToString() ?? string.Empty })" /></div>
+    <div class="pv2fm-two">
+        <div class="pv2f"><span class="pv2f-l" id="pv2fm-qt-@Question.Key">Answer type</span>
+            <div class="pv2fm-types" role="radiogroup" aria-labelledby="pv2fm-qt-@Question.Key">
+                @foreach (var t in ProjectFormUi.Types)
+                {
+                    var key = t.Key;
+                    <button type="button" role="radio" class="pv2fm-type @(Question.Type == key ? "on" : "")" aria-checked="@(Question.Type == key ? "true" : "false")" data-type="@key"
+                            @onclick="() => OnType.InvokeAsync(key)"><i data-lucide="@t.Icon"></i>@t.Label@if (t.IsNew) { <em>new</em> }</button>
+                }
+            </div></div>
+        <div class="pv2f"><label class="pv2f-l" for="pv2fm-qm-@Question.Key">Fills</label>
+            <select id="pv2fm-qm-@Question.Key" class="pv2-nm pv2f-in" value="@Question.MapsTo" @onchange="e => OnMap.InvokeAsync(e.Value?.ToString() ?? string.Empty)">
+                @foreach (var m in ProjectFormUi.MapOptions(Question, Fields)) { <option value="@m.Value" selected="@(m.Value == Question.MapsTo)">@m.Label</option> }
+            </select>
+            <small class="pv2-note">Task name, Description, Due, Priority, Owner or any column.</small></div>
+    </div>
+    @if (Question.Type == "choice")
+    {
+        <div class="pv2f"><span class="pv2f-l">Choices</span>
+            <div class="pv2fm-chips" data-chips>
+                @foreach (var o in Question.Options ?? [])
+                {
+                    var opt = o;
+                    <span class="pv2fm-chip-o">@opt<button type="button" aria-label="Remove @opt" @onclick="() => RemoveOption(opt)"><i data-lucide="x"></i></button></span>
+                }
+                @if ((Question.Options?.Count ?? 0) < 20)
+                {
+                    <input class="pv2fm-chip-in" aria-label="Add a choice" placeholder="Add a choice, Enter" maxlength="100" value="@newOption"
+                           @oninput="e => newOption = e.Value?.ToString() ?? string.Empty" @onkeydown="OnOptionKey" />
+                }
+            </div>
+            @if (optionError is not null) { <small class="pv2fm-err" role="alert">@optionError</small> }
+        </div>
+    }
+    <label class="pv2fm-req"><button type="button" class="pv2-cb @(Question.Required ? "on" : "")" role="checkbox" aria-checked="@(Question.Required ? "true" : "false")" aria-label="Required" @onclick="() => Changed(Question with { Required = !Question.Required })"></button>Required</label>
+</div>
+
+@code {
+    [Parameter, EditorRequired] public FormQuestionDto Question { get; set; } = default!;
+    [Parameter] public IReadOnlyList<ProjectFieldDto> Fields { get; set; } = [];
+    [Parameter] public EventCallback<FormQuestionDto> OnChange { get; set; }
+    [Parameter] public EventCallback<string> OnType { get; set; }
+    [Parameter] public EventCallback<string> OnMap { get; set; }
+
+    private string newOption = "";
+    private string? optionError;
+
+    private Task Changed(FormQuestionDto q) => OnChange.InvokeAsync(q);
+
+    private Task RemoveOption(string option)
+    {
+        optionError = null;
+        var left = (Question.Options ?? []).Where(o => o != option).ToList();
+        return Changed(Question with { Options = left });
+    }
+
+    private async Task OnOptionKey(KeyboardEventArgs e)
+    {
+        if (e.Key != "Enter" && e.Key != ",") return;
+        var text = newOption.Trim().TrimEnd(',').Trim();
+        if (text.Length == 0) return;
+        var options = (Question.Options ?? []).ToList();
+        optionError = null;
+        if (options.Contains(text, StringComparer.OrdinalIgnoreCase)) { newOption = ""; return; }
+        if (Question.MapsTo == "priority" && !FormQuestionRules.Priorities.Contains(text.ToLowerInvariant()))
+        {
+            optionError = "A priority question can only offer Urgent, High, Medium, Normal or Low.";
+            return;
+        }
+        options.Add(text);
+        newOption = "";
+        await Changed(Question with { Options = options });
+    }
+}

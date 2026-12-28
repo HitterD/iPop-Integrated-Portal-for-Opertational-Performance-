@@ -1,4 +1,5 @@
 // iPop service worker — Web Push (Windows toasts) + app-shell caching for the installed app.
+// A response is handed to the page first and stored afterwards (keep()): the page never waits for a cache write.
 // Caching rules (Wave 1): HTML network-first (4 s) -> cached shell -> offline.html; fingerprinted
 // _framework files cache-first; ?v= static files stale-while-revalidate; never /api, /hubs, auth,
 // uploads, media, cross-origin or no-store requests (version-check.js keeps seeing every deploy).
@@ -6,6 +7,8 @@
 // worker); on activate it sees the switch, drops the ipop-shell-/ipop-fw- caches and unregisters itself.
 // Payload (PushDispatcher.PushPayload): { kind, title, body, url, tag, requireInteraction, callId, actionToken, apiBase }
 //   kind: "notif" | "chat" (grouped per room tag) | "call" (sticky, Answer/Decline) | "close" (dismiss tag) | "test"
+
+importScripts("js/open-target.js?v=20261223-target"); // ipopOpenTarget; same ?v= as index.html
 
 const ICON = "img/brand/icon-192.png";
 const PUSH_STATE = "ipop-push-state-v1";
@@ -54,6 +57,14 @@ self.addEventListener("message", e => e.waitUntil((async () => {
     reply = { type: "ipop-push-binding", v: 1, schema: 1, gen: valid ? d.gen : null, accepted: valid && (!old || d.gen >= old.gen) };
   } else if (d.type === "ipop-app-installed") {
     await pushState("app", { installed: d.installed === true, at: Date.now() });
+  } else if (d.type === "ipop-tab-closing") {
+    // Another iPop tab stays (frozen ones count): the sign-in is still in use here, and that tab registers push as its own.
+    await new Promise(r => setTimeout(r, 1000));
+    const left = await openTabs();
+    if (left.length) {
+      await reportTab(d.apiBase, { session: d.session, open: true });
+      for (const c of left) c.postMessage({ type: "ipop-push-repair", v: 1, reason: "tab-closed" });
+    }
   } else if (d.type === "ipop-push-repair-done") {
     await pushState("repair", { needed: false });
   } else if (d.type === "ipop-push-hello") {
@@ -64,14 +75,15 @@ self.addEventListener("message", e => e.waitUntil((async () => {
 
 // ───────────────────────── App-shell cache ─────────────────────────
 // Bump SW_VERSION on every deploy that changes caching; activate deletes older ipop-shell-/ipop-fw- caches.
-const SW_VERSION = "w2-20261105audit";
+const SW_VERSION = "w3-20261222boot";
 const SHELL = "ipop-shell-" + SW_VERSION;
 const FW = "ipop-fw-" + SW_VERSION;
 let NAV_TIMEOUT_MS = 4000;
 let FW_LIMIT = 400;
 let killed = false;
 
-const NEVER = /^\/(api|hubs|livekit|onlyoffice|meet|download|downloads|uploads|\.well-known|connect)(\/|$)|^\/(sw\.js|sw-kill|open\.html)$/i;
+// /about and /privacy are public static pages (Google OAuth verification): never answered with the SPA shell or offline.html.
+const NEVER = /^\/(api|hubs|livekit|onlyoffice|meet|download|downloads|uploads|\.well-known|connect)(\/|$)|^\/(about|privacy)\/?$|^\/(sw\.js|sw-kill|open\.html)$/i;
 // .NET 10 fingerprints: name.<10 lowercase alphanumerics>.ext (dotnet.m4zqvqaj3u.js, IPop.Core.lqpourngtc.wasm);
 // blazor.webassembly.js / dotnet.js have no fingerprint and stay network-first.
 const FINGERPRINTED = /^\/_framework\/.+\.[a-z0-9]{10}\.(js|wasm|dat|json|pdb)$/;
@@ -103,6 +115,13 @@ async function put(cacheName, key, res) {
   try { const c = await caches.open(cacheName); await c.put(key, res); } catch { /* quota: just skip */ }
 }
 
+/** Stores a copy without holding up the page; the worker stays alive until it is written. */
+function keep(event, cacheName, key, res) {
+  const copy = put(cacheName, key, res.clone());
+  if (event && event.waitUntil) event.waitUntil(copy);
+  return copy;
+}
+
 async function trim(cacheName, limit) {
   try {
     const c = await caches.open(cacheName);
@@ -121,11 +140,11 @@ function withTimeout(promise, ms) {
 const shellKey = () => new URL("index.html", self.registration.scope).href;
 const offlineKey = () => new URL("offline.html", self.registration.scope).href;
 
-async function navigate(req) {
+async function navigate(req, event) {
   // Every route is the same SPA document; fetch it as index.html so one cache entry serves all.
   try {
     const res = await withTimeout(fetch(shellKey(), { cache: "no-cache", credentials: "same-origin" }), NAV_TIMEOUT_MS);
-    if (ok(res)) { await put(SHELL, shellKey(), res.clone()); return res; }
+    if (ok(res)) { keep(event, SHELL, shellKey(), res); return res; }
     if (res) return res;
   } catch { /* offline or slow: fall through to the cached shell */ }
   const c = await caches.open(SHELL);
@@ -134,19 +153,25 @@ async function navigate(req) {
                     { status: 503, headers: { "Content-Type": "text/html; charset=utf-8" } });
 }
 
-async function cacheFirst(req) {
+let trimming = null;
+async function cacheFirst(req, event) {
   const c = await caches.open(FW);
   const hit = await c.match(req.url);
   if (hit) return hit;
   const res = await fetch(req);
-  if (ok(res)) { await put(FW, req.url, res.clone()); trim(FW, FW_LIMIT); }
+  if (ok(res)) {
+    const stored = keep(event, FW, req.url, res);
+    // One trim for a burst of files, not one per file.
+    trimming ??= stored.then(() => trim(FW, FW_LIMIT)).finally(() => { trimming = null; });
+    if (event && event.waitUntil) event.waitUntil(trimming);
+  }
   return res;
 }
 
-async function networkFirst(req) {
+async function networkFirst(req, event) {
   try {
     const res = await fetch(req);
-    if (ok(res)) await put(SHELL, req.url, res.clone());
+    if (ok(res)) keep(event, SHELL, req.url, res);
     return res;
   } catch (e) {
     const hit = await (await caches.open(SHELL)).match(req.url);
@@ -158,7 +183,10 @@ async function networkFirst(req) {
 async function staleWhileRevalidate(req, event) {
   const c = await caches.open(SHELL);
   const hit = await c.match(req.url);
-  const refresh = fetch(req).then(async res => { if (ok(res)) await put(SHELL, req.url, res.clone()); return res; });
+  // The server marks a file immutable only when its ?v= is the one its own index.html names (HostPipeline), so there is
+  // nothing to refresh. Refreshing all ~230 of them on every open competed with the app's own start.
+  if (hit && /immutable/i.test(hit.headers.get("cache-control") || "")) return hit;
+  const refresh = fetch(req).then(res => { if (ok(res)) keep(event, SHELL, req.url, res); return res; });
   if (hit) {
     const bg = refresh.catch(() => { });
     if (event && event.waitUntil) event.waitUntil(bg);
@@ -170,9 +198,9 @@ async function staleWhileRevalidate(req, event) {
 self.addEventListener("fetch", e => {
   const route = routeFor(e.request);
   if (route === "none") return;
-  if (route === "navigate") e.respondWith(navigate(e.request));
-  else if (route === "cache-first") e.respondWith(cacheFirst(e.request));
-  else if (route === "network-first") e.respondWith(networkFirst(e.request));
+  if (route === "navigate") e.respondWith(navigate(e.request, e));
+  else if (route === "cache-first") e.respondWith(cacheFirst(e.request, e));
+  else if (route === "network-first") e.respondWith(networkFirst(e.request, e));
   else e.respondWith(staleWhileRevalidate(e.request, e));
 });
 
@@ -209,13 +237,32 @@ self.addEventListener("activate", e => e.waitUntil(onActivate()));
 
 self.addEventListener("push", e => e.waitUntil(onPush(e)));
 
+/** iPop windows with someone signed in, hidden and frozen ones included. A discarded tab is not in the list. */
+async function openTabs() {
+  return (await self.clients.matchAll({ type: "window", includeUncontrolled: true }))
+    .filter(c => !/^\/(login|set-password|reset-password|forgot-password|open|about|privacy)(\.html)?\/?$/.test(new URL(c.url).pathname));
+}
+async function reportTab(apiBase, body) {
+  try { await fetch(new URL("api/push/tab", apiBase || self.registration.scope).href, { method: "POST", body: JSON.stringify(body) }); } catch { }
+}
+
 async function onPush(e) {
   let d;
   try { d = e.data.json(); } catch { return; }
 
   if (d.kind === "close") {
-    for (const n of await self.registration.getNotifications({ tag: d.tag })) n.close();
+    for (const n of await self.registration.getNotifications({ tag: d.tag }))
+      if (!d.messageId || !n.data?.messageId || n.data.messageId === d.messageId) n.close();   // a deleted message: not a newer one's toast
     return;
+  }
+
+  // Signed in without "Keep me signed in" and not heard from for a while: is the tab still there? (PushSessions.cs)
+  if (d.tabCheck) {
+    const open = (await openTabs()).length > 0;
+    // The page's session cookie (push-lifecycle.js) outlives a discarded tab but not the browser: missing = restarted since.
+    const gone = !open && !!self.cookieStore && !(await self.cookieStore.get("ipop-tab").catch(() => true));
+    await reportTab(d.apiBase, { deliveryId: d.deliveryId, open, gone });
+    if (!open && (gone || d.tabCheck === "require")) return;
   }
 
   const binding = await pushState("binding");
@@ -230,7 +277,7 @@ async function onPush(e) {
     return;
   }
 
-  const data = { url: d.url || "/", kind: d.kind, callId: d.callId, token: d.actionToken, apiBase: d.apiBase, more: 0 };
+  const data = { url: d.url || "/", kind: d.kind, callId: d.callId, token: d.actionToken, apiBase: d.apiBase, messageId: d.messageId, more: 0 };
   let body = d.body || "";
 
   let alert = true;
@@ -258,7 +305,8 @@ async function onPush(e) {
     data,
     // Background windows are not proof the user heard an in-app sound. Keep burst replacements
     // quiet, but permit the first/cooldown alert even with a minimized iPop window.
-    silent: !alert || (d.kind !== "test" && (prefs?.soundEnabled === false || prefs?.volume === 0)),
+    // sound "none": the server wants this one seen, not heard (a KPI mail).
+    silent: !alert || d.sound === "none" || (d.kind !== "test" && (prefs?.soundEnabled === false || prefs?.volume === 0)),
   };
   if (d.kind === "call") {
     options.actions = [{ action: "jawab", title: "Answer" }, { action: "tolak", title: "Decline" }];
@@ -302,7 +350,7 @@ async function onClick(d, action) {
   }
 
   // "Jawab" (or a click on the call toast) opens /calls?answer=… — MainLayout accepts it.
-  const url = d.kind === "call" && d.callId ? `/calls?answer=${d.callId}` : (d.url || "/");
+  const url = d.kind === "call" && d.callId ? `/calls?answer=${d.callId}` : ipopOpenTarget(d.url || "/", self.location.origin);
   const wins = (await self.clients.matchAll({ type: "window", includeUncontrolled: true }))
     .filter(c => new URL(c.url).origin === self.location.origin && !/^\/open(\.html)?$/.test(new URL(c.url).pathname));
   // Installed iPop wins over a browser tab: the toast goes to the app window when one is open,

@@ -14,6 +14,10 @@ public sealed partial class ChatService
     /// re-reading the same message) changes nothing, and callers then skip the sender ping / room broadcast.
     public bool LastReceiptChanged { get; private set; }
 
+    /// Whether the last RecordReadAsync moved the reader's own read position forward (LastReadMessageAt). Independent of
+    /// read receipts: a reader with receipts off still advances, and that is what closes their own Notifier popup.
+    public bool LastReadAdvanced { get; private set; }
+
     public async Task<bool> RecordDeliveryAsync(Guid userId, Guid messageId, CancellationToken ct)
     {
         LastReceiptChanged = false;
@@ -59,6 +63,7 @@ public sealed partial class ChatService
     private async Task<bool> RecordReadAsync(Guid userId, Guid messageId, CancellationToken ct, bool retried)
     {
         LastReceiptChanged = false;
+        LastReadAdvanced = false;
         var msg = await db.ChatMessages.AsNoTracking()
             .Where(m => m.Id == messageId)
             .Select(m => new { m.RoomId, m.CreatedAt, m.SenderId })
@@ -131,7 +136,8 @@ public sealed partial class ChatService
             }
         }
 
-        if (readerSettings.LastReadMessageAt is null || msg.CreatedAt > readerSettings.LastReadMessageAt)
+        var positionAdvanced = readerSettings.LastReadMessageAt is null || msg.CreatedAt > readerSettings.LastReadMessageAt;
+        if (positionAdvanced)
             readerSettings.LastReadMessageAt = msg.CreatedAt;
 
         // Only receipt rows count as a change worth telling the room (LastReadMessageAt is the reader's own business).
@@ -142,6 +148,7 @@ public sealed partial class ChatService
         {
             await db.SaveChangesAsync(ct);
             LastReceiptChanged = receiptsChanged;
+            LastReadAdvanced = positionAdvanced;
         }
         catch (DbUpdateException ex) when (IsUniqueConstraintViolation(ex) && !retried)
         {

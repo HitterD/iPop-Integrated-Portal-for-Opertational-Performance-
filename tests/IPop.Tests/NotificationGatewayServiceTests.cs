@@ -128,13 +128,13 @@ public class NotificationGatewayServiceTests
     }
 
     [Fact]
-    public async Task Enqueue_AllTarget_TargetsAllActiveUsers()
+    public async Task Enqueue_AllTarget_TargetsAllActiveUsersWhoEverSignedIn()
     {
         using var t = new TestDb();
         var c = AddClient(t);
-        t.AddUser("A");
-        t.AddUser("B");
-        t.AddUser("C", active: false); // inactive must be excluded
+        t.SignIn(t.AddUser("A").Id);
+        t.SignIn(t.AddUser("B").Id);
+        t.SignIn(t.AddUser("C", active: false).Id); // inactive must be excluded
         var svc = Svc(t);
 
         var result = await svc.EnqueueAsync(c.Id, BulkReq(target: new NotificationTarget(All: true)), default);

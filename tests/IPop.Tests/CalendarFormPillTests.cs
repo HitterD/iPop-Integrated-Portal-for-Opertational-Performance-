@@ -83,9 +83,10 @@ public class CalendarRepeatMoveMarkupTests
     {
         var dir = AppContext.BaseDirectory;
         while (dir is not null && !Directory.Exists(Path.Combine(dir, "src", "IPop.Web"))) dir = Path.GetDirectoryName(dir);
-        var razor = File.ReadAllText(Path.Combine(dir!, "src/IPop.Web/Pages/Calendar.razor"));
-        var block = razor[razor.IndexOf("cal-rcheck-row", StringComparison.Ordinal)..];
-        block = block[..block.IndexOf("@if (formError", StringComparison.Ordinal)];
+        // The repeat check moved out of the page into its own component (calendar #109 PR-1 split).
+        var block = File.ReadAllText(Path.Combine(dir!, "src/IPop.Web/Components/Calendar/CalendarRoomCheck.razor"));
+        block = block[block.IndexOf("cal-rcheck-row", StringComparison.Ordinal)..];
+        block = block[..block.IndexOf("@code", StringComparison.Ordinal)];
         Assert.DoesNotContain("FreeRooms.FirstOrDefault()", block);
         Assert.Contains("foreach (var room in occ.FreeRooms)", block);
         Assert.Contains("role=\"menuitemradio\"", block);

@@ -110,7 +110,7 @@ public sealed class PushState : IDisposable
         try
         {
             _self ??= DotNetObjectReference.Create(this);
-            await _js.InvokeVoidAsync("ipopPush.start", _self);
+            await _js.InvokeVoidAsync("ipopPush.start", _self, _http.BaseAddress?.ToString());
         }
         catch { /* old cached script: no triggers, start-up reconcile still runs */ }
         await HelloAsync();
@@ -331,6 +331,7 @@ public sealed class PushState : IDisposable
             {
                 HttpStatusCode.Unauthorized => PushError.From("unauthorized"),
                 HttpStatusCode.ServiceUnavailable => PushError.From("server_disabled"),
+                HttpStatusCode.Conflict => PushError.From("too_many_devices"),
                 _ => PushError.From("server_rejected"),
             }, null);
         }
@@ -534,6 +535,7 @@ public sealed record PushError(string Code, string Message)
         ["subscribe_failed"] = "The browser could not register for push.",
         ["no_key"] = "The server has no push key configured.",
         ["server_rejected"] = "The iPop server did not accept this device.",
+        ["too_many_devices"] = "Notifications are already on for the maximum number of devices. Remove one you no longer use in Settings > Notifications, then try again.",
         ["unauthorized"] = "Your session could not be verified; sign in again.",
         ["network"] = "Could not reach the iPop server; it will retry.",
     };

@@ -4,6 +4,7 @@
    to escape drawer overflow:auto. *@
 @inject AuthState Auth
 @inject IJSRuntime JS
+@inject HttpClient Http
 
 <div class="member-picker" @ref="wrap">
     @if (Value is not null)
@@ -12,7 +13,7 @@
             <span class="avatar" style="background:@(Value.AvatarColor);width:28px;height:28px;font-size:11px;font-weight:700">@(Value.Initials)</span>
             <span style="font-size:13px;font-weight:600;flex:1;color:var(--ink)">
                 @Value.Name
-                @if (AdminMode) { <span style="font-size:11.5px;font-weight:400;color:var(--ink-3);margin-left:4px">(@Value.Nik)</span> }
+                @if (AdminMode && !string.IsNullOrEmpty(Value.Nik)) { <span style="font-size:11.5px;font-weight:400;color:var(--ink-3);margin-left:4px">(@Value.Nik)</span> }
             </span>
             <button type="button" class="comp-btn" style="padding:4px;background:transparent;border:none;cursor:pointer;color:var(--ink-3);display:flex;align-items:center" @onclick="Clear" title="Clear selection">
                 <i data-lucide="x" style="width:14px;height:14px"></i>
@@ -36,14 +37,25 @@
     @if (results.Count > 0 && Value is null)
     {
         <div class="member-picker-pop" @ref="popRef" style="position:fixed;z-index:100" role="listbox" aria-label="People">
+            @{ var twins = MemberSearchRow.TwinNames(results); }
+            @{ var tell = Detailed ? MailRecipientLabel.For(results.Concat(Existing ?? [])) : null; }
             @for (var i = 0; i < results.Count; i++)
             {
                 var idx = i;
                 var r = results[i];
                 <button type="button" class="member-picker-opt @(activeIdx == idx ? "active" : "")" role="option" aria-selected="@(activeIdx == idx ? "true" : "false")"
                         @onmousemove="() => activeIdx = idx" @onmousedown="() => Pick(r)">
+                    @if (tell is not null)
+                    {
+                        <PersonAvatar UserId="@MailRecipientKey.IdOf(r)" Nik="@(MailRecipientKey.IdOf(r) is null ? MailRecipientKey.Identity(r) : null)" Photo="@MailRecipientKey.PhotoUrl(Http.BaseAddress, r.PhotoId)" Name="@r.Name" Size="34" Decorative="true" />
+                        <span class="txt"><span class="n">@r.Name @if (tell.IsSameName(r)) { <span class="mpo-same">Same name</span> }</span><span class="s">@tell.Sub(r)</span></span>
+                    }
+                    else
+                    {
                     <span class="avatar" style="background:@(r.AvatarColor)">@(r.Initials)</span>
-                    <span class="txt"><span class="n">@r.Name</span><span class="s">@r.PositionLabel</span></span>
+                    <span class="txt"><span class="n">@r.Name</span><span class="s">@(AdminMode ? r.PositionLabel : r.PlacementLabel)</span>@if (!AdminMode && twins.Contains(r.Name.Trim()) && !string.IsNullOrWhiteSpace(r.Email))
+                    {<span class="s mp-email">@r.Email</span>}</span>
+                    }
                     @if (AdminMode) { <span class="mono" style="font-size:10.5px;color:var(--ink-3)">@r.Nik</span> }
                 </button>
             }
@@ -57,8 +69,13 @@
 
 @code {
     [Parameter] public string? Placeholder { get; set; }
-    /// /admin pickers only: search and show NIK + position (the API honours it for admins only).
+    /// /admin pickers only (full=true): search and show NIK + position. The API decides: an Admin gets both, HC staff with
+    /// approval.manage or directory.manage get the NIK only (Approval and Org, owner 2026-12-18), anyone else neither.
     [Parameter] public bool AdminMode { get; set; }
+    /// Mail recipients: photo, department, and site / email only to tell two people with one name apart (decision d).
+    [Parameter] public bool Detailed { get; set; }
+    /// With Detailed: people already chosen elsewhere in the form, so a new "Budi Santoso" is compared with them too.
+    [Parameter] public IEnumerable<MemberSearchRow>? Existing { get; set; }
     [Parameter] public MemberSearchRow? Value { get; set; }
     [Parameter] public EventCallback<MemberSearchRow?> ValueChanged { get; set; }
 

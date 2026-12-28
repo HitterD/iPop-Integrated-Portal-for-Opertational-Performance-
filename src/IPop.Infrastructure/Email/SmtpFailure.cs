@@ -1,3 +1,4 @@
+using IPop.Infrastructure.Chat;
 using MailKit.Net.Smtp;
 
 namespace IPop.Infrastructure.Email;
@@ -45,5 +46,14 @@ public static class SmtpFailure
         NotConfiguredException => "smtp-not-configured",
         OperationCanceledException or TimeoutException => "smtp-timeout",
         _ => "smtp-error",
+    };
+
+    /// Log detail next to the reason: the exception type and the server's status names, never its text (it quotes the address).
+    public static string LogText(Exception ex) => ex switch
+    {
+        NotHandedOverException { InnerException: { } inner } => LogText(inner),
+        AmbiguousSendException { InnerException: { } inner } => LogText(inner),
+        SmtpCommandException c => $"SmtpCommandException ({c.StatusCode}, {c.ErrorCode})",
+        _ => ChatLogText.Failure(ex),
     };
 }

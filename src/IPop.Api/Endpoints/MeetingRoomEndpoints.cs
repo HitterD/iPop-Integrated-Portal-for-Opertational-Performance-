@@ -11,14 +11,14 @@ using Microsoft.EntityFrameworkCore;
 
 namespace IPop.Api.Endpoints;
 
-/// Calls & Meetings → Meeting Rooms: the five SJA Hall rooms (LiveKit "hall-{key}"), server recordings and the admin switches.
+/// Calls & Meetings → Meeting Rooms: the SJA Hall rooms (LiveKit "hall-{key}"), server recordings and the admin switches.
 public static class MeetingRoomEndpoints
 {
     public record VideoRequest(bool Allowed);
     public record RetentionRequest(int Days);
     public record JoinRequest(string? Password);
     /// v3: EndAt (UTC) wins; Minutes is the v2 form (from the start). One of them is required.
-    public record UseNowRequest(int? Minutes, string? Title, IReadOnlyList<string>? AttendeeNiks, DateTime? EndAt = null);
+    public record UseNowRequest(int? Minutes, string? Title, IReadOnlyList<string>? AttendeeNiks, DateTime? EndAt = null, string? TimeZone = null);
     public record UseNowResponse(Guid MeetingId, MeetingRoomJoinDto? Join);
     public record ExtendResponse(DateTime EndAt);
     public record ChatRequest(string? Text);
@@ -50,6 +50,15 @@ public static class MeetingRoomEndpoints
                     req.Title, req.AttendeeNiks ?? [], ct)
                 : await rooms.UseNowAsync(me, key, req.Minutes!.Value, req.Title, req.AttendeeNiks ?? [], ct);
             if (error is not null) return UseNowError(error, max);
+            if (RoomBookingRules.KnownZone(req.TimeZone) is { } zone)   // the clock the invitation is written in
+            {
+                try { await db.Meetings.Where(x => x.Id == meetingId).ExecuteUpdateAsync(s => s.SetProperty(x => x.TimeZone, zone), ct); }
+                catch (Exception e) when (!ct.IsCancellationRequested)
+                {
+                    // The room is booked: the invitation then uses the organizer's saved zone.
+                    MeetingEndpoints.NotifyLog(http)?.LogWarning(e, "Meeting {Meeting}: time zone not saved", meetingId);
+                }
+            }
             await MeetingEndpoints.NotifyMeetingChangedAsync(db, realtime, meetingId!.Value, [], ct);
             var invited = await db.MeetingAttendees.AsNoTracking().Where(a => a.MeetingId == meetingId && a.UserId != me).Select(a => a.UserId).ToListAsync(ct);
             if (notifs is not null && invited.Count > 0)
@@ -64,7 +73,7 @@ public static class MeetingRoomEndpoints
                 await MeetingEndpoints.PublishBestEffortAsync(notifs, log, "meeting.invited", $"Meeting invite: {title}",
                     MeetingEndpoints.InviteMessage(name, title, start, m.Location, m.RoomPassword), invited, "normal",
                     $"/calls?tab=scheduled&meeting={meetingId}", me);
-                await CalendarDelegateEndpoints.ForwardInvitesAsync(db, notifs, log, invited, title, start, name, null, ct);
+                await CalendarDelegateEndpoints.ForwardInvitesAsync(db, notifs, log, meetingId, invited, title, start, name, null, ct);
             }
             // The booking stands even when joining fails (e.g. media down): the client can join from the card.
             var join = await rooms.JoinAsync(me, key, null, ct);
@@ -96,6 +105,7 @@ public static class MeetingRoomEndpoints
                     return Results.Json(new { code = error, message = "The meeting server is not reachable right now." }, statusCode: 503);
                 case not null: return Results.Json(new { code = "room_booked", message = "The room is booked right after this meeting." }, statusCode: 409);
             }
+            await IPop.Infrastructure.Meetings.MeetingNeeds.MovedAsync(db, realtime, [meetingId!.Value], MeetingEndpoints.NotifyLog(http));
             // Calendars and meeting lists of everyone involved follow the new end.
             await MeetingEndpoints.NotifyMeetingChangedAsync(db, realtime, meetingId!.Value, [], ct);
             return Results.Ok(new ExtendResponse(endAt!.Value));
@@ -112,6 +122,10 @@ public static class MeetingRoomEndpoints
 
         g.MapPost("/{key}/recordings", async (string key, HttpContext http, IPopDbContext db, IMeetingRecordingService recs, CancellationToken ct) =>
             await UserIdAsync(http, db, ct) is { } me ? RecordingResponse(await recs.StartAsync(me, key, ct)) : Results.Unauthorized());
+
+        // The Record menu asks before it is clicked: { full }.
+        g.MapGet("/recorders", async (IMeetingRecordingService recs, CancellationToken ct) =>
+            Results.Ok(new RecordersResponse(await recs.RecordersFullAsync(ct))));
 
         g.MapPost("/recordings/{id:guid}/stop", async (Guid id, HttpContext http, IPopDbContext db, IMeetingRecordingService recs, CancellationToken ct) =>
             await UserIdAsync(http, db, ct) is { } me ? RecordingResponse(await recs.StopAsync(me, id, ct)) : Results.Unauthorized());
@@ -135,7 +149,10 @@ public static class MeetingRoomEndpoints
             RecordingFileCache cache, CancellationToken ct) => FileAsync(id, t, download, http, db, recs, tickets, permissions, cache, ct))
             .AllowAnonymous();
 
+        g.MapMeetingLinks();
+
         var a = app.MapGroup("/api/admin/meeting-rooms").RequireAuthorization("AdminOnly");
+        a.MapRoomDetails();
 
         a.MapGet("", async (IMeetingRoomService rooms, IMeetingRecordingService recs, ISettings settings, ILiveKitEgress egress,
             HttpContext http, IPopDbContext db, CancellationToken ct) =>
@@ -186,7 +203,10 @@ public static class MeetingRoomEndpoints
     public static IResult RangeError(string? reason) =>
         Results.Json(new { code = "invalid_range", reason, message = RoomBookingRules.Message(reason) }, statusCode: 400);
 
-    public static IResult LimitsResponse() => Results.Ok(RoomBookingRules.Limits);
+    public static IResult LimitsResponse() => Results.Ok(RoomBookingRules.Limits with
+    {
+        RoomKeys = IPop.Application.Hall.HallBooking.Rooms.Select(r => r.Key).ToList(),
+    });
 
     /// GET /{key}/availability?date=YYYY-MM-DD (the viewer's local day): RoomDayDto. 400 bad/missing date or more than 60 days
     /// ahead (code too_far); 404 unknown room. Past days are allowed (read only).
@@ -230,12 +250,16 @@ public static class MeetingRoomEndpoints
         "unknown_room" => Results.Json(new { code = r.Error, message = "That room does not exist." }, statusCode: 404),
         "room_full" => Results.Json(new { code = r.Error, message = "This room is full (20 people).", suggestions = r.Suggestions }, statusCode: 409),
         "no_booking" => Results.Json(new { code = r.Error, message = "Book a room to use it." }, statusCode: 409),
-        "password_required" => Results.Json(new { code = r.Error, message = "Enter the 6-digit password from the iPop meeting invite." }, statusCode: 403),
+        "password_required" => Results.Json(new { code = r.Error, message = "Enter the 6-digit passcode from the iPop meeting invite." }, statusCode: 403),
         // Generic: never says whether the booking or the user exists.
-        "wrong_password" => Results.Json(new { code = r.Error, message = "That password is not right." }, statusCode: 403),
+        "wrong_password" => Results.Json(new { code = r.Error, message = "That passcode is not right." }, statusCode: 403),
+        MeetingRemovals.Error => Results.Json(new { code = r.Error, message = MeetingRemovals.Message }, statusCode: 403),
+        "room_locked" => Results.Json(new { code = r.Error, message = "The room is locked. Nobody new can join for now." }, statusCode: 409),
         "too_many_attempts" => Results.Json(new { code = r.Error, message = "Too many tries. Wait 5 minutes and try again." }, statusCode: 429),
         _ => Results.Json(new { code = "media_unavailable", message = "The meeting server is not reachable right now." }, statusCode: 503),
     };
+
+    public record RecordersResponse(bool Full);
 
     public static IResult RecordingResponse(MeetingRecordingResult r) => r.Error switch
     {
@@ -243,6 +267,7 @@ public static class MeetingRoomEndpoints
         "unknown_room" or "not_found" => Results.Json(new { code = r.Error, message = "Not found." }, statusCode: 404),
         "not_in_room" => Results.Json(new { code = r.Error, message = "Join the room first." }, statusCode: 403),
         "already_recording" => Results.Json(new { code = r.Error, message = "This room is already being recorded to the server." }, statusCode: 409),
+        "recorders_full" => Results.Json(new { code = r.Error, message = "Other meetings are using every server recorder. Record to this PC, or try again in a few minutes." }, statusCode: 409),
         _ => Results.Json(new { code = "egress_unavailable", message = "Server recording is not available right now. Try Record to this PC." }, statusCode: 503),
     };
 
@@ -342,9 +367,10 @@ public static class MeetingRoomEndpoints
         if (!string.IsNullOrEmpty(ticket))
         {
             if (tickets.Verify(recordingId, ticket) is not { } userId) return null;
-            var now = DateTime.UtcNow;
+            // Admin lock only (AccessTokenGuard.IsAdminLock): the wrong-password lock does not stop signed-in viewing.
+            var adminLockFrom = DateTime.UtcNow.AddDays(1);
             if (!await db.Users.AsNoTracking().AnyAsync(u => u.Id == userId && u.IsActive && !u.MustChangePassword
-                    && (u.LockedUntil == null || u.LockedUntil <= now), ct)) return null;
+                    && (u.LockedUntil == null || u.LockedUntil <= adminLockFrom), ct)) return null;
             if (!await permissions.IsAllowedAsync(userId, "calls.use", null, ct)) return null;
             var admin = await db.UserRoles.AsNoTracking().AnyAsync(r => r.UserId == userId && r.Role.Name == "Admin", ct);
             return new FileViewer(userId, admin);
@@ -364,7 +390,7 @@ public static class MeetingRoomEndpoints
         catch (System.Text.Json.JsonException) { return null; }
     }
 
-    private static async Task<Guid?> UserIdAsync(HttpContext http, IPopDbContext db, CancellationToken ct)
+    internal static async Task<Guid?> UserIdAsync(HttpContext http, IPopDbContext db, CancellationToken ct)
     {
         // The access token already carries the user id (sub); only tokens without it fall back to the NIK lookup.
         if (IPop.Api.Auth.CurrentUser.IdFromToken(http.User) is { } fromToken) return fromToken;

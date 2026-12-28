@@ -27,6 +27,11 @@
 <PageTitle>Messages — IPop</PageTitle>
 <IPop.Web.Components.Phone.PullRefresh Prefix="=/chat" OnRefresh="ChatSvc.LoadRoomsAsync" />
 <div class="chat-live-status" role="status" aria-live="polite" aria-atomic="true">@A11yLiveText</div>
+@* Desktop only, and only with unsaved text: Blazor's lock breaks the phone's Back layers (ipop.mobile history entries). *@
+@if (!Phone.IsPhone && EditDirty)
+{
+    <NavigationLock OnBeforeInternalNavigation="OnBeforeNavigation" />
+}
 
 <div class="chat-area @(mobileRoomsOpen ? "rooms-open" : "") @(ChatSvc.ActiveRoomId is not null && !newChatOpen ? "m-detail" : "") @(drawerOpen ? "with-drawer" : "") @(globalDrawerView is not null ? "with-global-drawer" : "")" @onclick="CloseCtx">
     @* ============ ROOM PANE ============ *@
@@ -146,7 +151,7 @@
                 @foreach (var room in pinned)
                 {
                     var isActiveP = room.Id == ChatSvc.ActiveRoomId;
-                    <div class="room-item @(isActiveP ? "active" : "") @(menuRoomId == room.Id ? "menu-open" : "") @((isActiveP && ChatSvc.IsOpening ? "busy" : "") + (Phone.IsPhone ? " m-pinned" : ""))" @onclick="() => OpenRoom(room.Id)">
+                    <div class="room-item @(isActiveP ? "active" : "") @(menuRoomId == room.Id ? "menu-open" : "") @((isActiveP && ChatSvc.IsOpening ? "busy" : "") + (Phone.IsPhone ? " m-pinned" : ""))" @onclick="() => OpenRoom(room.Id)" tabindex="0" role="button" @onkeydown="e => OnRoomKeyDown(e, room.Id)">
                         <div class="room-av-wrap">
                             <div class="room-av @(room.Type == "dm" ? "person-av" : "group-av")" style="background:@GetRoomColor(room)">
                                 @if (room.AvatarUrl is not null) { <img class="room-photo" src="@PhotoUrl(room.AvatarUrl)" alt="" style="width:100%;height:100%;border-radius:inherit" /> }
@@ -166,7 +171,7 @@
                                 <span class="room-preview @(room.HasUnreadMention ? "mention-hl" : "") @(string.IsNullOrEmpty(room.LastMessage) ? "empty-preview" : "")">
                                     @(string.IsNullOrEmpty(room.LastMessage) ? "No messages yet" : room.LastMessage)
                                 </span>
-                                <div class="room-badges" style="position:relative">
+                                <div class="room-badges" style="position:relative" @onkeydown:stopPropagation="true">
                                     <button type="button" class="icon-btn room-pin-btn" style="border:none;background:transparent;padding:0;width:16px;height:16px;color:var(--accent);cursor:pointer" title="Unpin conversation" @onclick="() => TogglePin(room)" @onclick:stopPropagation="true">
                                         <i data-lucide="arrow-up-to-line" class="room-pin-ic"></i>
                                     </button>
@@ -220,7 +225,7 @@
                 @foreach (var room in recent)
                 {
                     var isActiveR = room.Id == ChatSvc.ActiveRoomId;
-                    <div class="room-item @(isActiveR ? "active" : "") @(menuRoomId == room.Id ? "menu-open" : "") @(isActiveR && ChatSvc.IsOpening ? "busy" : "")" @onclick="() => OpenRoom(room.Id)">
+                    <div class="room-item @(isActiveR ? "active" : "") @(menuRoomId == room.Id ? "menu-open" : "") @(isActiveR && ChatSvc.IsOpening ? "busy" : "")" @onclick="() => OpenRoom(room.Id)" tabindex="0" role="button" @onkeydown="e => OnRoomKeyDown(e, room.Id)">
                         <div class="room-av-wrap">
                             <div class="room-av @(room.Type == "dm" ? "person-av" : "group-av")" style="background:@GetRoomColor(room)">
                                 @if (room.AvatarUrl is not null) { <img class="room-photo" src="@PhotoUrl(room.AvatarUrl)" alt="" style="width:100%;height:100%;border-radius:inherit" /> }
@@ -240,7 +245,7 @@
                                 <span class="room-preview @(room.HasUnreadMention ? "mention-hl" : "") @(string.IsNullOrEmpty(room.LastMessage) ? "empty-preview" : "")">
                                     @(string.IsNullOrEmpty(room.LastMessage) ? "No messages yet" : room.LastMessage)
                                 </span>
-                                <div class="room-badges" style="position:relative">
+                                <div class="room-badges" style="position:relative" @onkeydown:stopPropagation="true">
                                     <button type="button" class="icon-btn room-pin-hover" style="border:none;background:transparent;padding:0;width:16px;height:16px;color:var(--ink-4);cursor:pointer" title="Pin conversation" @onclick="() => TogglePin(room)" @onclick:stopPropagation="true">
                                         <i data-lucide="arrow-up-to-line" style="width:12px;height:12px"></i>
                                     </button>
@@ -302,7 +307,7 @@
                     }
                 </div>
             }
-            else if (!rooms.Any() && PeopleWithoutDm.Count == 0)
+            else if (!rooms.Any() && searchPeopleTotal == 0)
             {
                 <div class="empty-state">
                     <i data-lucide="message-circle"></i>
@@ -318,27 +323,10 @@
                 </button>
             }
 
-            @* Searching: colleagues you have no DM with yet, one click from a new conversation. *@
-            @{ var people = PeopleWithoutDm; }
-            @if (people.Count > 0)
+            @* Searching: colleagues you have no DM with yet, one click from a new conversation (server paged, 20 at a time). *@
+            @if (searchActive)
             {
-                <div class="room-section-label room-people-head"><span>People</span></div>
-                <div class="room-people" role="list">
-                    @foreach (var person in people)
-                    {
-                        var p = person;
-                        <div class="nc-row static room-person" role="listitem">
-                            <PersonAvatar Nik="@p.Nik" Name="@p.Name" Size="36" Status="@(p.PresenceStatus == "on" ? "on" : null)" Decorative="true" />
-                            <div class="nc-info">
-                                <div class="nc-name" title="@p.Name">@p.Name</div>
-                                @if (!string.IsNullOrWhiteSpace(p.Department)) { <div class="nc-pos">@p.Department</div> }
-                            </div>
-                            <button type="button" class="chat-now-btn" disabled="@(startingSearchDm is not null)" @onclick="() => ChatNow(p)" aria-label="@($"Chat now with {p.Name}")">
-                                @(startingSearchDm == p.Id ? "Opening…" : "Chat now")
-                            </button>
-                        </div>
-                    }
-                </div>
+                <SidebarPeople Query="@roomSearchQuery" Starting="startingSearchDm" OnChatNow="ChatNow" OnTotal="OnSidebarPeopleTotal" />
             }
 
             @if (!searchActive)
@@ -369,9 +357,9 @@
                 </button>
                 @if (ChatSvc.ActiveRoom.Type == "dm")
                 {
-                    var dmMember = ChatSvc.ActiveRoom.Members.FirstOrDefault(m => m.Nik != GetCurrentUserNik());
-                    var hasPhoto = IPop.Web.Models.AvatarPhotos.Url(dmMember?.Nik) is not null;
-                    <button type="button" class="header-avatar-btn person-av @(hasPhoto ? "avatar-viewable" : "")" style="background:@GetActiveRoomColor()" title="@(hasPhoto ? "View photo" : "View profile")" aria-label="@(hasPhoto ? "View photo" : "View profile")" @onclick="() => OpenHeaderAvatar(dmMember?.Nik, dmMember?.Name)">
+                    var dmMember = ChatSvc.ActiveRoom.Members.FirstOrDefault(m => m.UserId != GetCurrentUserId());
+                    var hasPhoto = IPop.Web.Models.AvatarPhotos.Url(dmMember?.UserId) is not null;
+                    <button type="button" class="header-avatar-btn person-av @(hasPhoto ? "avatar-viewable" : "")" style="background:@GetActiveRoomColor()" title="@(hasPhoto ? "View photo" : "View profile")" aria-label="@(hasPhoto ? "View photo" : "View profile")" @onclick="() => OpenHeaderAvatar(dmMember?.UserId, dmMember?.Name)">
                         @GetActiveRoomInitials()
                     </button>
                 }
@@ -391,20 +379,20 @@
                         {
                             <span class="mute-chip" title="Notifications muted"><i data-lucide="bell-off"></i></span>
                         }
+                        <DmLeave Room="ChatSvc.ActiveRoom" CurrentUserId="@GetCurrentUserId()" />
                     </div>
                     <div class="header-status-line">
                         @if (ChatSvc.ActiveRoom.Type == "dm")
                         {
-                            var dmMember = ChatSvc.ActiveRoom.Members.FirstOrDefault(m => m.Nik != GetCurrentUserNik());
+                            var dmMember = ChatSvc.ActiveRoom.Members.FirstOrDefault(m => m.UserId != GetCurrentUserId());
                             if (dmMember is not null)
                             {
-                                <span class="status-dot @(dmMember.PresenceStatus ?? "off")"></span>
-                                <span class="status-txt">@PresenceLabel(dmMember.PresenceStatus, dmMember.LastSeenAt)@(dmPerson is not null && !string.IsNullOrWhiteSpace(dmPerson.Department) && dmPerson.Department != "—" ? $" · {dmPerson.Department}" : "")</span>
+                                <DmStatusLine Status="@dmMember.PresenceStatus" Presence="@PresenceLabel(dmMember.PresenceStatus, dmMember.LastSeenAt, dmMember.BackOn)" JobLine="@DmHeaderJobLine(dmMember)" />
                             }
                         }
                         else
                         {
-                            <span class="status-txt">@ChatSvc.ActiveRoom.MemberCount members · @ChatSvc.ActiveRoom.OnlineCount online · @string.Join(", ", ChatSvc.ActiveRoom.Members.Take(3).Select(m => m.Nik == GetCurrentUserNik() ? "You" : IPop.Application.PersonName.Short(m.Name)))</span>
+                            <span class="status-txt">@ChatSvc.ActiveRoom.MemberCount members · @ChatSvc.ActiveRoom.OnlineCount online · @string.Join(", ", ChatSvc.ActiveRoom.Members.Take(3).Select(m => m.UserId == GetCurrentUserId() ? "You" : IPop.Application.PersonName.Short(m.Name)))</span>
                         }
                     </div>
                 </div>
@@ -413,18 +401,25 @@
                     var isActPinned = activeRoomList?.IsPinned ?? false;
                 }
                 @* Search · Call · Info. Calendar, meeting, pins, files, members and settings live in Info. *@
+                <span aria-hidden="true" class="fir" data-xmas-tree="mobile"></span>
                 <div class="header-actions">
                     <button type="button" class="header-icon-btn m-opt @(searchOpen ? "on" : "")" title="Search in chat" aria-label="Search in chat" @onclick="() => searchOpen = !searchOpen">
                         <i data-lucide="search"></i>
                     </button>
                     @if (ChatSvc.ActiveRoom.Type == "dm")
                     {
-                        var dmMember = ChatSvc.ActiveRoom.Members.FirstOrDefault(m => m.Nik != GetCurrentUserNik());
+                        var dmMember = ChatSvc.ActiveRoom.Members.FirstOrDefault(m => m.UserId != GetCurrentUserId());
                         if (dmMember is not null)
                         {
-                            <button type="button" class="header-icon-btn" title="Call" aria-label="Start call" @onclick="() => StartCallWith(dmMember.Nik)">
+                            <button type="button" class="header-icon-btn" title="Call" aria-label="Start call" @onclick="() => StartCallWith(dmMember.UserId)">
                                 <i data-lucide="phone"></i>
                             </button>
+                            @if (CallStateSvc.VideoFeature)
+                            {
+                                <button type="button" class="header-icon-btn" title="Video call" aria-label="Start video call" @onclick="() => StartVideoCallWith(dmMember.UserId)">
+                                    <i data-lucide="video"></i>
+                                </button>
+                            }
                         }
                     }
                     else
@@ -546,13 +541,15 @@
                     @* ---- Messages ---- *@
                     <div class="date-float" aria-hidden="true" @ref="datePillRef"></div>
                     <div class="date-float-veil" aria-hidden="true"></div>
+                    <canvas class="xm-snow" aria-hidden="true"></canvas>
                     <div class="messages" @ref="messagesRef">
+                        <CascadingValue TValue="IChatThreadEditHost" Value="this">
                         <ChatMessageList @ref="msgList"
                                          ListElement="messagesRef"
                                          RoomId="ChatSvc.ActiveRoomId"
                                          Room="ChatSvc.ActiveRoom"
                                          Messages="ChatSvc.ActiveMessages"
-                                         CurrentUserNik="@GetCurrentUserNik()"
+                                         CurrentUserId="@GetCurrentUserId()"
                                          RoomError="ChatSvc.RoomError"
                                          OlderError="ChatSvc.OlderError"
                                          IsLoadingMessages="ChatSvc.IsLoadingMessages"
@@ -566,7 +563,8 @@
                                          UnreadDividerMsgId="unreadDividerMsgId"
                                          MToolsMsgId="mToolsMsgId"
                                          ReactPickerMsgId="reactPickerMsgId"
-                                         EditingMsgId="editingMsgId"
+                                         EditingMsgId="edit?.Message.Id"
+                                         FlashMsgId="flashMsgId"
                                          ExpandedThreadId="expandedThreadId"
                                          IsPhone="Phone.IsPhone"
                                          ReactEmojis="ReactEmoji"
@@ -578,7 +576,7 @@
                                          IsFailed="ChatSvc.IsFailed"
                                          SendFailureText="ChatSvc.SendFailureText"
                                          A11yLabel="A11yRowLabel"
-                                         OnRetryRoom="ChatSvc.RetryActiveRoomAsync"
+                                         OnRetryRoom="RetryRoom"
                                          OnRetryOlder="RetryOlder"
                                          OnLoadOlder="LoadOlder"
                                          OnToggleMobileTools="ToggleMobileTools"
@@ -594,20 +592,9 @@
                                          OnOpenReply="OpenReplyOrigin"
                                          OnOpenAttachment="t => OpenAttachment(t.Item1, t.Item2)"
                                          OnRetryFailed="id => ChatSvc.RetryAsync(id)"
-                                         OnRestoreFailed="RestoreFailedMessage">
-                            <EditTemplate Context="_">
-                                @* stopPropagation: taps and right-clicks inside the editor must not toggle the
-                                   message tools or swallow the textarea's native context menu. *@
-                                <div class="bubble-wrap edit-wrap" @onclick:stopPropagation @oncontextmenu:stopPropagation>
-                                    <textarea @ref="editRef" class="input-wrap edit-textarea" aria-label="Edit message"
-                                              @bind="editText" @bind:event="oninput" @onkeydown="OnEditKeyDown"></textarea>
-                                    <div class="edit-actions">
-                                        <button class="comp-btn" @onclick="SaveEdit">Save</button>
-                                        <button class="comp-btn" @onclick="CancelEdit">Cancel</button>
-                                    </div>
-                                </div>
-                            </EditTemplate>
-                        </ChatMessageList>
+                                         OnRestoreFailed="RestoreFailedMessage" />
+                        </CascadingValue>
+                        <DmLeave Room="ChatSvc.ActiveRoom" CurrentUserId="@GetCurrentUserId()" Strip="true" />
                     </div>
 
                     <JumpToLatestButton @ref="jumpButton" Away="showJumpToLatest" NewCount="newBelowCount" OnJump="JumpToLatest" />
@@ -625,7 +612,7 @@
                         <div class="at-toast" role="status"><i data-lucide="circle-alert"></i><span><b>@man.Lead</b> @man.Text</span></div>
                     }
                     @* ---- Apple-style Composer ---- *@
-                    <div class="composer-wrap" @ref="composerWrapRef" data-uploading="@(uploading ? "true" : "false")">
+                    <div class="composer-wrap @(edit is null ? "" : "is-edit")" @ref="composerWrapRef" data-uploading="@(uploading ? "true" : "false")">
                         @* v6: emoji popover (smile inside the input) and the "+" menu; stickers live under "+". *@
                         @if (pickerOpen)
                         {
@@ -690,7 +677,7 @@
                                           IsOpen="mentionPopupOpen"
                                           Query="@mentionFilter"
                                           Candidates="@mentionSuggestions"
-                                          CurrentUserNik="@GetCurrentUserNik()"
+                                          CurrentUserId="@GetCurrentUserId()"
                                           ShowAll="mentionShowAll"
                                           AllCount="MentionAllCount"
                                           AllOff="MentionAllOff"
@@ -725,7 +712,11 @@
                             </div>
                         }
 
-                        @if (replyToMsg is not null)
+                        @if (edit is not null)
+                        {
+                            <IPop.Web.Components.Chat.EditBar Session="edit" Quote="@EditQuote(edit.Message)" OnGo="GoToEdited" OnCancel="CancelEdit" OnRetry="SaveEdit" />
+                        }
+                        else if (replyToMsg is not null)
                         {
                             <div class="reply-bar">
                                 <i data-lucide="reply" class="reply-bar-ic"></i>
@@ -744,43 +735,21 @@
                                 <button type="button" class="icon-btn" aria-label="Dismiss upload message" @onclick="() => { uploadError = null; failedUpload = null; }"><i data-lucide="x"></i></button>
                             </div>
                         }
-
-                        @if (pendingAttachments.Count > 0)
+                        @if (ChatSvc.ActiveRoomId is { } voiceRoom)
                         {
-                            <div class="pending-strip">
-                                @foreach (var att in pendingAttachments)
-                                {
-                                    var a = att;
-                                    var dto = a.AsDto();
-                                    <div @key="a.Id" class="pending-item @(a.PreviewUrl is not null ? "has-thumb" : "")" title="@a.FileName">
-                                        @if (a.PreviewUrl is not null)
-                                        {
-                                            <img class="mi-revealed" src="@a.PreviewUrl" alt="@a.FileName" />
-                                        }
-                                        else
-                                        {
-                                            <span class="ic attachment-icon" style="--attachment-accent:@ChatAttachments.Accent(dto)">
-                                                <i data-lucide="@ChatAttachments.Icon(dto)"></i>
-                                            </span>
-                                            <span class="txt">
-                                                <span class="nm">@a.FileName</span>
-                                                <span class="sz">@ChatAttachments.TypeLabel(dto) · @ChatAttachments.FormatSize(a.FileSize)</span>
-                                            </span>
-                                        }
-                                        <button type="button" class="rm" title="Remove" aria-label="Remove attachment" @onclick="() => RemovePending(a.Id)" @onclick:stopPropagation>
-                                            <i data-lucide="x"></i>
-                                        </button>
-                                    </div>
-                                }
-                            </div>
+                            @foreach (var voice in ChatSvc.FailedVoices(voiceRoom))
+                            {
+                                <VoiceRetryBar @key="voice.Key" Busy="ChatSvc.IsVoiceSending(voice.Key)" OnRetry="() => SendVoiceAsync(voice)" OnDiscard="() => ChatSvc.ForgetVoice(voice.Key)" />
+                            }
                         }
 
-                        @if (uploading)
+                        @if (edit is null)
                         {
-                            <div class="pending-strip" role="status" aria-live="polite">
-                                <div class="pending-item uploading"><span class="att-skeleton"></span></div>
-                                <span>Uploading @uploadingFiles file(s)…</span>
-                            </div>
+                            <IPop.Web.Components.Chat.ComposerPendingStrip Items="pendingAttachments"
+                                                                            Uploading="uploading"
+                                                                            UploadingCount="uploadingFiles"
+                                                                            OnRemove="RemovePending"
+                                                                            OnOpenOverlayAt="OpenOverlayAt" />
                         }
 
                         @if (ComposerWireText().Length >= 3500)
@@ -792,16 +761,18 @@
                             <IPop.Web.Components.Chat.LinkPreviewCard @key="composerPreview" Url="@composerPreview" Composer="true" OnRemove="RemoveComposerPreview" />
                         }
                         <div class="composer v6-composer">
-                            <InputFile @ref="fileInput" OnChange="OnFileSelected" class="hidden-input" accept="*/*" multiple />
+                            <InputFile @ref="fileInput" OnChange="e => OnFileSelectedFrom(e, fileInput?.Element)" class="hidden-input" accept="*/*" multiple />
                             <InputFile @ref="groupPhotoInput" OnChange="OnGroupPhotoSelected" class="hidden-input" accept="image/png,image/jpeg,image/webp,image/gif" />
                             @if (Phone.IsPhone)
                             {
                                 @* CH2 Gallery / Camera: same upload path, narrower pickers. *@
-                                <InputFile @ref="phoneGalleryInput" OnChange="OnFileSelected" class="hidden-input" accept="image/*,video/*" multiple />
-                                <InputFile @ref="phoneCameraInput" OnChange="OnFileSelected" class="hidden-input" accept="image/*" capture="environment" />
+                                <InputFile @ref="phoneGalleryInput" OnChange="e => OnFileSelectedFrom(e, phoneGalleryInput?.Element)" class="hidden-input" accept="image/*,video/*" multiple />
+                                <InputFile @ref="phoneCameraInput" OnChange="e => OnFileSelectedFrom(e, phoneCameraInput?.Element)" class="hidden-input" accept="image/*" capture="environment" />
                             }
                             @if (isRecordingVoice)
                             {
+                                @* Escape drops the recording and nothing under it (on top of the stack, so nothing else takes the key). *@
+                                <OverlayHook OnClose="() => DropRecording()" History="false" />
                                 <button type="button" class="v6-rec-trash" title="Discard recording" aria-label="Discard recording" @onclick="CancelVoiceRecord">
                                     <i data-lucide="trash-2"></i>
                                 </button>
@@ -817,17 +788,21 @@
                             else
                             {
                                 var hasDraft = !string.IsNullOrWhiteSpace(messageText) || pendingAttachments.Count > 0;
-                                <button type="button" class="v6-plus @(plusMenuOpen ? "on" : "") @(uploading ? "busy" : "")"
-                                        title="Attach, sticker, more" aria-label="More composer actions" aria-haspopup="menu" aria-expanded="@(plusMenuOpen ? "true" : "false")"
-                                        disabled="@uploading"
-                                        @onclick="() => { plusMenuOpen = !plusMenuOpen; pickerOpen = false; stickerOpen = false; }" @onclick:stopPropagation>
-                                    <i data-lucide="@(uploading ? "loader" : "plus")"></i>
-                                </button>
+                                @if (edit is null)
+                                {
+                                    <button type="button" class="v6-plus @(plusMenuOpen ? "on" : "") @(uploading ? "busy" : "")"
+                                            title="Attach, sticker, more" aria-label="More composer actions" aria-haspopup="menu" aria-expanded="@(plusMenuOpen ? "true" : "false")"
+                                            disabled="@uploading"
+                                            @onclick="() => { plusMenuOpen = !plusMenuOpen; pickerOpen = false; stickerOpen = false; }" @onclick:stopPropagation>
+                                        <i data-lucide="@(uploading ? "loader" : "plus")"></i>
+                                    </button>
+                                }
                                 <div class="v6-input">
                                     <textarea @ref="composerRef" class="input-wrap"
                                               data-mention-open="@(MentionListVisible ? "1" : "0")"
                                               aria-autocomplete="list" aria-expanded="@(MentionListVisible ? "true" : "false")"
-                                              placeholder="@ComposerPlaceholder" aria-label="@ComposerPlaceholder"
+                                              placeholder="@(edit?.Placeholder ?? ComposerPlaceholder)" aria-label="@(edit?.Placeholder ?? ComposerPlaceholder)"
+                                              readonly="@(edit?.Busy == true)"
                                               @bind="messageText"
                                               @bind:event="oninput"
                                               @bind:after="OnComposerInput"
@@ -837,7 +812,14 @@
                                             @onmousedown:preventDefault @onclick="ToggleEmojiPicker" @onclick:stopPropagation>
                                         <i data-lucide="smile"></i>
                                     </button>
-                                    @if (hasDraft || uploading || sendFlying)
+                                    @if (edit is not null)
+                                    {
+                                        <button type="button" class="v6-send on eb-save @(edit.Busy ? "mi-send-busy" : "")" title="Save" aria-label="Save edit"
+                                                disabled="@(!CanSaveEdit)" @onclick="SaveEdit">
+                                            <i data-lucide="check"></i>
+                                        </button>
+                                    }
+                                    else if (hasDraft || uploading || sendFlying)
                                     {
                                         @* Micro #15: a ring spins while uploads are pending; the arrow flies out on send. *@
                                         <button type="button" @ref="sendBtnRef" class="v6-send on @(uploading ? "mi-send-busy" : "") @(sendFlying ? "mi-send-fly" : "")" title="@(uploading ? "Uploading…" : "Send")" aria-label="@(uploading ? "Uploading attachments" : "Send message")" disabled="@uploading" @onclick="SendMessage">
@@ -854,6 +836,29 @@
                             }
                         </div>
                     </div>
+                    <IPop.Web.Components.Chat.ComposerMediaOverlay IsOpen="composerOverlayOpen"
+                        Items="pendingAttachments" SelectedIndex="overlaySelectedIndex" Uploading="uploading"
+                        IsGroup="@(ChatSvc.ActiveRoom?.Type == "group")"
+                        OnClose="CloseComposerOverlay" OnDiscardAll="DiscardAllPending"
+                        OnSelectIndex="idx => overlaySelectedIndex = idx" OnRemoveItem="RemovePending"
+                        OnAddMore="TriggerFileUpload" OnOpenMention="OpenMention" OnSend="SendMessage">
+                        <MentionHost>
+                            @if (composerOverlayOpen && mentionPopupOpen && activeMention is not null)
+                            {
+                                <MentionPopup @ref="mentionPopupRef" IsOpen="mentionPopupOpen" Query="@mentionFilter"
+                                    Candidates="@mentionSuggestions" CurrentUserId="@GetCurrentUserId()"
+                                    ShowAll="mentionShowAll" AllCount="MentionAllCount" AllOff="MentionAllOff"
+                                    AllQuota="mentionAllQuota" OnPick="HandleMentionPick" />
+                            }
+                        </MentionHost>
+                        <CaptionInput>
+                            <textarea @ref="overlayCaptionRef" rows="1" placeholder="Tambah keterangan (caption)..."
+                                      aria-label="Caption media" value="@messageText"
+                                      data-mention-open="@(MentionListVisible ? "1" : "0")"
+                                      aria-autocomplete="list" aria-expanded="@(MentionListVisible ? "true" : "false")"
+                                      @oninput="OnOverlayCaptionInput"></textarea>
+                        </CaptionInput>
+                    </IPop.Web.Components.Chat.ComposerMediaOverlay>
                 </div>
 
                 @* ---- Single-Column Apple Detail Panel ---- *@
@@ -882,9 +887,9 @@
                                     @if (profilePerson is not null)
                                     {
                                         <ContactCard Person="profilePerson"
-                                                     OnMessage="() => MessagePerson(profilePerson?.Nik)"
-                                                     OnMail="() => MailPerson(profilePerson?.Nik)"
-                                                     OnCall="() => StartCallWith(profilePerson?.Nik)" />
+                                                     OnMessage="() => MessagePerson(profilePerson?.UserId)"
+                                                     OnMail="() => MailPerson(profilePerson?.UserId)"
+                                                     OnCall="() => StartCallWith(profilePerson?.UserId)" />
                                     }
                                     else
                                     {
@@ -915,7 +920,7 @@
                                                         {
                                                             var u = user;
                                                             <div class="add-user-item" @onclick="() => AddMemberToGroup(u)">
-                                                                <PersonAvatar Nik="@u.Nik" Name="@u.Name" Size="26" Class="avatar avatar-26" Decorative="true" />
+                                                                <PersonAvatar UserId="@u.Id" Photo="@AvatarPhotos.ById(u.PhotoId)" Color="@u.AvatarColor" Name="@u.Name" Size="26" Class="avatar avatar-26" Decorative="true" />
                                                                 <span class="name">@u.Name</span>
                                                                 <i data-lucide="plus" class="plus-icon"></i>
                                                             </div>
@@ -930,8 +935,7 @@
                                         @{
                                             var members = ChatSvc.ActiveRoom.Members
                                                 .Where(m => string.IsNullOrWhiteSpace(memberFilter) ||
-                                                            m.Name.Contains(memberFilter, StringComparison.OrdinalIgnoreCase) ||
-                                                            m.Nik.Contains(memberFilter, StringComparison.OrdinalIgnoreCase))
+                                                            m.Name.Contains(memberFilter, StringComparison.OrdinalIgnoreCase))
                                                 .OrderBy(m => RoleRank(m.Role)).ThenBy(m => m.Name)
                                                 .ToList();
                                         }
@@ -939,7 +943,7 @@
                                         {
                                             var member = m;
                                             <MemberRow Member="member"
-                                                       CurrentUserNik="@GetCurrentUserNik()"
+                                                       CurrentUserId="@GetCurrentUserId()"
                                                        CurrentUserRole="@(ChatSvc.ActiveRoom?.CurrentUserRole ?? "")"
                                                        ShowActions="@(ChatSvc.ActiveRoom?.Type == "group")"
                                                        OnRemove="RemoveGroupMember"
@@ -1008,14 +1012,14 @@
                                                 .ToList();
                                             var filteredAtts = mediaSubTab switch
                                             {
-                                                "photos" => allAtts.Where(a => ChatAttachments.IsImage(a) || ChatAttachments.Kind(a) == AttachmentKind.Video).ToList(),
-                                                "docs" => allAtts.Where(a => !ChatAttachments.IsImage(a) && ChatAttachments.Kind(a) != AttachmentKind.Video).ToList(),
+                                                "photos" => allAtts.Where(ChatAttachments.IsVisualMedia).ToList(),
+                                                "docs" => allAtts.Where(a => !ChatAttachments.IsVisualMedia(a)).ToList(),
                                                 _ => allAtts
                                             };
                                         }
-                                        @if (mediaSubTab == "photos" || (mediaSubTab == "all" && filteredAtts.Any(a => ChatAttachments.IsImage(a) || ChatAttachments.Kind(a) == AttachmentKind.Video)))
+                                        @if (mediaSubTab == "photos" || (mediaSubTab == "all" && filteredAtts.Any(ChatAttachments.IsVisualMedia)))
                                         {
-                                            var visualAtts = (mediaSubTab == "photos" ? filteredAtts : filteredAtts.Where(a => ChatAttachments.IsImage(a) || ChatAttachments.Kind(a) == AttachmentKind.Video)).ToList();
+                                            var visualAtts = (mediaSubTab == "photos" ? filteredAtts : filteredAtts.Where(ChatAttachments.IsVisualMedia)).ToList();
                                             @if (visualAtts.Any())
                                             {
                                                 <div class="media-grid-3">
@@ -1023,15 +1027,15 @@
                                                     {
                                                         var a = att;
                                                         <div class="media-thumb-box" @onclick="() => OpenAttachment(a, visualAtts)">
-                                                            <ChatAttachment Attachment="a" OnOpen="attDto => OpenAttachment(attDto, visualAtts)" />
+                                                            <ChatAttachment Attachment="a" Variant="drawer" OnOpen="attDto => OpenAttachment(attDto, visualAtts)" />
                                                         </div>
                                                     }
                                                 </div>
                                             }
                                         }
-                                        @if (mediaSubTab == "docs" || (mediaSubTab == "all" && filteredAtts.Any(a => !ChatAttachments.IsImage(a) && ChatAttachments.Kind(a) != AttachmentKind.Video)))
+                                        @if (mediaSubTab == "docs" || (mediaSubTab == "all" && filteredAtts.Any(a => !ChatAttachments.IsVisualMedia(a))))
                                         {
-                                            var docAtts = (mediaSubTab == "docs" ? filteredAtts : filteredAtts.Where(a => !ChatAttachments.IsImage(a) && ChatAttachments.Kind(a) != AttachmentKind.Video)).ToList();
+                                            var docAtts = (mediaSubTab == "docs" ? filteredAtts : filteredAtts.Where(a => !ChatAttachments.IsVisualMedia(a))).ToList();
                                             @if (docAtts.Any())
                                             {
                                                 <div class="doc-list-col">
@@ -1094,12 +1098,12 @@
                             else if (Phone.IsPhone)
                             {
                                 @* Phone (Wave 2, CH1): one grouped list; desktop keeps the column below. *@
-                                var infoDm = ChatSvc.ActiveRoom.Type == "dm" ? ChatSvc.ActiveRoom.Members.FirstOrDefault(m => m.Nik != GetCurrentUserNik()) : null;
+                                var infoDm = ChatSvc.ActiveRoom.Type == "dm" ? ChatSvc.ActiveRoom.Members.FirstOrDefault(m => m.UserId != GetCurrentUserId()) : null;
                                 <IPop.Web.Components.Phone.Chat.ChatInfoPhone Room="ChatSvc.ActiveRoom" Title="@GetActiveRoomName()"
-                                    Subtitle="@(infoDm is null ? null : PresenceLabel(infoDm.PresenceStatus, infoDm.LastSeenAt) + (dmPerson is not null && !string.IsNullOrWhiteSpace(dmPerson.Department) && dmPerson.Department != "—" ? $" · {dmPerson.Department}" : ""))"
+                                    Subtitle="@InfoSubtitle(infoDm)" LeaveStatus="@infoDm?.PresenceStatus" LeaveBackOn="@infoDm?.BackOn"
                                     PinnedCount="pinnedMessages.Count" Muted="IsActiveRoomMuted" MeetingHref="@MeetingFromRoom()"
                                     CallDisabled="@(ChatSvc.ActiveRoom.Type == "group" && (groupCallBusy || CallStateSvc.IsInGroupCall))"
-                                    OnCall="PhoneInfoCall" OnSearch="() => { CloseDetail(); searchOpen = true; }" OnMute="ToggleMuteRoom"
+                                    OnCall="PhoneInfoCall" OnVideoCall="@(infoDm is not null && CallStateSvc.VideoFeature ? EventCallback.Factory.Create(this, () => { CloseDetail(); return StartVideoCallWith(infoDm.UserId); }) : default)" OnSearch="() => { CloseDetail(); searchOpen = true; }" OnMute="ToggleMuteRoom"
                                     OnPinned="() => NavigateDetail(DetailPanelView.Pinned)" OnMedia="() => NavigateDetail(DetailPanelView.Media)"
                                     OnAddMember="@(CanManageMembers ? EventCallback.Factory.Create(this, OpenAddMember) : default)"
                                     OnAllMembers="() => NavigateDetail(DetailPanelView.Members)"
@@ -1136,14 +1140,14 @@
                                     <!-- Hero: a DM shows the shared contact card; a group keeps the room hero -->
                                     @if (ChatSvc.ActiveRoom.Type == "dm")
                                     {
-                                        var cardOther = ChatSvc.ActiveRoom.Members.FirstOrDefault(m => m.Nik != GetCurrentUserNik());
+                                        var cardOther = ChatSvc.ActiveRoom.Members.FirstOrDefault(m => m.UserId != GetCurrentUserId());
                                         var cardPerson = DmCardPerson(cardOther);
                                         @if (cardPerson is not null)
                                         {
                                             <ContactCard Person="cardPerson"
-                                                         OnMessage="() => MessagePerson(cardPerson.Nik)"
-                                                         OnMail="() => MailPerson(cardPerson.Nik)"
-                                                         OnCall="() => StartCallWith(cardPerson.Nik)" />
+                                                         OnMessage="() => MessagePerson(cardPerson.UserId)"
+                                                         OnMail="() => MailPerson(cardPerson.UserId)"
+                                                         OnCall="() => StartCallWith(cardPerson.UserId)" />
                                         }
                                     }
                                     else
@@ -1164,10 +1168,17 @@
                                             <div class="panel-hero-meta">
                                                 @if (ChatSvc.ActiveRoom.Type == "dm")
                                                 {
-                                                    var dmOther = ChatSvc.ActiveRoom.Members.FirstOrDefault(m => m.Nik != GetCurrentUserNik());
+                                                    var dmOther = ChatSvc.ActiveRoom.Members.FirstOrDefault(m => m.UserId != GetCurrentUserId());
+                                                    @if (IPop.Web.Models.LeaveLabel.Is(dmOther?.PresenceStatus))
+                                                    {
+                                                        <LeavePill Status="@dmOther?.PresenceStatus" BackOn="@dmOther?.BackOn" />
+                                                    }
+                                                    else
+                                                    {
                                                     <span class="presence-badge @(dmOther?.PresenceStatus ?? "off")">
                                                         <span class="dot"></span> @PresenceLabel(dmOther?.PresenceStatus, dmOther?.LastSeenAt)
                                                     </span>
+                                                    }
                                                 }
                                                 else
                                                 {
@@ -1224,7 +1235,7 @@
                                                     {
                                                         var member = m;
                                                         <MemberRow Member="member"
-                                                                   CurrentUserNik="@GetCurrentUserNik()"
+                                                                   CurrentUserId="@GetCurrentUserId()"
                                                                    CurrentUserRole="@(ChatSvc.ActiveRoom?.CurrentUserRole ?? "")"
                                                                    ShowActions="false"
                                                                    OnProfile="OpenUserProfile" />
@@ -1260,7 +1271,7 @@
                                         <!-- Files & Media Section -->
                                         @{
                                             var recentMedia = AllRoomAttachments
-                                                
+                                                .Where(ChatAttachments.IsVisualMedia)
                                                 .DistinctBy(a => a.Id)
                                                 .Take(6)
                                                 .ToList();
@@ -1278,7 +1289,7 @@
                                                         {
                                                             var a = att;
                                                             <div class="media-thumb-box" @onclick="() => OpenAttachment(a, recentMedia)">
-                                                                <ChatAttachment Attachment="a" OnOpen="attDto => OpenAttachment(attDto, recentMedia)" />
+                                                                <ChatAttachment Attachment="a" Variant="drawer" OnOpen="attDto => OpenAttachment(attDto, recentMedia)" />
                                                             </div>
                                                         }
                                                     </div>
@@ -1322,9 +1333,9 @@
                                         <!-- Plan: calendar + meeting (moved out of the header) -->
                                         <div class="inset-group">
                                             <div class="inset-box">
-                                                @if (ChatSvc.ActiveRoom?.Type == "dm" && ChatSvc.ActiveRoom.Members.FirstOrDefault(m => m.Nik != GetCurrentUserNik()) is { } calPeer)
+                                                @if (ChatSvc.ActiveRoom?.Type == "dm" && ChatSvc.ActiveRoom.Members.FirstOrDefault(m => m.UserId != GetCurrentUserId()) is { } calPeer)
                                                 {
-                                                    <a class="inset-action-row" href="@PLinks.Calendar(calPeer.Nik)">
+                                                    <a class="inset-action-row" href="@PLinks.Calendar(calPeer.UserId)">
                                                         <div class="inset-action-left"><i data-lucide="calendar-search"></i><span>View calendar</span></div>
                                                         <i data-lucide="chevron-right" class="inset-action-chev"></i>
                                                     </a>
@@ -1376,7 +1387,7 @@
                                                 <button type="button" class="inset-action-row" @onclick="ClearRoomHistory">
                                                     <div class="inset-action-left"><i data-lucide="eraser"></i><span>Clear my history</span></div>
                                                 </button>
-                                                @if (ChatSvc.ActiveRoom?.Type == "dm" && ChatSvc.ActiveRoom.Members.Any(m => m.Nik != GetCurrentUserNik()))
+                                                @if (ChatSvc.ActiveRoom?.Type == "dm" && ChatSvc.ActiveRoom.Members.Any(m => m.UserId != GetCurrentUserId()))
                                                 {
                                                     <button type="button" class="inset-action-row" @onclick="ToggleBlockDmUser">
                                                         <div class="inset-action-left"><i data-lucide="user-x"></i><span>@(dmUserBlocked ? "Unblock contact" : "Block contact")</span></div>
@@ -1533,7 +1544,7 @@
                 {
                     <div class="empty-state" role="alert">
                         <div class="sub">Couldn't load this conversation.</div>
-                        <button type="button" class="btn" @onclick="ChatSvc.RetryActiveRoomAsync">Try again</button>
+                        <button type="button" class="btn" @onclick="RetryRoom">Try again</button>
                     </div>
                 }
                 else
@@ -1549,18 +1560,8 @@
         else
         {
             @* ---- Empty state ---- *@
-            <div class="empty-state chat-empty">
-                <span class="ce-glyph"><i data-lucide="message-circle"></i></span>
-                <div class="title">No conversation selected</div>
-                <div class="sub">Pick a chat from the list, or start a new one.</div>
-                <div class="empty-acts">
-                    <button type="button" class="ghost mobile-only" @onclick="() => mobileRoomsOpen = true">
-                        <i data-lucide="list"></i> Browse conversations
-                    </button>
-                    <button type="button" class="ce-primary" @onclick="StartNewDm"><i data-lucide="square-pen"></i> New chat</button>
-                    <button type="button" @onclick="StartNewGroup"><i data-lucide="users"></i> New group</button>
-                </div>
-            </div>
+            <ChatEmptyState Unread="UnreadRoomCount" Mentions="UnreadMentionCount" Loaded="ChatSvc.RoomsLoaded"
+                            OnShowUnread="ShowUnreadRooms" OnNewChat="StartNewDm" OnNewGroup="StartNewGroup" OnBrowse="() => mobileRoomsOpen = true" />
         }
     </div>
 
@@ -1655,72 +1656,24 @@
 </div>
 
 @* ---- Attachment viewer ---- *@
-<AttachmentViewer Attachment="viewerAttachment" Siblings="viewerSiblings"
-                  OnNavigate="a => viewerAttachment = a"
-                  OnClose="CloseAttachment" />
+<AttachmentViewer Attachment="viewerAttachment" Siblings="viewerSiblings" MediaItems="viewerMediaItems"
+                  OnNavigate="a => viewerAttachment = a" OnClose="CloseAttachment"
+                  OnJumpToMessage="ViewerJumpToMessage" OnReply="ViewerReply" OnReact="ViewerReact"
+                  OnForward="ViewerForward" OnTogglePin="ViewerTogglePin"
+                  IsMessagePinned="IsMsgPinned" CanTogglePin="CanTogglePin" />
 
-@* ---- Ctrl+K Quick Switcher ---- *@
-@if (qsOpen)
+@* ---- Thread reply menu, and the unsaved-edit question (Chat.Edit.cs) ---- *@
+@if (threadMenu is { } tm)
 {
-    <div class="quick-switcher" @onclick="CloseQuickSwitcher">
-        <div class="qs-panel" @onclick:stopPropagation>
-            <div class="qs-input-row">
-                <i data-lucide="search"></i>
-                <input @ref="qsInputRef" type="text" placeholder="Jump to a conversation..." value="@qsQuery" @oninput="OnQsInput" @onkeydown="OnQsKey" />
-                <span class="qs-kbd">ESC</span>
-            </div>
-            <div class="qs-list">
-                @{
-                    var matches = QsMatches.ToList();
-                    var direct = matches.Where(m => m.IsDirect).ToList();
-                    var groups = matches.Where(m => !m.IsDirect).ToList();
-                }
-                @if (direct.Any())
-                {
-                    <div class="qs-section">Direct</div>
-                    @for (int i = 0; i < direct.Count; i++)
-                    {
-                        var m = direct[i];
-                        var idx = matches.IndexOf(m);
-                        <button type="button" class="qs-row @(idx == qsSel ? "sel" : "")" @onclick="() => OpenFromQs(m.Room)">
-                            <div class="avatar @(m.Room.Type == "dm" ? "round" : "")" style="background:@GetRoomColor(m.Room)">@GetRoomInitials(m.Room)</div>
-                            <div class="qs-name">@m.Room.Name</div>
-                            @if (m.Room.UnreadCount > 0)
-                            {
-                                <span class="qs-unread">@m.Room.UnreadCount</span>
-                            }
-                        </button>
-                    }
-                }
-                @if (groups.Any())
-                {
-                    <div class="qs-section">Groups</div>
-                    @for (int i = 0; i < groups.Count; i++)
-                    {
-                        var m = groups[i];
-                        var idx = matches.IndexOf(m);
-                        <button type="button" class="qs-row @(idx == qsSel ? "sel" : "")" @onclick="() => OpenFromQs(m.Room)">
-                            <div class="avatar" style="background:@GetRoomColor(m.Room)">@GetRoomInitials(m.Room)</div>
-                            <div class="qs-name">@m.Room.Name</div>
-                            @if (m.Room.UnreadCount > 0)
-                            {
-                                <span class="qs-unread">@m.Room.UnreadCount</span>
-                            }
-                        </button>
-                    }
-                }
-                @if (!matches.Any())
-                {
-                    <div class="qs-empty">No matches. Try a different name.</div>
-                }
-            </div>
-            <div class="qs-foot">
-                <span class="qs-hint"><span class="qs-kbd">↑↓</span> navigate</span>
-                <span class="qs-hint"><span class="qs-kbd">↵</span> open</span>
-                <span class="qs-hint"><span class="qs-kbd">ESC</span> close</span>
-            </div>
-        </div>
+    <div class="ctx-menu-backdrop" @onclick="() => threadMenu = null" @oncontextmenu="() => threadMenu = null" @oncontextmenu:preventDefault></div>
+    <div class="ctx-menu on" role="menu" @ref="threadMenuRef" style="position:fixed;top:@(tm.Y)px;left:@(tm.X)px;z-index:9999" @onclick:stopPropagation>
+        <button type="button" role="menuitem" @onclick="() => BeginEdit(tm.Reply)"><i data-lucide="pencil"></i> Edit</button>
+        <button type="button" role="menuitem" @onclick="async () => { threadMenu = null; await CopyMessageText(tm.Reply.Content); }"><i data-lucide="copy"></i> Copy text</button>
     </div>
+}
+@if (afterDiscard is not null)
+{
+    <DiscardEditDialog OnKeep="KeepEditing" OnDiscard="DiscardEdit" />
 }
 
 @* ---- Context Menu ---- *@
@@ -1729,14 +1682,14 @@
 
 @if (phoneInfoMsgId is { } piId && ChatSvc.ActiveMessages.FirstOrDefault(m => m.Id == piId) is { } piMsg)
 {
-    <IPop.Web.Components.Phone.Chat.MessageInfoSheet Message="piMsg" Own="@(piMsg.SenderNik == GetCurrentUserNik())"
+    <IPop.Web.Components.Phone.Chat.MessageInfoSheet Message="piMsg" Own="@(ChatIdentity.IsOwn(piMsg, GetCurrentUserId()))"
         IsGroup="@(ChatSvc.ActiveRoom?.Type == "group")" OnClose="() => phoneInfoMsgId = null"
         Preview="@(piMsg.IsDeleted || IsAttachmentPlaceholder(piMsg) ? (piMsg.Attachments.Count > 0 ? "Attachment" : null) : IPop.Application.Chat.Mentions.MentionPlainText.Project(piMsg.Content, 140))" />
 }
 
 @if (phoneActsMsgId is { } paId && ChatSvc.ActiveMessages.FirstOrDefault(m => m.Id == paId) is { } paMsg)
 {
-    var paOwn = paMsg.SenderNik == GetCurrentUserNik();
+    var paOwn = ChatIdentity.IsOwn(paMsg, GetCurrentUserId());
     <IPop.Web.Components.Phone.Chat.MessageActionsSheet Open="true" OnClose="() => phoneActsMsgId = null"
         Preview="@(paMsg.IsDeleted || IsAttachmentPlaceholder(paMsg) ? (paMsg.Attachments.Count > 0 ? "Attachment" : null) : TruncateStr(paMsg.Content, 140))" Own="paOwn"
         Reactions="ReactEmoji" Mine="@(paMsg.Reactions.Where(r => r.CurrentUserReacted).Select(r => r.Emoji).ToList())"

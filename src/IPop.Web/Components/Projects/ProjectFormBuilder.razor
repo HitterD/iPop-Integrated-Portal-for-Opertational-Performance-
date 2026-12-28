@@ -42,7 +42,10 @@ else
         </div>
         <div class="pv2fm-grid">
             <div class="pv2fm-left">
-                <p class="pv2mnote">Each answer fills a column. Every request becomes a new task in the <b>Intake</b> group with status <b>Not started</b>. The person who sent it gets updates when it changes. No approval step.</p>
+                <p class="pv2mnote">Each answer fills a column. Every request becomes a new task; the person who sent it gets updates when it changes. No approval step.</p>
+
+                <ProjectFormTarget GroupId="form.IntakeGroupId" StatusId="form.InitialStatusOptionId" Groups="Groups" StatusOptions="StatusOptions"
+                                   OnGroup="g => Edit(() => form = form! with { IntakeGroupId = g })" OnStatus="s => Edit(() => form = form! with { InitialStatusOptionId = s })" />
 
                 <div class="pv2fm-meta">
                     <div class="pv2f"><label class="pv2f-l" for="pv2fm-title">Form title</label><input id="pv2fm-title" class="pv2-nm pv2f-in" maxlength="120" value="@form.Title" @oninput="e => Edit(() => form = form! with { Title = e.Value?.ToString() ?? string.Empty })" /></div>
@@ -68,25 +71,7 @@ else
                         </div>
                         @if (editing)
                         {
-                            <div class="pv2fm-qedit">
-                                <div class="pv2f"><label class="pv2f-l" for="pv2fm-ql-@q.Key">Question</label><input id="pv2fm-ql-@q.Key" class="pv2-nm pv2f-in" maxlength="120" value="@q.Label" @oninput="e => Update(idx, q with { Label = e.Value?.ToString() ?? string.Empty })" /></div>
-                                <div class="pv2fm-two">
-                                    <div class="pv2f"><label class="pv2f-l" for="pv2fm-qt-@q.Key">Answer type</label>
-                                        <select id="pv2fm-qt-@q.Key" class="pv2-nm pv2f-in" value="@q.Type" @onchange="e => ChangeType(idx, e.Value?.ToString())">
-                                            <option value="text">Short text</option><option value="longtext">Long text</option><option value="choice">Choice</option><option value="date">Date</option>
-                                        </select></div>
-                                    <div class="pv2f"><label class="pv2f-l" for="pv2fm-qm-@q.Key">Fills</label>
-                                        <select id="pv2fm-qm-@q.Key" class="pv2-nm pv2f-in" value="@q.MapsTo" @onchange="e => ChangeMap(idx, e.Value?.ToString())">
-                                            @foreach (var m in MapOptions(q)) { <option value="@m.Value">@m.Label</option> }
-                                        </select></div>
-                                </div>
-                                @if (q.Type == "choice")
-                                {
-                                    <div class="pv2f"><label class="pv2f-l" for="pv2fm-qo-@q.Key">Choices <span class="pv2-note">(one per line)</span></label>
-                                        <textarea id="pv2fm-qo-@q.Key" class="pv2-nm pv2f-in ta" rows="3" value="@string.Join("\n", q.Options ?? [])" @oninput="e => Update(idx, q with { Options = SplitOptions(e.Value?.ToString()) })"></textarea></div>
-                                }
-                                <label class="pv2fm-req"><button type="button" class="pv2-cb @(q.Required ? "on" : "")" role="checkbox" aria-checked="@(q.Required ? "true" : "false")" aria-label="Required" @onclick="() => Update(idx, q with { Required = !q.Required })"></button>Required</label>
-                            </div>
+                            <ProjectFormQuestionEditor Question="q" Fields="Fields" OnChange="x => Update(idx, x)" OnType="t => ChangeType(idx, t)" OnMap="m => ChangeMap(idx, m)" />
                         }
                     </div>
                 }
@@ -117,7 +102,7 @@ else
                     </div>
                     <small class="pv2-note">Everyone must be signed in to iPop. @AudienceHelp(form.AudienceScope)</small>
                 </div>
-                <p class="pv2-note" style="margin-top:10px">Requests land in the <b>Intake</b> group@(form.SubmissionCount > 0 ? $" · {form.SubmissionCount} sent so far" : "").</p>
+                @if (form.SubmissionCount > 0) { <p class="pv2-note" style="margin-top:10px">@form.SubmissionCount sent so far.</p> }
             </div>
             <div class="pv2fm-right">
                 <ProjectRequestForm Preview="true" PreviewData="PreviewData" ProjectId="ProjectId" />
@@ -138,6 +123,8 @@ else
     [Parameter] public string? ProjectColor { get; set; }
     [Parameter] public List<ProjectMemberDto> Members { get; set; } = [];
     [Parameter] public List<ProjectFieldDto> Fields { get; set; } = [];
+    [Parameter] public List<ProjectGroupDto> Groups { get; set; } = [];
+    [Parameter] public List<ProjectStatusOptionDto> StatusOptions { get; set; } = [];
     /// Raised after a save so the page can refresh anything that depends on the form (automations "Requests land in Intake").
     [Parameter] public EventCallback OnSaved { get; set; }
 
@@ -150,7 +137,8 @@ else
     private CancellationTokenSource? debounce;
     private int saveSeq;
 
-    private PublicFormDto PreviewData => new(ProjectId, ProjectName, ProjectColor ?? "", form?.Title ?? "", form?.Intro ?? "", questions.ToList());
+    private PublicFormDto PreviewData => new(ProjectId, ProjectName, ProjectColor ?? "", form?.Title ?? "", form?.Intro ?? "", questions.ToList(),
+        Members.Where(m => m.Role != "viewer").Select(m => new FormPersonDto(m.UserId, m.Name, null)).ToList());
 
     protected override async Task OnParametersSetAsync()
     {
@@ -216,56 +204,26 @@ else
         Schedule();
     }
 
-    private void ChangeType(int i, string? type0)
+    private void ChangeType(int i, string? type)
     {
-        var type = type0 ?? "text";
-        var q = questions[i];
-        var maps = q.MapsTo;
-        if (maps == "title" && type is not ("text" or "longtext")) maps = "none";
-        if (maps == "dueDate" && type != "date") maps = "none";
-        var options = type == "choice" ? (q.Options is { Count: > 0 } ? q.Options : ["Option 1", "Option 2"]) : null;
-        Update(i, q with { Type = type, MapsTo = maps, Options = options });
+        if (i < questions.Count) Update(i, ProjectFormUi.ChangeType(questions[i], type ?? "text", Fields));
     }
 
     private void ChangeMap(int i, string? maps0)
     {
         var maps = maps0 ?? "none";
-        var q = questions[i];
-        if (maps is "title" or "description" or "dueDate")
+        if (i >= questions.Count) return;
+        if (ProjectFormUi.IsSingleUse(maps))
         {
             // Each of these can only be filled by one question: the previous owner stops filling it.
             for (var k = 0; k < questions.Count; k++)
                 if (k != i && questions[k].MapsTo == maps) questions[k] = questions[k] with { MapsTo = "none" };
         }
-        Update(i, q with { MapsTo = maps });
+        Update(i, ProjectFormUi.ChangeMap(questions[i], maps));
     }
 
-    private static IReadOnlyList<string> SplitOptions(string? text) =>
-        (text ?? "").Split('\n', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries).Distinct().Take(20).ToList();
-
-    private List<AppOptionLite> MapOptions(FormQuestionDto q)
-    {
-        var list = new List<AppOptionLite>();
-        if (q.Type is "text" or "longtext") list.Add(new("title", "Task name"));
-        list.Add(new("description", "Description"));
-        if (q.Type == "date") list.Add(new("dueDate", "Due date"));
-        foreach (var f in Fields) list.Add(new("field:" + f.Id, f.Name));
-        list.Add(new("none", "Nothing (note only)"));
-        return list;
-    }
-    private sealed record AppOptionLite(string Value, string Label);
-
-    private string MapLabel(string maps) => maps switch
-    {
-        "title" => "Task name", "description" => "Description", "dueDate" => "Due", "none" => "nothing",
-        _ when maps.StartsWith("field:") => Fields.FirstOrDefault(f => "field:" + f.Id == maps)?.Name ?? "a column",
-        _ => maps,
-    };
-
-    private static string TypeLabel(FormQuestionDto q) => (q.Type switch
-    {
-        "longtext" => "Long text", "choice" => "Choice: " + string.Join(", ", q.Options ?? []), "date" => "Date", _ => "Short text",
-    }) + (q.Required ? " · required" : "");
+    private string MapLabel(string maps) => ProjectFormUi.MapLabel(maps, Fields);
+    private static string TypeLabel(FormQuestionDto q) => ProjectFormUi.TypeLabel(q);
 
     private static string AudienceLabel(string scope) => scope switch
     {
@@ -320,13 +278,14 @@ else
         saving = true; if (!disposed) StateHasChanged();
         try
         {
-            var req = new SaveProjectFormRequest(form.IsOpen, form.Title, form.Intro, form.AudienceScope, form.AssigneeId, questions.ToList());
+            var req = new SaveProjectFormRequest(form.IsOpen, form.Title, form.Intro, form.AudienceScope, form.AssigneeId, questions.ToList(),
+                form.IntakeGroupId, form.InitialStatusOptionId);
             var r = await Auth.SendAsync(HttpMethod.Put, $"/api/projects/{target}/form", req);
             if (my != saveSeq || disposed || target != loadedFor) return;
             if (r.IsSuccessStatusCode)
             {
                 var saved = await r.Content.ReadFromJsonAsync<ProjectFormDto>();
-                if (saved is not null && my == saveSeq) form = form with { AssigneeName = saved.AssigneeName, IntakeGroupId = saved.IntakeGroupId, SubmissionCount = saved.SubmissionCount };
+                if (saved is not null && my == saveSeq) form = form with { AssigneeName = saved.AssigneeName, IntakeGroupId = saved.IntakeGroupId, InitialStatusOptionId = saved.InitialStatusOptionId, SubmissionCount = saved.SubmissionCount };
                 savedOnce = true; saveError = null;
                 await OnSaved.InvokeAsync();
             }
@@ -353,6 +312,8 @@ else
             "invalid_intro" => "The intro can be up to 500 characters.",
             "invalid_key" or "invalid_type" => "One question is not valid. Remove it and add it again.",
             "invalid_assignee" => "Pick a member who can do tasks.",
+            "invalid_group" => "Pick one of this project's groups for new requests.",
+            "invalid_status" => "Pick a status that is not Done for new requests.",
             "forbidden" => "Only the owner and managers can change the form.",
             _ => "Couldn't save the form.",
         };

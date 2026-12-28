@@ -55,7 +55,8 @@
         return buffers.get(name);
     }
 
-    async function play(name, { loop = false, volume, gen } = {}) {
+    // twice: the same sound again right after it, so a longer alert is still the sound the user picked.
+    async function play(name, { loop = false, volume, gen, twice = false } = {}) {
         if (!name || !FILES.has(name)) return;
         const c = audio();
         if (!c) return;
@@ -74,6 +75,12 @@
             src.connect(out);
             if (loop) { stopSources(); loops.add(src); }
             src.start();
+            if (twice) {
+                const again = c.createBufferSource();
+                again.buffer = buf;
+                again.connect(out);
+                again.start(c.currentTime + buf.duration + 0.15);
+            }
         } catch { /* blocked or missing — a sound is never essential */ }
     }
 
@@ -138,13 +145,14 @@
         modules: MODULES,
         choices: CHOICES,
         /// The sound for a module (dm, group, mention, mail, meeting, project, announce, notes, tickets, system).
-        playFor(module, urgent) {
+        /// long: an URGENT mail, heard twice.
+        playFor(module, urgent, long) {
             // Hidden tab with push active: the service worker's Windows toast owns the alert sound.
             if (document.visibilityState === 'hidden' && window.ipopPushBackgroundHandoff) return;
             if (!MODULES.includes(module)) module = 'system';
             const picked = prefs().map[module];
             const name = picked === undefined ? module : picked; // "" = no sound
-            play(urgent && name === module && URGENT[module] ? URGENT[module] : name);
+            play(urgent && name === module && URGENT[module] ? URGENT[module] : name, { twice: !!long });
         },
         play: name => play(name),
         /// Settings preview: plays at the volume on the slider, not the saved one.

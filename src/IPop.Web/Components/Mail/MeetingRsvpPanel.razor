@@ -39,6 +39,13 @@
 
     <textarea class="rsvp-note" placeholder="Note for organizer (optional)…" @bind="note" rows="2"></textarea>
 
+    @* A room meeting: the same invitation (Meeting ID, passcode, link) as in Calls and Calendar. The server gives it only to
+       the organizer and invitees who did not decline; for anyone else, and when it fails, answering still works. *@
+    @if (IsRoom && DateTime.UtcNow < Meeting.EndAt.ToUniversalTime())
+    {
+        <div class="minv-card minv-in-mail"><IPop.Web.Components.Calls.MeetingInvitePanel MeetingId="Meeting.Id" Stamp="@CurrentResponse" Quiet="true" /></div>
+    }
+
     @* Attendance summary (for organizer) *@
     @if (ShowSummary && Attendees.Count > 0)
     {
@@ -61,6 +68,7 @@
     [Parameter] public IReadOnlyList<AttendeeModel> Attendees { get; set; } = [];
     [Parameter] public EventCallback<(string Response, string? Note)> OnRespond { get; set; }
 
+    private bool IsRoom => IPop.Application.Hall.HallBooking.RoomKey(Meeting.Location) is not null;
     private bool responding;
     private string note = "";
 

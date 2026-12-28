@@ -12,10 +12,10 @@ public sealed partial class ChatService
     // Room creation and retrieval
     // ──────────────────────────────────────────────────────────────────────────
 
-    public async Task<ChatRoomDto> CreateDirectRoomAsync(Guid creatorId, Guid recipientId, CancellationToken ct)
+    public async Task<ChatRoomDto> CreateDirectRoomAsync(Guid creatorId, Guid recipientId, CancellationToken ct, bool includePosition = false)
     {
         // Fast path: reuse existing DM
-        var existing = await FindExistingDmAsync(creatorId, recipientId, ct);
+        var existing = await FindExistingDmAsync(creatorId, recipientId, ct, includePosition);
         if (existing is not null)
         {
             // Starting a chat with someone again brings a DM deleted for me back into my list.
@@ -61,15 +61,15 @@ public sealed partial class ChatService
         {
             // Parallel race: another request created the same DM first — return it
             db.ChangeTracker.Clear();
-            var raced = await FindExistingDmAsync(creatorId, recipientId, ct);
+            var raced = await FindExistingDmAsync(creatorId, recipientId, ct, includePosition);
             if (raced is not null) return raced;
             throw;
         }
 
-        return await GetRoomAsync(room.Id, creatorId, ct) ?? throw new InvalidOperationException("Room was just created but could not be loaded.");
+        return await GetRoomAsync(room.Id, creatorId, ct, includePosition) ?? throw new InvalidOperationException("Room was just created but could not be loaded.");
     }
 
-    public async Task<ChatRoomDto> CreateGroupRoomAsync(Guid creatorId, CreateGroupRequest req, CancellationToken ct)
+    public async Task<ChatRoomDto> CreateGroupRoomAsync(Guid creatorId, CreateGroupRequest req, CancellationToken ct, bool includePosition = false)
     {
         var totalMembers = req.MemberIds.Count + 1; // +1 for creator
         if (totalMembers < 3)
@@ -129,10 +129,10 @@ public sealed partial class ChatService
 
         await db.SaveChangesAsync(ct);
 
-        return await GetRoomAsync(room.Id, creatorId, ct) ?? throw new InvalidOperationException("Room was just created but could not be loaded.");
+        return await GetRoomAsync(room.Id, creatorId, ct, includePosition) ?? throw new InvalidOperationException("Room was just created but could not be loaded.");
     }
 
-    public async Task<ChatRoomDto?> FindExistingDmAsync(Guid userId1, Guid userId2, CancellationToken ct)
+    public async Task<ChatRoomDto?> FindExistingDmAsync(Guid userId1, Guid userId2, CancellationToken ct, bool includePosition = false)
     {
         var roomId = await db.ChatRoomMembers
             .Where(m => m.UserId == userId1 && m.LeftAt == null && m.Room.Type == "dm")
@@ -147,10 +147,10 @@ public sealed partial class ChatService
         if (roomId == Guid.Empty)
             return null;
 
-        return await GetRoomAsync(roomId, userId1, ct);
+        return await GetRoomAsync(roomId, userId1, ct, includePosition);
     }
 
-    public async Task<ChatRoomDto?> GetRoomAsync(Guid roomId, Guid userId, CancellationToken ct)
+    public async Task<ChatRoomDto?> GetRoomAsync(Guid roomId, Guid userId, CancellationToken ct, bool includePosition = false)
     {
         var room = await db.ChatRooms
             .AsNoTracking()
@@ -177,9 +177,13 @@ public sealed partial class ChatService
                 m.User.Name,
                 m.Role,
                 PresenceStatus.ComputeStatus(m.User.PresenceLastSeenAt, m.User.PresenceManualStatus, now, m.User.PresenceIsIdle),
-                m.User.PresenceLastBeatAt ?? m.User.PresenceLastSeenAt
+                m.User.PresenceLastBeatAt ?? m.User.PresenceLastSeenAt,
+                // Position never leaves the server for a non-admin caller; Department is shared (NewChatPerson).
+                includePosition ? ChatJobLine.PickPosition(m.User.Position, m.User.HrisPosition) : null,
+                m.User.Department != null ? m.User.Department.Name : null
             ))
             .ToListAsync(ct);
+        members = ApplyLeave(members, await ChatLeave.EveryoneAsync(leave, ct));
 
         var onlineCount = members.Count(m => m.PresenceStatus == "on");
 
@@ -196,16 +200,11 @@ public sealed partial class ChatService
         var now = DateTime.UtcNow;
         var roomType = tab == RoomTab.Direct ? "dm" : "group";
 
-        // Auto-unmute rooms whose mute period has expired
-        var expiredMutes = await db.ChatRoomUserSettings
+        // Auto-unmute rooms whose mute period has expired. One conditional UPDATE (the WHERE is checked by the database when it
+        // writes), not read-then-save: a snooze that lands in between used to be wiped by the stale IsMuted=false.
+        await db.ChatRoomUserSettings
             .Where(s => s.UserId == userId && s.IsMuted && s.MuteExpiresAt != null && s.MuteExpiresAt < now)
-            .ToListAsync(ct);
-        foreach (var expired in expiredMutes)
-        {
-            expired.IsMuted = false;
-            expired.MuteExpiresAt = null;
-        }
-        if (expiredMutes.Count > 0) await db.SaveChangesAsync(ct);
+            .ExecuteUpdateAsync(u => u.SetProperty(x => x.IsMuted, false).SetProperty(x => x.MuteExpiresAt, (DateTime?)null), ct);
 
         // Get room IDs the user is a member of (active)
         var memberRoomIds = db.ChatRoomMembers
@@ -298,7 +297,7 @@ public sealed partial class ChatService
         // name, NIK and presence, but Include pulled every User column (PasswordHash, PhotoPath
         // and the rest) for each room. On a slow link that bloated the result enough to blow
         // the Npgsql read timeout and fail the whole list.
-        Dictionary<Guid, (string? Name, string? Nik, DateTime? LastSeen, string? ManualStatus, bool Idle)> otherByRoom = new();
+        Dictionary<Guid, (string? Name, string? Nik, DateTime? LastSeen, string? ManualStatus, bool Idle, Guid UserId)> otherByRoom = new();
         if (roomType == "dm")
         {
             var allOthers = await db.ChatRoomMembers.AsNoTracking()
@@ -306,6 +305,7 @@ public sealed partial class ChatService
                 .Select(m => new
                 {
                     m.RoomId,
+                    m.UserId,
                     Name = m.User!.Name,
                     Nik = m.User.Nik,
                     m.User.PresenceLastSeenAt,
@@ -318,7 +318,7 @@ public sealed partial class ChatService
                 .ToDictionary(
                     g => g.Key,
                     g => (g.First().Name, (string?)g.First().Nik,
-                          (DateTime?)g.First().PresenceLastSeenAt, g.First().PresenceManualStatus, g.First().PresenceIsIdle));
+                          (DateTime?)g.First().PresenceLastSeenAt, g.First().PresenceManualStatus, g.First().PresenceIsIdle, g.First().UserId));
         }
 
         // Batch HasUnreadMention
@@ -340,6 +340,7 @@ public sealed partial class ChatService
             foreach (var rid in mentionCandidates) mentionRoomIds.Add(rid);
         }
 
+        var onLeave = otherByRoom.Count > 0 ? await ChatLeave.EveryoneAsync(leave, ct) : null;
         var roomDtos = new List<RoomListDto>();
         foreach (var item in rooms)
         {
@@ -356,19 +357,23 @@ public sealed partial class ChatService
 
             string? dmName = null;
             string? dmNik = null;
+            Guid? dmUserId = null;
             string? presenceStatus = null;
+            string? backOn = null;
             if (r.Type == "dm")
             {
                 if (otherByRoom.TryGetValue(r.Id, out var other))
                 {
                     dmName = other.Name;
                     dmNik = other.Nik;
+                    dmUserId = other.UserId;
                     presenceStatus = PresenceStatus.ComputeStatus(
                         other.LastSeen,
                         other.ManualStatus,
                         now,
                         other.Idle
                     );
+                    (presenceStatus, backOn) = ChatLeave.Overlay(presenceStatus, other.UserId, onLeave!);
                 }
             }
 
@@ -397,7 +402,9 @@ public sealed partial class ChatService
                 muteExpires,
                 readReceiptsEnabled,
                 r.AvatarColor,
-                r.AvatarUrl));
+                r.AvatarUrl,
+                backOn,
+                dmUserId));
         }
 
         return new PagedResult<RoomListDto>(roomDtos, totalCount, page, pageSize);
@@ -494,7 +501,9 @@ public sealed partial class ChatService
         });
         WriteAudit(roomId, "member_removed", actorId, userId, null, null, now2);
 
-        await db.SaveChangesAsync(ct);
+        await IPop.Infrastructure.Notifications.ChatNotificationCleanup.StageRoomLeftAsync(db, roomId, userId, ct);
+        await IPop.Infrastructure.Notifications.TargetNotifications.SaveSkippingDeletedAsync(db, ct);
+        await IPop.Infrastructure.Notes.NoteService.ClearRoomNotificationsAsync(db, roomId, [userId], log);
         return new MemberResultDto(true, null);
     }
 
@@ -606,7 +615,9 @@ public sealed partial class ChatService
         if (transferred != null)
             WriteAudit(roomId, "ownership_transferred", userId, transferred.UserId, null, null, now);
 
-        await db.SaveChangesAsync(ct);
+        await IPop.Infrastructure.Notifications.ChatNotificationCleanup.StageRoomLeftAsync(db, roomId, userId, ct);
+        await IPop.Infrastructure.Notifications.TargetNotifications.SaveSkippingDeletedAsync(db, ct);
+        await IPop.Infrastructure.Notes.NoteService.ClearRoomNotificationsAsync(db, roomId, [userId], log);
         return new MemberResultDto(true, null);
     }
 }

@@ -1,0 +1,104 @@
+@using IPop.Application.Files
+@using IPop.Web.Services
+@* Files sidebar: favourites, sites with their shares, Recycle Bin, storage and sign-in (audit item 62, U-1).
+   A site with a problem keeps one quiet row: a small status dot that carries an icon too (never colour alone).
+   Hover names the state; a click opens the popover with the reason, the check time and the fix. The full
+   explanation only shows in the main pane once that site is opened. *@
+
+<aside class="fx-side" aria-label="Places">
+    <div class="fx-side-group">
+        <div class="fx-side-label">Favorites</div>
+        <button type="button" class="fx-place @(View == "starred" ? "on" : "")" @onclick="OnStarred">
+            <i data-lucide="star" class="fx-ic-star"></i><span>Starred</span>@if (StarCount > 0) { <em>@StarCount</em> }
+        </button>
+        <button type="button" class="fx-place @(View == "recent" ? "on" : "")" @onclick="OnRecent">
+            <i data-lucide="clock" class="fx-ic-recent"></i><span>Recent</span>
+        </button>
+    </div>
+
+    <div class="fx-side-group">
+        <div class="fx-side-label">Locations</div>
+        @foreach (var s in Sites)
+        {
+            var v = s.View;
+            var down = !v.IsOk;
+            <div class="fx-site @(s.Open && !down ? "open" : "") @(down ? "is-down" : "")" data-site="@s.Id">
+                <div class="fx-place fx-site-row @(s.HereRoot ? "on" : "")" data-drop-server="@(down ? null : s.Id)" data-drop-path="">
+                    <button type="button" class="fx-disclose" aria-label="@(s.Open ? "Collapse" : "Expand") @s.Label" aria-expanded="@(s.Open && !down ? "true" : "false")" tabindex="@(down ? "-1" : null)" @onclick="() => OnToggle.InvokeAsync(s.Id)"><i data-lucide="chevron-right"></i></button>
+                    <button type="button" class="fx-site-main" @onclick='() => OnGoTo.InvokeAsync((s.Id, "/"))'>
+                        <i data-lucide="server"></i><span>@s.Label</span>
+                    </button>
+                    @if (v.IsOk)
+                    {
+                        <span class="fx-dot on" role="img" aria-label="@($"{s.Label}: {v.Title}")" data-tip="@($"{v.Title} {v.Why}".Trim())"></span>
+                    }
+                    else
+                    {
+                        <button type="button" class="p62-stat st-@v.Tone @(PopSite == s.Id ? "open" : "")" data-stat="@s.Id"
+                                aria-label="@($"{s.Label}: {v.Title}")" aria-haspopup="dialog" aria-expanded="@(PopSite == s.Id ? "true" : "false")"
+                                data-tip="@v.Title" @onclick="() => OnStatus.InvokeAsync(s.Id)" @onclick:stopPropagation>
+                            <i data-lucide="@v.Icon" class="@(v.IsChecking ? "nas-spin" : "")"></i>
+                        </button>
+                    }
+                </div>
+                @if (s.Open && !down)
+                {
+                    <div class="fx-shares">
+                        @if (s.Shares is null)
+                        {
+                            <span class="fx-side-hint">Loading…</span>
+                        }
+                        else
+                        {
+                            @foreach (var sh in s.Shares)
+                            {
+                                <button type="button" class="fx-place fx-share @(s.Here && !s.HereRoot && s.ActiveShare == sh ? "on" : "")" data-drop-server="@s.Id" data-drop-path="@sh" @onclick="() => OnGoTo.InvokeAsync((s.Id, sh))">
+                                    <i data-lucide="folder"></i><span>@sh.Trim('/')</span>
+                                </button>
+                            }
+                        }
+                    </div>
+                }
+            </div>
+        }
+        <button type="button" class="fx-place fx-bin @(View == "bin" ? "on" : "")" @onclick="OnBin">
+            <i data-lucide="trash-2"></i><span>Recycle Bin</span><small>@SiteLabel</small>
+        </button>
+    </div>
+
+    <div class="fx-side-foot">
+        @if (Storage is { TotalBytes: > 0 } st)
+        {
+            var pct = (int)(st.UsedBytes * 100 / st.TotalBytes);
+            <div class="fx-storage" title="@FileKinds.Size(st.FreeBytes) free">
+                <div class="fx-storage-top"><span>@SiteLabel storage</span><span>@pct%</span></div>
+                <div class="fx-meter"><span class="@(pct >= 90 ? "hot" : "")" style="width:@(pct)%"></span></div>
+                <div class="fx-storage-sub">@FileKinds.Size(st.UsedBytes) of @FileKinds.Size(st.TotalBytes)</div>
+            </div>
+        }
+        <button type="button" class="fx-connect @(ProblemCount > 0 ? "nas-attn" : "")" @onclick="OnSignIn">
+            <i data-lucide="key-round"></i><span>@(AnySignIn ? "Manage sign-in" : "Connect sites")</span>
+            @if (ProblemCount > 0) { <span class="nas-badge" aria-label="@($"{ProblemCount} sites need you")">@ProblemCount</span> }
+        </button>
+    </div>
+</aside>
+
+@code {
+    [Parameter, EditorRequired] public IReadOnlyList<SideSite> Sites { get; set; } = [];
+    /// folder | starred | recent | bin
+    [Parameter] public string View { get; set; } = "folder";
+    [Parameter] public int StarCount { get; set; }
+    [Parameter] public string SiteLabel { get; set; } = "";
+    [Parameter] public SynoStorageInfo? Storage { get; set; }
+    [Parameter] public int ProblemCount { get; set; }
+    [Parameter] public bool AnySignIn { get; set; }
+    /// The site whose status popover is open.
+    [Parameter] public string? PopSite { get; set; }
+    [Parameter] public EventCallback OnStarred { get; set; }
+    [Parameter] public EventCallback OnRecent { get; set; }
+    [Parameter] public EventCallback OnBin { get; set; }
+    [Parameter] public EventCallback OnSignIn { get; set; }
+    [Parameter] public EventCallback<string> OnToggle { get; set; }
+    [Parameter] public EventCallback<(string Site, string Path)> OnGoTo { get; set; }
+    [Parameter] public EventCallback<string> OnStatus { get; set; }
+}

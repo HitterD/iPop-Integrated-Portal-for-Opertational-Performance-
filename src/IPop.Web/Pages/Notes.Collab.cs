@@ -429,7 +429,7 @@ public partial class Notes
             var taken = shares?.Shares.Where(s => s.UserId is not null && s.InheritedFromId is null).Select(s => s.UserId!.Value).ToHashSet() ?? [];
             await InvokeAsync(() =>
             {
-                inviteHits = (r ?? []).Where(p => !taken.Contains(p.Id) && !p.Nik.Equals(shares?.OwnerNik, StringComparison.OrdinalIgnoreCase)).Take(8).ToList();
+                inviteHits = (r ?? []).Where(p => !taken.Contains(p.Id) && p.Id != shares?.OwnerId).Take(8).ToList();
                 StateHasChanged();
             });
         }, TaskScheduler.Default);

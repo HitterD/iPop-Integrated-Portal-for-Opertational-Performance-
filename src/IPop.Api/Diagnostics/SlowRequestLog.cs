@@ -26,7 +26,11 @@ public sealed class SlowRequestLog : BackgroundService
             || s.Contains("/stream", StringComparison.OrdinalIgnoreCase)
             || s.Contains("/download", StringComparison.OrdinalIgnoreCase)
             || s.Contains("/videos/", StringComparison.OrdinalIgnoreCase)
-            || s.Contains("/export", StringComparison.OrdinalIgnoreCase);
+            || s.Contains("/export", StringComparison.OrdinalIgnoreCase)
+            // Signed URLs carry a live ticket in the path (valid for minutes); they must never reach the log file.
+            || s.StartsWith("/api/files/get/", StringComparison.OrdinalIgnoreCase)
+            || s.StartsWith("/api/media/view/", StringComparison.OrdinalIgnoreCase)
+            || s.StartsWith("/api/media/stream", StringComparison.OrdinalIgnoreCase);
     }
 
     public void Record(HttpContext ctx, TimeSpan elapsed)

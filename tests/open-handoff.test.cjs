@@ -17,6 +17,18 @@ test('open target keeps same-origin paths and rejects everything else', () => {
     assert.equal(ipopOpenTarget(bad, O), '/dashboard', String(bad));
 });
 
+test('open target: the cases shared with the C# twin (OpenTargetTests)', () => {
+  const cases = JSON.parse(fs.readFileSync(path.join(__dirname, 'open-target-cases.json'), 'utf8'));
+  for (const good of cases.inside) assert.equal(ipopOpenTarget(good, O), good);
+  for (const bad of cases.outside) assert.equal(ipopOpenTarget(bad, O), '/dashboard', JSON.stringify(bad));
+});
+
+test('the worker loads the same open-target.js version as index.html and open.html', () => {
+  const v = f => read(f).match(/js\/open-target\.js\?v=([^"]+)"/)[1];
+  assert.equal(v('sw.js'), v('index.html'));
+  assert.equal(v('open.html'), v('index.html'));
+});
+
 test('launch URLs: /open.html?to= and web+ipop:// via the protocol handler h=', () => {
   assert.equal(ipopTargetFromLaunch(`${O}/open.html?to=${encodeURIComponent('/mail?mailId=1')}`, O), '/mail?mailId=1');
   const h = encodeURIComponent('web+ipop://open?to=' + encodeURIComponent('/chat/r1'));
@@ -100,6 +112,10 @@ test('active tab answers handoff-ok and navigates; a locked tab ignores it', () 
   s._onMessage({ type: 'handoff', from: 'new', url: 'https://evil.test/' });
   same(sent.at(-1), { type: 'handoff-ok', from: 'tabA', to: 'new' });
   assert.deepEqual(nav, ['/dashboard']);
+  // A toast click passed on by a locked tab is checked too.
+  s._onMessage({ type: 'open', url: '/chat/r1' });
+  s._onMessage({ type: 'open', url: 'javascript:alert(1)' });
+  assert.deepEqual(nav.splice(1), ['/chat/r1', '/dashboard']);
   s._onMessage({ type: 'handoff', from: 'new2', url: '/mail' });
   assert.equal(nav.at(-1), '/mail');
   // The tab that took the page marks its title for the Notifier (keeping the unread count first).
@@ -117,6 +133,7 @@ function worker() {
     self: { location: { origin: O }, addEventListener(n, h) { events[n] = h; }, skipWaiting() { },
       clients: { async matchAll() { return wins; }, async claim() { }, async openWindow(u) { opened.push(u); } },
       registration: { scope: O + '/', async getNotifications() { return []; } } } };
+  ctx.importScripts = f => vm.runInContext(read(f.split('?')[0]), ctx);
   vm.createContext(ctx); vm.runInContext(read('sw.js'), ctx);
   const click = async url => { let t; events.notificationclick({ notification: { close() { }, data: { url } }, action: '', waitUntil(p) { t = p; } }); await t; };
   const msg = async data => { let t; events.message({ data, source: { url: O + '/dashboard' }, waitUntil(p) { t = p; } }); await t; };
@@ -165,6 +182,17 @@ test('toast click: app installed, nothing open → open it (the browser routes i
   w.setWins([]);
   await w.click('/chat/r6');
   assert.deepEqual(w.opened, [O + '/chat/r6']);
+});
+
+test('toast click: a link outside iPop opens the dashboard instead', async () => {
+  const w = worker();
+  const tab = client(O + '/mail', false);
+  for (const url of ['https://evil.test/slip', '//evil.test', '/..//evil.test', 'javascript:alert(1)']) {
+    w.setWins([]); await w.click(url);
+    w.setWins([tab]); await w.click(url);
+  }
+  assert.deepEqual(w.opened, Array(4).fill(O + '/dashboard'));
+  assert.ok(tab.got.length === 4 && tab.got.every(m => m.url === '/dashboard'));
 });
 
 test('toast click: nothing open → one new window', async () => {

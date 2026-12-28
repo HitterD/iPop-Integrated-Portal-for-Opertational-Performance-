@@ -13,6 +13,12 @@ public static class ProjectEndpoints
     public static IEndpointRouteBuilder MapProjects(this IEndpointRouteBuilder app)
     {
         var g = app.MapGroup("/api/projects").RequireAuthorization().RequirePermission("projects.read");
+        // NIK and position are admin-only: every response here is masked for everyone else.
+        g.AddEndpointFilter(ProjectNikPrivacy.Filter).AddEndpointFilter(IPop.Api.Notifications.OutsideProjectFilter.Filter);
+        ProjectNikPrivacy.MapMeetingInvitees(g);
+        ProjectStatusSetEndpoints.Map(g);
+        ProjectTemplatePreviewEndpoints.Map(g);
+        ProjectSavedViewEndpoints.Map(g);
 
         // ──────────────────────────────────────────────────────────────────────
         // Projects
@@ -61,12 +67,16 @@ public static class ProjectEndpoints
 
         // POST /api/projects — create
         g.MapPost("", async (CreateProjectRequest req,
-            HttpContext http, IProjectService svc, IPopDbContext db, IRealtime realtime, IChatNotifier chat, CancellationToken ct) =>
+            HttpContext http, IProjectService svc, IProjectStatusSetService sets, IPopDbContext db, IRealtime realtime, IChatNotifier chat, CancellationToken ct) =>
         {
             var userId = await GetUserIdAsync(http, db);
             if (userId is null) return Results.Unauthorized();
 
+            // A status set the creator may not use is refused before anything is created.
+            if (req.StatusSetId is { } setId && await sets.GetVisibleAsync(userId.Value, setId, ct) is null)
+                return Results.Json(new { code = "status_set_not_found", message = "status_set_not_found" }, statusCode: 404);
             var result = await svc.CreateProjectAsync(userId.Value, req, ct);
+            if (result.Success && req.StatusSetId is { } chosen) await sets.ApplyAsync(userId.Value, result.Project!.Id, chosen, ct);
             if (!result.Success)
             {
                 var statusCode = result.Error switch
@@ -240,7 +250,8 @@ public static class ProjectEndpoints
         // GET /api/projects/{id}/people?q= — the "Add people" dialog. With q: every word must match
         // (full names with spaces), names starting with q first. Without q: suggestions — people the
         // caller shares other projects with, then colleagues from the caller's department.
-        // Current members are never returned. Department is the second line; NIK is not shown.
+        // Current members are never returned. Department is the second line; Email and Site tell twin names
+        // apart. NIK is cleared for non-admins by ProjectNikPrivacy.
         g.MapGet("/{id:guid}/people", async (Guid id, string? q,
             HttpContext http, IProjectService svc, IPopDbContext db, CancellationToken ct) =>
         {
@@ -260,7 +271,8 @@ public static class ProjectEndpoints
                 return Results.Ok(await people
                     .OrderBy(u => u.Name.ToLower().StartsWith(query) ? 0 : u.Name.ToLower().StartsWith(first) ? 1 : u.Name.ToLower().Contains(" " + first) ? 2 : 3)
                     .ThenBy(u => u.Name).Take(12)
-                    .Select(u => new ProjectPersonDto(u.Id, u.Nik, u.Name, u.Department != null ? u.Department.Name : null))
+                    .Select(u => new ProjectPersonDto(u.Id, u.Nik, u.Name, u.Department != null ? u.Department.Name : null, u.Email,
+                        u.SiteId != null ? (u.Site != null ? u.Site.Name : null) : (u.Division != null && u.Division.Site != null ? u.Division.Site.Name : null)))
                     .ToListAsync(ct));
             }
             if (query.Length > 0) return Results.Ok(Array.Empty<ProjectPersonDto>());
@@ -275,7 +287,8 @@ public static class ProjectEndpoints
                 .OrderBy(u => u.Name).Take(6).Select(u => u.Id).ToListAsync(ct);
             var ids = coworkers.Concat(sameDept).Take(6).ToList();
             var rows = await people.Where(u => ids.Contains(u.Id))
-                .Select(u => new ProjectPersonDto(u.Id, u.Nik, u.Name, u.Department != null ? u.Department.Name : null))
+                .Select(u => new ProjectPersonDto(u.Id, u.Nik, u.Name, u.Department != null ? u.Department.Name : null, u.Email,
+                        u.SiteId != null ? (u.Site != null ? u.Site.Name : null) : (u.Division != null && u.Division.Site != null ? u.Division.Site.Name : null)))
                 .ToListAsync(ct);
             return Results.Ok(ids.Select(i => rows.FirstOrDefault(r => r.UserId == i)).Where(r => r is not null));
         });
@@ -792,25 +805,29 @@ public static class ProjectEndpoints
 
         // GET /api/projects/tasks/{taskId}/comments — komentar + balasan satu tingkat.
         g.MapGet("/tasks/{taskId:guid}/comments", async (Guid taskId,
-            HttpContext http, IPopDbContext db, CancellationToken ct) =>
+            HttpContext http, IPopDbContext db, CancellationToken ct, [Microsoft.AspNetCore.Mvc.FromServices] IPop.Application.Notifications.INotificationNeeds? needs = null) =>
         {
             var userId = await GetUserIdAsync(http, db);
             if (userId is null) return Results.Unauthorized();
             if (!await IsTaskMember(db, taskId, userId.Value, ct))
                 return Results.Json(new { code = "forbidden", message = "Not a project member." }, statusCode: 403);
 
+            // Every task view (panel, page, phone, large Notifier popup) loads this when it opens. Before the read, so a mention
+            // that arrives in between is never closed unseen.
+            await IPop.Infrastructure.Projects.ProjectNeeds.MentionSeenAsync(needs, taskId, userId.Value);
             var rows = await db.ProjectTaskComments.AsNoTracking()
                 .Where(c => c.TaskId == taskId && !c.IsDeleted)
                 .Include(c => c.Author)
                 .OrderBy(c => c.CreatedAt)
-                .Select(c => new TaskCommentDto(c.Id, c.Author.Name, c.Author.Nik, c.Content, c.ParentCommentId, c.CreatedAt))
+                .Select(c => new TaskCommentDto(c.Id, c.Author.Name, c.Author.Nik, c.Content, c.ParentCommentId, c.CreatedAt, c.AuthorId))
                 .ToListAsync(ct);
             return Results.Ok(rows);
         });
 
         // POST /api/projects/tasks/{taskId}/comments — komentar baru / balasan.
         g.MapPost("/tasks/{taskId:guid}/comments", async (Guid taskId, AddTaskCommentRequest req,
-            HttpContext http, IPopDbContext db, IRealtime realtime, IPop.Application.Notifications.INotificationGatewayService gateway, CancellationToken ct) =>
+            HttpContext http, IPopDbContext db, IRealtime realtime, IPop.Application.Notifications.INotificationGatewayService gateway, CancellationToken ct,
+            [Microsoft.AspNetCore.Mvc.FromServices] IPop.Application.Notifications.INotificationNeeds? needs = null) =>
         {
             var userId = await GetUserIdAsync(http, db);
             if (userId is null) return Results.Unauthorized();
@@ -839,10 +856,11 @@ public static class ProjectEndpoints
             });
             await db.SaveChangesAsync(ct);
 
+            await IPop.Infrastructure.Projects.ProjectNeeds.MentionSeenAsync(needs, taskId, userId.Value);
             var author = await db.Users.AsNoTracking().FirstOrDefaultAsync(u => u.Id == userId.Value, ct);
-            await IPop.Infrastructure.Projects.ProjectCommentMentions.NotifyAsync(db, gateway, taskId, userId.Value, comment.Content, ct);
+            await IPop.Infrastructure.Projects.ProjectCommentMentions.NotifyAsync(db, gateway, taskId, comment.Id, userId.Value, comment.Content, ct);
             await PushProjectChangedAsync(realtime, await TaskProjectIdAsync(db, taskId, ct));
-            return Results.Ok(new TaskCommentDto(comment.Id, author?.Name ?? "Unknown", author?.Nik ?? "", comment.Content, comment.ParentCommentId, comment.CreatedAt));
+            return Results.Ok(new TaskCommentDto(comment.Id, author?.Name ?? "Unknown", author?.Nik ?? "", comment.Content, comment.ParentCommentId, comment.CreatedAt, comment.AuthorId));
         }).RequirePermission("projects.write");
 
         // DELETE /api/projects/tasks/{taskId}/comments/{id} — hapus (penulis atau pemilik proyek).
@@ -870,7 +888,8 @@ public static class ProjectEndpoints
                 Id = Guid.NewGuid(), TaskId = taskId, ActorId = userId.Value,
                 Action = "comment_deleted", CreatedAt = DateTime.UtcNow
             });
-            await db.SaveChangesAsync(ct);
+            await IPop.Infrastructure.Projects.ProjectNotifications.StageCommentDeletedAsync(db, comment.Id, ct);
+            await IPop.Infrastructure.Notifications.TargetNotifications.SaveSkippingDeletedAsync(db, ct);
             await PushProjectChangedAsync(realtime, taskProjectId);
             return Results.Ok(new { success = true });
         }).RequirePermission("projects.write");
@@ -1197,7 +1216,7 @@ public static class ProjectEndpoints
                 .OrderByDescending(a => a.CreatedAt)
                 .Take(take)
                 .Select(a => new ProjectActivityDto(a.Id, a.TaskId, a.Task.Title, a.Actor.Name,
-                    a.Action, a.OldValue, a.NewValue, a.CreatedAt, a.Actor.Nik))
+                    a.Action, a.OldValue, a.NewValue, a.CreatedAt, a.Actor.Nik, a.ActorId))
                 .ToListAsync(ct);
             return Results.Ok(rows);
         });
@@ -1364,7 +1383,7 @@ public static class ProjectEndpoints
             return Results.Ok(result);
         }).RequirePermission("projects.write");
 
-        // POST /api/projects/{projectId}/tasks/bulk — status|assign|unassign|due|group|priority|delete
+        // POST /api/projects/{projectId}/tasks/bulk — status|assign|unassign|due|group|priority|duplicate|delete
         g.MapPost("/{projectId:guid}/tasks/bulk", async (Guid projectId, BulkTaskRequest req,
             HttpContext http, IProjectService svc, IPopDbContext db, IRealtime realtime, CancellationToken ct) =>
         {
@@ -1414,52 +1433,6 @@ public static class ProjectEndpoints
             await Audit(http, db, "projects.tabs.save", id.ToString(), ct);
             await PushProjectChangedAsync(realtime, id);
             return Results.Ok(result.Data);
-        }).RequirePermission("projects.write");
-
-        // GET /api/projects/{id}/views — own + shared saved views
-        g.MapGet("/{id:guid}/views", async (Guid id, HttpContext http, IProjectService svc, IPopDbContext db, CancellationToken ct) =>
-        {
-            var userId = await GetUserIdAsync(http, db);
-            if (userId is null) return Results.Unauthorized();
-            var views = await svc.GetSavedViewsAsync(id, userId.Value, ct);
-            return views is not null ? Results.Ok(views) : Phase2Error("project_not_found");
-        });
-
-        g.MapPost("/{id:guid}/views", async (Guid id, SaveProjectViewRequest req,
-            HttpContext http, IProjectService svc, IPopDbContext db, IRealtime realtime, CancellationToken ct) =>
-        {
-            var userId = await GetUserIdAsync(http, db);
-            if (userId is null) return Results.Unauthorized();
-            var result = await svc.CreateSavedViewAsync(userId.Value, id, req, ct);
-            if (!result.Success) return Phase2Error(result.Error);
-            await Audit(http, db, "projects.view.create", result.View!.Id.ToString(), ct);
-            if (result.View.IsShared) await PushProjectChangedAsync(realtime, id);
-            return Results.Ok(result.View);
-        }).RequirePermission("projects.write");
-
-        g.MapPut("/views/{viewId:guid}", async (Guid viewId, SaveProjectViewRequest req,
-            HttpContext http, IProjectService svc, IPopDbContext db, IRealtime realtime, CancellationToken ct) =>
-        {
-            var userId = await GetUserIdAsync(http, db);
-            if (userId is null) return Results.Unauthorized();
-            var result = await svc.UpdateSavedViewAsync(userId.Value, viewId, req, ct);
-            if (!result.Success) return Phase2Error(result.Error);
-            await Audit(http, db, "projects.view.update", viewId.ToString(), ct);
-            await PushProjectChangedAsync(realtime, result.View!.ProjectId);
-            return Results.Ok(result.View);
-        }).RequirePermission("projects.write");
-
-        g.MapDelete("/views/{viewId:guid}", async (Guid viewId,
-            HttpContext http, IProjectService svc, IPopDbContext db, IRealtime realtime, CancellationToken ct) =>
-        {
-            var userId = await GetUserIdAsync(http, db);
-            if (userId is null) return Results.Unauthorized();
-            var projectId = await svc.SavedViewProjectIdAsync(viewId, ct);
-            var result = await svc.DeleteSavedViewAsync(userId.Value, viewId, ct);
-            if (!result.Success) return Phase2Error(result.Error);
-            await Audit(http, db, "projects.view.delete", viewId.ToString(), ct);
-            await PushProjectChangedAsync(realtime, projectId);
-            return Results.Ok(result);
         }).RequirePermission("projects.write");
 
         // GET /api/projects/{id}/calendar?from=2026-10-01&to=2026-11-01&groupId=
@@ -1867,7 +1840,7 @@ public static class ProjectEndpoints
     // Helpers (mirrors ChatEndpoints pattern)
     // ──────────────────────────────────────────────────────────────────────────
 
-    private static async Task<Guid?> GetUserIdAsync(HttpContext http, IPopDbContext db)
+    internal static async Task<Guid?> GetUserIdAsync(HttpContext http, IPopDbContext db)
     {
         // The access token already carries the user id (sub); only tokens without it fall back to the NIK lookup.
         if (IPop.Api.Auth.CurrentUser.IdFromToken(http.User) is { } fromToken) return fromToken;
@@ -1901,7 +1874,7 @@ public static class ProjectEndpoints
         catch { /* membership is saved; clients resync on reconnect */ }
     }
 
-    private static async Task PushProjectChangedAsync(IRealtime realtime, Guid? projectId)
+    internal static async Task PushProjectChangedAsync(IRealtime realtime, Guid? projectId)
     {
         if (projectId is not { } id) return;
         try { await realtime.ToAllAsync(RealtimeEvents.ProjectChanged, id); }
@@ -1911,7 +1884,7 @@ public static class ProjectEndpoints
     private static Task<Guid?> TaskProjectIdAsync(IPopDbContext db, Guid taskId, CancellationToken ct) =>
         db.ProjectTasks.AsNoTracking().Where(t => t.Id == taskId).Select(t => (Guid?)t.ProjectId).FirstOrDefaultAsync(ct);
 
-    private static async Task Audit(HttpContext http, IPopDbContext db, string action, string entityId, CancellationToken ct)
+    internal static async Task Audit(HttpContext http, IPopDbContext db, string action, string entityId, CancellationToken ct)
     {
         db.AuditLogs.Add(new AuditLog
         {
@@ -1929,14 +1902,16 @@ public static class ProjectEndpoints
     public record AssignRequest(Guid UserId, string? Role);
     // Diskusi Tugas (Fase 2)
     public record AddTaskCommentRequest(string Content, Guid? ParentCommentId);
-    public record TaskCommentDto(Guid Id, string AuthorName, string AuthorNik, string Content, Guid? ParentCommentId, DateTime CreatedAt);
+    /// AuthorId is the person key; AuthorNik is legacy (admins and the author only).
+    public record TaskCommentDto(Guid Id, string AuthorName, string? AuthorNik, string Content, Guid? ParentCommentId, DateTime CreatedAt,
+        Guid? AuthorId = null);
     public record TaskActivityDto(Guid Id, string ActorName, string Action, string? OldValue, string? NewValue, DateTime CreatedAt);
     public record PagedActivities(IReadOnlyList<TaskActivityDto> Items, int TotalCount, int Page, int PageSize);
 
     /// Project-wide activity row: carries the task title so the Overview feed can render
     /// "<who> <what> on <task>" without an extra lookup per row.
     public record ProjectActivityDto(Guid Id, Guid TaskId, string TaskTitle, string ActorName,
-        string Action, string? OldValue, string? NewValue, DateTime CreatedAt, string? ActorNik = null);
+        string Action, string? OldValue, string? NewValue, DateTime CreatedAt, string? ActorNik = null, Guid? ActorId = null);
     // Lampiran berkas tugas (referensi NAS)
     public record AddTaskAttachmentRequest(string FileName, long Size, string Server, string Path);
     public record TaskAttachmentDto(Guid Id, string FileName, long FileSize, string UploadedByName, string Server, string Path, DateTime CreatedAt);

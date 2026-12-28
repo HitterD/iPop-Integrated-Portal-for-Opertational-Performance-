@@ -6,7 +6,7 @@ using Microsoft.Extensions.Configuration;
 
 namespace IPop.Infrastructure.Files;
 
-public class HttpSynologyGateway(HttpClient http, IConfiguration cfg) : ISynologyGateway
+public partial class HttpSynologyGateway(HttpClient http, IConfiguration cfg) : ISynologyGateway
 {
     private readonly Dictionary<string, string> _bases = BuildBases(cfg);
 
@@ -45,10 +45,16 @@ public class HttpSynologyGateway(HttpClient http, IConfiguration cfg) : ISynolog
 
     public async Task<string> AuthAsync(string server, string username, string password, CancellationToken ct)
     {
-        var url = $"{BaseFor(server)}/webapi/auth.cgi?api=SYNO.API.Auth&version=3&method=login&account={Uri.EscapeDataString(username)}&passwd={Uri.EscapeDataString(password)}&session=FileStation&format=sid";
-        using var res = await GetShortAsync(url, ct);
-        res.EnsureSuccessStatusCode();
-        var body = await res.Content.ReadFromJsonAsync<AuthResp>(cancellationToken: ct);
+        // POST form body (B8): the password never sits in a URL, so it cannot reach HttpClient's request
+        // log or the NAS access log.
+        using var form = SynologyAuthForm.Login(username, password);
+        using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        cts.CancelAfter(LoginTimeout);
+        using var res = await http.PostAsync($"{BaseFor(server)}/webapi/auth.cgi", form, cts.Token);
+        // A DSM/proxy/firewall HTTP error is an answer, not silence (audit C-1): say which status.
+        if (!res.IsSuccessStatusCode)
+            throw new SynoException($"NAS answered HTTP {(int)res.StatusCode}", failure: NasFailure.Other) { Cause = NasCause.Http((int)res.StatusCode) };
+        var body = await res.Content.ReadFromJsonAsync<AuthResp>(cancellationToken: cts.Token); // the 20 s sign-in limit covers the body too (audit C-3)
         if (body is null) throw new SynoException("Empty auth response");
         if (!body.Success)
             throw new SynoException($"Synology auth failed (code {body.ErrorCode})", body.ErrorCode, authFailure: true);
@@ -82,7 +88,7 @@ public class HttpSynologyGateway(HttpClient http, IConfiguration cfg) : ISynolog
             var shares = await ListSharesAsync(server, sid, ct);
             return shares.Select(p => new SynoItem(p.TrimStart('/'), p, true, 0, 0)).ToList();
         }
-        var url = $"{BaseFor(server)}/webapi/entry.cgi?api=SYNO.FileStation.List&version=2&method=list&folder_path={Uri.EscapeDataString(path)}&_sid={Uri.EscapeDataString(sid)}&additional=[\"real_path\",\"size\",\"time\"]";
+        var url = $"{BaseFor(server)}/webapi/entry.cgi?api=SYNO.FileStation.List&version=2&method=list&folder_path={Uri.EscapeDataString(path)}&_sid={Uri.EscapeDataString(sid)}&additional={ListAdditional}";
         using var res = await GetShortAsync(url, ct);
         var json = await res.Content.ReadAsStringAsync(ct);
         if (!res.IsSuccessStatusCode)
@@ -95,11 +101,33 @@ public class HttpSynologyGateway(HttpClient http, IConfiguration cfg) : ISynolog
             throw new SynoException($"Synology error {code}", code);
         }
         var body = System.Text.Json.JsonSerializer.Deserialize<FileListResp>(json, _jsonOpts);
-        return body?.Data?.Files?.Select(f => new SynoItem(f.Name, f.Path, f.IsDir, f.Additional?.Size ?? 0, f.Additional?.Mtime ?? 0)).ToList() ?? [];
+        return body?.Data?.Files?.Select(f => f.ToItem()).ToList() ?? [];
     }
 
-    /// API calls (list, auth, rename, …) keep HttpClient's former 100 s default.
-    internal static readonly TimeSpan ShortTimeout = TimeSpan.FromSeconds(100);
+    /// Opening a connection (TCP and TLS), for every NAS including the attachment one. 3 s leaves room for a
+    /// lost first packet (resent after 1 s) and still ends before the 4 s search budget.
+    internal static readonly TimeSpan ConnectTimeout = TimeSpan.FromSeconds(3);
+
+    /// The transport of every NAS call. TLS: a pinned public key per host (Synology:CertificatePins), else a normal
+    /// chain check - never "accept any".
+    public static SocketsHttpHandler CreateHandler(NasCertificatePins pins) => new()
+    {
+        ConnectTimeout = ConnectTimeout,
+        PooledConnectionLifetime = TimeSpan.FromMinutes(10),
+        SslOptions = new System.Net.Security.SslClientAuthenticationOptions
+        {
+            RemoteCertificateValidationCallback = (sender, cert, _, errors) =>
+                pins.Accept(sender is System.Net.Security.SslStream ssl ? ssl.TargetHostName : "", cert as System.Security.Cryptography.X509Certificates.X509Certificate2
+                    ?? (cert is null ? null : new System.Security.Cryptography.X509Certificates.X509Certificate2(cert)), errors),
+        },
+    };
+
+    /// A DSM sign-in answers in well under a second on a healthy link; one that has not answered in 20 s is
+    /// treated as "not answering" (BIGIS #55: a stalled NAS used to hold the page on "Checking…" for 100 s).
+    internal static readonly TimeSpan LoginTimeout = TimeSpan.FromSeconds(20);
+    /// Other API calls (list, rename, …): 80 s, so the API always answers before the browser's 90 s limit on
+    /// /api/files (ResilientHandler.NasReadTimeout).
+    internal static readonly TimeSpan ShortTimeout = TimeSpan.FromSeconds(80);
     /// Uploads and downloads move files of up to 500 MB (mail attachments), also over plant links.
     internal static readonly TimeSpan TransferTimeout = TimeSpan.FromMinutes(30);
     /// Downloads up to this size stay in memory; bigger ones are spooled to a temp file.
@@ -160,10 +188,13 @@ public class HttpSynologyGateway(HttpClient http, IConfiguration cfg) : ISynolog
         }
     }
 
-    public async Task UploadAsync(string server, string sid, string dir, string filename, Stream content, CancellationToken ct)
+    public Task UploadAsync(string server, string sid, string dir, string filename, Stream content, CancellationToken ct)
+        => UploadAsync(server, sid, dir, filename, content, overwrite: true, ct);
+
+    public async Task UploadAsync(string server, string sid, string dir, string filename, Stream content, bool overwrite, CancellationToken ct)
     {
         var boundary = $"----SynoBoundary{Guid.NewGuid():N}";
-        using var form = new SynologyUploadContent(boundary, dir, filename, content);
+        using var form = new SynologyUploadContent(boundary, dir, filename, content, overwrite);
         var url = $"{BaseFor(server)}/webapi/entry.cgi?api=SYNO.FileStation.Upload&version=2&method=upload&_sid={Uri.EscapeDataString(sid)}";
         using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
         cts.CancelAfter(TransferTimeout);
@@ -179,6 +210,23 @@ public class HttpSynologyGateway(HttpClient http, IConfiguration cfg) : ISynolog
             if (code == 119) throw new SynoException("Session expired", code, sessionExpired: true);
             throw new SynoException($"Synology error {code}", code);
         }
+        // overwrite=false on a taken name: some DSM builds answer success with blSkip instead of 414.
+        if (!overwrite && UploadWasSkipped(json))
+            throw new SynoException("A file with this name already exists", FileExists);
+    }
+
+    /// <summary>DSM's "the destination already exists" code.</summary>
+    public const int FileExists = 414;
+
+    private static bool UploadWasSkipped(string json)
+    {
+        try
+        {
+            using var doc = System.Text.Json.JsonDocument.Parse(json);
+            return doc.RootElement.TryGetProperty("data", out var d) && d.ValueKind == System.Text.Json.JsonValueKind.Object
+                && d.TryGetProperty("blSkip", out var skip) && skip.ValueKind == System.Text.Json.JsonValueKind.True;
+        }
+        catch (System.Text.Json.JsonException) { return false; }
     }
 
     private sealed class SynologyUploadContent : HttpContent
@@ -187,13 +235,15 @@ public class HttpSynologyGateway(HttpClient http, IConfiguration cfg) : ISynolog
         private readonly string _dir;
         private readonly string _filename;
         private readonly Stream _content;
+        private readonly bool _overwrite;
 
-        public SynologyUploadContent(string boundary, string dir, string filename, Stream content)
+        public SynologyUploadContent(string boundary, string dir, string filename, Stream content, bool overwrite)
         {
             _boundary = boundary;
             _dir = dir;
             _filename = filename;
             _content = content;
+            _overwrite = overwrite;
             Headers.TryAddWithoutValidation("Content-Type", $"multipart/form-data; boundary={boundary}");
         }
 
@@ -203,6 +253,27 @@ public class HttpSynologyGateway(HttpClient http, IConfiguration cfg) : ISynolog
         }
 
         protected override async Task SerializeToStreamAsync(Stream stream, System.Net.TransportContext? context, CancellationToken cancellationToken)
+        {
+            await stream.WriteAsync(Encoding.UTF8.GetBytes(Header()), cancellationToken);
+            await _content.CopyToAsync(stream, cancellationToken);
+            await stream.WriteAsync(Encoding.UTF8.GetBytes(Footer()), cancellationToken);
+        }
+
+        protected override bool TryComputeLength(out long length)
+        {
+            if (_content.CanSeek)
+            {
+                length = Encoding.UTF8.GetByteCount(Header()) + _content.Length + Encoding.UTF8.GetByteCount(Footer());
+                return true;
+            }
+
+            length = 0;
+            return false;
+        }
+
+        private string Footer() => $"\r\n--{_boundary}--\r\n";
+
+        private string Header()
         {
             var safeFilename = Path.GetFileName(_filename);
             var sb = new StringBuilder();
@@ -216,51 +287,12 @@ public class HttpSynologyGateway(HttpClient http, IConfiguration cfg) : ISynolog
 
             sb.Append($"--{_boundary}\r\n");
             sb.Append("Content-Disposition: form-data; name=\"overwrite\"\r\n\r\n");
-            sb.Append("true\r\n");
+            sb.Append(_overwrite ? "true\r\n" : "false\r\n");
 
             sb.Append($"--{_boundary}\r\n");
             sb.Append($"Content-Disposition: form-data; name=\"file\"; filename=\"{safeFilename}\"\r\n");
             sb.Append("Content-Type: application/octet-stream\r\n\r\n");
-
-            var headerBytes = Encoding.UTF8.GetBytes(sb.ToString());
-            await stream.WriteAsync(headerBytes, cancellationToken);
-
-            await _content.CopyToAsync(stream, cancellationToken);
-
-            var footerBytes = Encoding.UTF8.GetBytes($"\r\n--{_boundary}--\r\n");
-            await stream.WriteAsync(footerBytes, cancellationToken);
-        }
-
-        protected override bool TryComputeLength(out long length)
-        {
-            if (_content.CanSeek)
-            {
-                var safeFilename = Path.GetFileName(_filename);
-                var sb = new StringBuilder();
-                sb.Append($"--{_boundary}\r\n");
-                sb.Append("Content-Disposition: form-data; name=\"path\"\r\n\r\n");
-                sb.Append($"{_dir}\r\n");
-
-                sb.Append($"--{_boundary}\r\n");
-                sb.Append("Content-Disposition: form-data; name=\"create_parents\"\r\n\r\n");
-                sb.Append("true\r\n");
-
-                sb.Append($"--{_boundary}\r\n");
-                sb.Append("Content-Disposition: form-data; name=\"overwrite\"\r\n\r\n");
-                sb.Append("true\r\n");
-
-                sb.Append($"--{_boundary}\r\n");
-                sb.Append($"Content-Disposition: form-data; name=\"file\"; filename=\"{safeFilename}\"\r\n");
-                sb.Append("Content-Type: application/octet-stream\r\n\r\n");
-
-                var headerLen = Encoding.UTF8.GetByteCount(sb.ToString());
-                var footerLen = Encoding.UTF8.GetByteCount($"\r\n--{_boundary}--\r\n");
-                length = headerLen + _content.Length + footerLen;
-                return true;
-            }
-
-            length = 0;
-            return false;
+            return sb.ToString();
         }
     }
 
@@ -391,10 +423,10 @@ public class HttpSynologyGateway(HttpClient http, IConfiguration cfg) : ISynolog
 
     public async Task<SynoSearchPage> SearchListAsync(string server, string sid, string taskId, int offset, int limit, CancellationToken ct)
     {
-        var url = $"{BaseFor(server)}/webapi/entry.cgi?api=SYNO.FileStation.Search&version=2&method=list&taskid={Uri.EscapeDataString(taskId)}&offset={offset}&limit={limit}&additional=[\"size\",\"time\"]&_sid={Uri.EscapeDataString(sid)}";
+        var url = $"{BaseFor(server)}/webapi/entry.cgi?api=SYNO.FileStation.Search&version=2&method=list&taskid={Uri.EscapeDataString(taskId)}&offset={offset}&limit={limit}&additional={ListAdditional}&_sid={Uri.EscapeDataString(sid)}";
         var json = await GetCheckedAsync(url, ct);
         var data = System.Text.Json.JsonSerializer.Deserialize<SearchListResp>(json, _jsonOpts)?.Data;
-        var items = data?.Files?.Select(f => new SynoItem(f.Name, f.Path, f.IsDir, f.Additional?.Size ?? 0, f.Additional?.Mtime ?? 0)).ToList() ?? [];
+        var items = data?.Files?.Select(f => f.ToItem()).ToList() ?? [];
         return new SynoSearchPage(items, data?.Total ?? items.Count, data?.Finished ?? true);
     }
 
@@ -456,13 +488,18 @@ public class HttpSynologyGateway(HttpClient http, IConfiguration cfg) : ISynolog
     private record ShareDto(string Path, string Name);
     private record FileListResp(bool Success, FileListData? Data);
     private record FileListData([property: JsonPropertyName("files")] List<FileDto> Files);
-    private record FileDto(string Name, string Path, [property: JsonPropertyName("isdir")] bool IsDir, AdditionalDto? Additional);
-    // FileStation nests timestamps: additional.time = { mtime, crtime, atime, ctime } (unix seconds).
-    private record AdditionalDto(long Size, TimeDto? Time)
+    private record FileDto(string Name, string Path, [property: JsonPropertyName("isdir")] bool IsDir, AdditionalDto? Additional)
+    {
+        public SynoItem ToItem() => new(Name, Path, IsDir, Additional?.Size ?? 0, Additional?.Mtime ?? 0, Additional?.Time?.Crtime ?? 0,
+            Additional?.Owner?.User is { Length: > 0 } u ? u : null);
+    }
+    // FileStation nests timestamps: additional.time = { mtime, crtime, atime, ctime } (unix seconds); additional.owner = { user, group, … }.
+    private record AdditionalDto(long Size, TimeDto? Time, OwnerDto? Owner)
     {
         public long Mtime => Time?.Mtime ?? 0;
     }
-    private record TimeDto(long Mtime);
+    private record TimeDto(long Mtime, long Crtime);
+    private record OwnerDto([property: JsonPropertyName("user")] string? User);
     private record ErrorProbe(bool Success, ErrorObj? Error);
     private record SearchStartResp(bool Success, SearchStartData? Data);
     private record SearchStartData([property: JsonPropertyName("taskid")] string TaskId);

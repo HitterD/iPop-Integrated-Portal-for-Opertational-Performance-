@@ -101,7 +101,7 @@ public static class CallsSchedule
 
     /// Schedule → Meeting room opens the booking sheet on the first room free now, else the first room.
     public static string DefaultRoom(IEnumerable<IPop.Application.MeetingRooms.RoomFreeDto>? rooms) =>
-        rooms?.FirstOrDefault(r => r.Free)?.Key ?? IPop.Application.Hall.HallBooking.Rooms[0].Key;
+        rooms?.FirstOrDefault(r => r.Free)?.Key ?? IPop.Application.Hall.HallBooking.All[0].Key;
 
     public static bool IsOnline(string? location) =>
         string.IsNullOrWhiteSpace(location) || location.Trim() == OnlineLocation;

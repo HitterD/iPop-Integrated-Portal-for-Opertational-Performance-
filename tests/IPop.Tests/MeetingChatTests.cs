@@ -30,6 +30,7 @@ public class MeetingChatTests
     {
         var t = new TestDb();
         var org = t.AddUser("ORG"); var inv = t.AddUser("INV"); var guest = t.AddUser("GST"); var outsider = t.AddUser("OUT"); var admin = t.AddAdmin("ADM");
+        SafeBookingTime.BookFromMidday(t, org.Id);
         var (r, id, _) = await MeetingEndpoints.ApplyCreateAsync(t.Verify(), org.Id,
             new("Weekly sync", DateTime.UtcNow.AddMinutes(-5), DateTime.UtcNow.AddMinutes(55), null, "SJA Hall · Kalosi", null, [inv.Id], null, 15, null), default, nowUtc: DateTime.UtcNow.AddMinutes(-6));
         Assert.Equal(MeetingEndpoints.CreateResult.Created, r);
@@ -331,7 +332,7 @@ public class MeetingChatTests
     {
         var w = await SetupAsync(); using var t = w.T;
         using (var db = t.Verify()) { AddLine(db, w.MeetingId, "plain"); db.SaveChanges(); }
-        var now = DateTime.UtcNow;
+        var now = SafeBookingTime.Start.AddHours(3);   // worker clock at noon: "ended 70 min ago" is still today
         await EndBookingAsync(t, w.MeetingId, now.AddMinutes(-70));
         // Occupied without a break since before the end (tracker started at MinValue, never seen empty).
         using (var sp = (ServiceProvider)Services(t, w.Lk)) await MeetingRoomBookingWorker.TickAsync(sp, now, default);
@@ -349,7 +350,7 @@ public class MeetingChatTests
     {
         var w = await SetupAsync(); using var t = w.T;
         using (var db = t.Verify()) { AddLine(db, w.MeetingId, "plain"); db.SaveChanges(); }
-        var now = DateTime.UtcNow;
+        var now = SafeBookingTime.Start.AddHours(3);   // worker clock at noon: "ended 70 min ago" is still today
         await EndBookingAsync(t, w.MeetingId, now.AddMinutes(-70));
         w.Lk.ThrowRooms.Add("hall-kalosi");
         using (var sp = (ServiceProvider)Services(t, w.Lk)) await MeetingRoomBookingWorker.TickAsync(sp, now, default);

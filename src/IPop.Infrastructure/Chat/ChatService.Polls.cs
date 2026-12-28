@@ -7,9 +7,11 @@ namespace IPop.Infrastructure.Chat;
 
 public sealed partial class ChatService
 {
-    private const string PollPrefix = "[poll]";
+    private const string PollPrefix = PollVotes.Prefix;
 
-    // Polls live in the message content as "[poll]{json}" with Votes: optionIndex -> [nik].
+    // Polls live in the message content as "[poll]{json}" with Votes: optionIndex -> [user id] (item 237; rows written before
+    // that hold NIKs, which stay in the database untouched and are mapped to ids on every read: see PollVotes).
+    // A vote by a user whose old row still holds their NIK replaces that NIK entry with the id.
     // Any active member may vote; the write is a compare-and-swap on Content so two voters
     // racing never drop each other's vote (the loser re-reads and re-applies).
     public async Task<MessageResultDto> VotePollAsync(Guid userId, Guid messageId, int optionIndex, CancellationToken ct)
@@ -23,6 +25,7 @@ public sealed partial class ChatService
             if (!isMember) return new MessageResultDto(false, null, "not a member");
             var nik = await db.Users.AsNoTracking().Where(u => u.Id == userId).Select(u => u.Nik).FirstOrDefaultAsync(ct);
             if (nik is null) return new MessageResultDto(false, null, "not a member");
+            var me = userId.ToString("D");
 
             var original = message.Content;
             if (!original.StartsWith(PollPrefix, StringComparison.Ordinal)) return new MessageResultDto(false, null, "not_a_poll");
@@ -32,22 +35,24 @@ public sealed partial class ChatService
 
             var optionCount = (poll["Options"] as JsonArray)?.Count ?? 0;
             if (optionIndex < 0 || optionIndex >= optionCount) return new MessageResultDto(false, null, "invalid_option");
-            var multiple = poll["AllowMultiple"]?.GetValue<bool>() ?? false;
+            var multiple = poll["AllowMultiple"] is JsonValue mv && mv.TryGetValue<bool>(out var mb) && mb;
 
             var votes = new Dictionary<string, List<string>>();
             if (poll["Votes"] is JsonObject existing)
                 foreach (var (key, value) in existing)
-                    votes[key] = (value as JsonArray)?.Select(v => v?.GetValue<string>()).OfType<string>().Distinct().ToList() ?? [];
+                    votes[key] = (value as JsonArray)?.Select(v => v is JsonValue jv && jv.TryGetValue<string>(out var sv) ? sv : null).OfType<string>().Distinct().ToList() ?? [];
 
+            // The voter is either entry: their id (current rows) or their NIK (legacy rows).
+            bool Mine(string key) => key == me || string.Equals(key, nik, StringComparison.OrdinalIgnoreCase);
             var target = optionIndex.ToString();
-            var hadVote = votes.TryGetValue(target, out var list) && list.Contains(nik);
+            var hadVote = votes.TryGetValue(target, out var list) && list.Any(Mine);
             if (!multiple)
-                foreach (var v in votes.Values) v.Remove(nik);
-            if (hadVote) votes[target].Remove(nik);
+                foreach (var v in votes.Values) v.RemoveAll(Mine);
+            if (hadVote) votes[target].RemoveAll(Mine);
             else
             {
                 if (!votes.ContainsKey(target)) votes[target] = [];
-                votes[target].Add(nik);
+                votes[target].Add(me);
             }
             poll["Votes"] = JsonSerializer.SerializeToNode(votes.Where(kv => kv.Value.Count > 0).ToDictionary(kv => kv.Key, kv => kv.Value));
 
@@ -61,7 +66,7 @@ public sealed partial class ChatService
             var fresh = await db.ChatMessages
                 .Include(m => m.Sender).Include(m => m.Attachments).Include(m => m.Reactions).Include(m => m.ReadReceipts)
                 .AsNoTracking().FirstAsync(m => m.Id == messageId, ct);
-            return new MessageResultDto(true, MapToMessageDto(fresh, userId), null);
+            return new MessageResultDto(true, await MapOneAsync(fresh, userId, ct), null);
         }
         return new MessageResultDto(false, null, "conflict");
     }

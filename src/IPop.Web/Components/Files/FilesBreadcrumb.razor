@@ -1,0 +1,61 @@
+@* U-2: the one path in the header. Every folder in it opens on click and takes a drop (data-drop-* are read by
+   files.js); a long path folds its middle folders into "…", whose menu lists them. The last folder is the page title. *@
+
+<nav class="p62-crumbs" aria-label="Path">
+    <ol>
+        @for (var i = 0; i < Shown.Count; i++)
+        {
+            var c = Shown[i];
+            @if (i > 0) { <li aria-hidden="true"><i data-lucide="chevron-right" class="p62-sep"></i></li> }
+            @if (c.Fold)
+            {
+                <li><button type="button" class="p62-crumb more" aria-label="@($"Show {Hidden.Count} more folders")" aria-haspopup="menu" @onclick="e => OnMore.InvokeAsync((Hidden, e))"><i data-lucide="ellipsis"></i></button></li>
+            }
+            else if (i == Shown.Count - 1)
+            {
+                <li class="last"><h1 aria-current="page" title="@c.Name">@if (i == 0) { <i data-lucide="@RootIcon"></i> }@c.Name</h1></li>
+            }
+            else
+            {
+                <li>
+                    <button type="button" class="p62-crumb fx-crumb" data-drop-server="@DropServer" data-drop-path="@(DropServer is null ? null : c.Path)" @onclick="() => OnNavigate.InvokeAsync(c.Path)">
+                        @if (i == 0) { <i data-lucide="@RootIcon"></i> }@c.Name
+                    </button>
+                </li>
+            }
+        }
+    </ol>
+</nav>
+
+@code {
+    /// The first crumb: the site ("SPJ", path "/"), or a place such as "Recycle Bin · SPJ".
+    [Parameter, EditorRequired] public string RootLabel { get; set; } = "";
+    [Parameter] public string RootIcon { get; set; } = "server";
+    /// Folders below the root, outermost first.
+    [Parameter] public IReadOnlyList<(string Name, string Path)> Folders { get; set; } = [];
+    /// The site a drop moves to; null where nothing can be dropped (Recycle Bin, Starred, Recent).
+    [Parameter] public string? DropServer { get; set; }
+    /// More crumbs than this fold the middle ones into "…".
+    [Parameter] public int MaxShown { get; set; } = 5;
+    [Parameter] public EventCallback<string> OnNavigate { get; set; }
+    [Parameter] public EventCallback<(IReadOnlyList<(string Name, string Path)> Hidden, MouseEventArgs Args)> OnMore { get; set; }
+
+    private sealed record Crumb(string Name, string Path, bool Fold = false);
+    private List<Crumb> Shown = [];
+    private IReadOnlyList<(string Name, string Path)> Hidden = [];
+
+    protected override void OnParametersSet()
+    {
+        var all = new List<Crumb> { new(RootLabel, "/") };
+        all.AddRange(Folders.Select(f => new Crumb(f.Name, f.Path)));
+        if (all.Count <= MaxShown)
+        {
+            Shown = all;
+            Hidden = [];
+            return;
+        }
+        // Root, "…", then the last two folders (the mockup's fold).
+        Hidden = all.Skip(1).Take(all.Count - 3).Select(c => (c.Name, c.Path)).ToList();
+        Shown = [all[0], new Crumb("…", "", Fold: true), all[^2], all[^1]];
+    }
+}

@@ -34,6 +34,7 @@ public class NativePushTests
 
     private static PushSubscription Device(TestDb t, Guid userId, string endpoint, string label)
     {
+        t.SignIn(userId);
         var s = new PushSubscription
         {
             Id = Guid.NewGuid(), UserId = userId, Endpoint = endpoint, P256dh = "p", Auth = "a", Label = label,
@@ -193,6 +194,20 @@ public class NativePushTests
         Assert.Equal("meetings", NativePush.ChannelOf(new PushPayload("notif", "t", "b", "/calendar?event=1", "notif:2")));
         Assert.Equal("tickets", NativePush.ChannelOf(new PushPayload("notif", "t", "b", "/tickets/9", "notif:3")));
         Assert.Equal("system", NativePush.ChannelOf(new PushPayload("notif", "t", "b", null, "notif:4")));
+    }
+
+    [Fact]
+    public void Data_payload_carries_sound_none_and_is_otherwise_as_before()
+    {
+        var push = new PushPayload("notif", "KPI", "Report", "/mail?mailId=1", "notif:1", DeliveryId: "abc");
+        var usual = new Dictionary<string, string>
+        {
+            ["kind"] = "notif", ["title"] = "KPI", ["body"] = "Report", ["tag"] = "notif:1", ["channel"] = "mail",
+            ["url"] = "/mail?mailId=1", ["deliveryId"] = "abc",
+        };
+        Assert.Equal(usual, NativePush.DataOf(push));
+        usual["sound"] = "none";
+        Assert.Equal(usual, NativePush.DataOf(push with { Sound = "none" }));
     }
 
     [Fact]

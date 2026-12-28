@@ -1,0 +1,125 @@
+@using IPop.Web.Services
+@* U-4: the Finder-style preview pane beside the list: a first page (or the item's icon), the name and kind, the main
+   actions, then the details. With several items selected it sums them up. Spreadsheets reuse the fixed ExcelViewer
+   in compact mode; other pages come from a signed URL the browser shows itself. *@
+
+<aside class="p62-pv" aria-label="Preview">
+    <div class="p62-pv-head"><span>Preview</span><button type="button" class="fx-tb" aria-label="Close preview pane" @onclick="OnClose"><i data-lucide="x"></i></button></div>
+    @if (Selected.Count > 1)
+    {
+        var kinds = Selected.GroupBy(r => FileKinds.Label(r.Item.Name, r.Item.IsDir)).Select(g => $"{g.Count()} {g.Key}{(g.Count() == 1 ? "" : "s")}");
+        var files = Selected.Where(r => !r.Item.IsDir).ToList();
+        var times = Selected.Where(r => r.Item.Mtime > 0).Select(r => r.Item.Mtime).ToList();
+        <div class="p62-thumb is-multi"><div class="p62-stack">@foreach (var r in Selected.Take(3)) { <span class="fk-@FileKinds.Kind(r.Item.Name, r.Item.IsDir)"><i data-lucide="@FileKinds.Icon(r.Item.Name, r.Item.IsDir)"></i></span> }</div></div>
+        <div><h3>@Selected.Count items</h3><p class="p62-kind">@FileKinds.Size(files.Sum(r => r.Item.Size)) in total</p></div>
+        @if (CanAct(Selected[0]))
+        {
+            <div class="p62-pv-acts">
+                <button type="button" class="fx-secondary" @onclick='() => OnAction.InvokeAsync("zip")'><i data-lucide="download"></i>Download zip</button>
+                <button type="button" class="fx-secondary" @onclick='() => OnAction.InvokeAsync("move")'><i data-lucide="folder-input"></i>Move or copy</button>
+            </div>
+        }
+        <dl>
+            <dt>Kinds</dt><dd>@string.Join(", ", kinds)</dd>
+            <dt>Site</dt><dd>@SiteLabel(Selected[0].Server)</dd>
+            <dt>Where</dt><dd>@WhereText(Selected[0])</dd>
+            @if (times.Count > 0) { <dt>Modified</dt><dd>@Range(times.Min(), times.Max())</dd> }
+        </dl>
+    }
+    else if (Row is null)
+    {
+        <div class="p62-pv-empty"><i data-lucide="mouse-pointer-click"></i><p>Select a file to see it here.</p></div>
+    }
+    else
+    {
+        var it = Row.Item;
+        var kind = FileKinds.Kind(it.Name, it.IsDir);
+        var office = !it.IsDir && FullView;
+        <div class="p62-thumb @(it.IsDir ? "is-folder" : "") @(ThumbKind is null ? "is-icon" : "")">
+            @if (ThumbKind == "image" && ThumbUrl is not null) { <img src="@ThumbUrl" alt="" @onerror="OnThumbError" /> }
+            else if (ThumbKind == "pdf" && ThumbUrl is not null) { <iframe src="@ThumbUrl" title="@($"First page of {it.Name}")" tabindex="-1"></iframe> }
+            else if (ThumbKind == "sheet" && SheetBytes is not null) { <div class="p62-sheet-thumb" aria-hidden="true"><ExcelViewer FileName="@it.Name" Bytes="@SheetBytes" Compact="true" Height="570px" /></div> }
+            else
+            {
+                <span class="fx-icon big fk-@kind"><i data-lucide="@(it.IsDir ? "folder-open" : FileKinds.Icon(it.Name))"></i></span>
+                @if (ThumbLoading) { <span class="p62-loadline"></span> }
+                else if (Offer is not null)
+                {
+                    <button type="button" class="fx-secondary p62-showpage" @onclick="OnShowPage"><i data-lucide="file-search"></i>@(Offer == "sheet" ? "Show first sheet" : "Show first page")</button>
+                }
+            }
+        </div>
+        <div><h3>@it.Name</h3><p class="p62-kind">@FileKinds.Label(it.Name, it.IsDir)@(it.IsDir ? "" : " · " + FileKinds.Size(it.Size))</p></div>
+        @if (!it.IsDir && !Bin)
+        {
+            <div class="p62-pv-acts">
+                @if (Previewable) { <button type="button" class="fx-primary" @onclick='() => OnAction.InvokeAsync("quicklook")'><i data-lucide="eye"></i>Quick Look</button> }
+                else { <button type="button" class="fx-primary" @onclick='() => OnAction.InvokeAsync("download")'><i data-lucide="download"></i>Download</button> }
+                @if (office) { <button type="button" class="fx-secondary" @onclick='() => OnAction.InvokeAsync("fullview")'><i data-lucide="maximize-2"></i>Open full view</button> }
+                else if (Previewable) { <button type="button" class="fx-secondary" @onclick='() => OnAction.InvokeAsync("download")'><i data-lucide="download"></i>Download</button> }
+            </div>
+        }
+        else if (it.IsDir && !Bin)
+        {
+            <div class="p62-pv-acts one"><button type="button" class="fx-secondary" @onclick='() => OnAction.InvokeAsync("open")'><i data-lucide="folder-open"></i>Open</button></div>
+        }
+        <div class="p62-pv-icons" role="group" aria-label="More actions">
+            @if (Bin)
+            {
+                @if (CanAct(Row)) { <button type="button" class="fx-tb" aria-label="Put back" title="Put back" @onclick='() => OnAction.InvokeAsync("restore")'><i data-lucide="undo-2"></i></button> }
+            }
+            else
+            {
+                @if (CoAuthor) { <button type="button" class="fx-tb" aria-label="Open to edit" title="Open to edit" @onclick='() => OnAction.InvokeAsync("edit")'><i data-lucide="users"></i></button> }
+                @if (!it.IsDir && office) { <button type="button" class="fx-tb" aria-label="Download" title="Download" @onclick='() => OnAction.InvokeAsync("download")'><i data-lucide="download"></i></button> }
+                @if (CanAct(Row)) { <button type="button" class="fx-tb" aria-label="Share link" title="Share link" @onclick='() => OnAction.InvokeAsync("share")'><i data-lucide="link"></i></button> }
+                <button type="button" class="fx-tb @(Starred ? "on" : "")" aria-label="@(Starred ? "Remove from Starred" : "Add to Starred")" aria-pressed="@(Starred ? "true" : "false")" title="@(Starred ? "Starred" : "Star")" @onclick='() => OnAction.InvokeAsync("star")'><i data-lucide="star"></i></button>
+            }
+            <button type="button" class="fx-tb" aria-label="Copy path" title="Copy path" @onclick='() => OnAction.InvokeAsync("copypath")'><i data-lucide="copy"></i></button>
+            <button type="button" class="fx-tb" aria-label="More actions" title="More" @onclick="OnMore"><i data-lucide="ellipsis"></i></button>
+        </div>
+        <dl>
+            <dt>Site</dt><dd>@SiteLabel(Row.Server)</dd>
+            <dt>@(Bin ? "From" : "Where")</dt><dd>@WhereText(Row)</dd>
+            @if (it.Mtime > 0) { <dt>@(Recent ? "Opened" : "Modified")</dt><dd>@FileKinds.When(it.Mtime)</dd> }
+            @if (it.Crtime > 0) { <dt>Created</dt><dd>@FileKinds.When(it.Crtime)</dd> }
+            @if (it.Owner is { Length: > 0 } owner) { <dt>Owner</dt><dd>@owner</dd> }
+            @if (!it.IsDir && it.Size > 0) { <dt>Size</dt><dd>@FileKinds.Size(it.Size) <small>(@it.Size.ToString("N0", System.Globalization.CultureInfo.InvariantCulture) bytes)</small></dd> }
+        </dl>
+    }
+</aside>
+
+@code {
+    [Parameter] public FileRow? Row { get; set; }
+    [Parameter] public IReadOnlyList<FileRow> Selected { get; set; } = [];
+    [Parameter] public string? ThumbKind { get; set; }
+    [Parameter] public string? ThumbUrl { get; set; }
+    [Parameter] public byte[]? SheetBytes { get; set; }
+    [Parameter] public bool ThumbLoading { get; set; }
+    /// "sheet" or "office": the first page is shown only when asked (selecting never downloads or converts the file).
+    [Parameter] public string? Offer { get; set; }
+    [Parameter] public EventCallback OnShowPage { get; set; }
+    /// The NAS had no thumbnail (404) or it did not load: the pane falls back to the type icon.
+    [Parameter] public EventCallback OnThumbError { get; set; }
+    [Parameter] public bool Previewable { get; set; }
+    /// ONLYOFFICE can show it read-only ("Open full view").
+    [Parameter] public bool FullView { get; set; }
+    [Parameter] public bool CoAuthor { get; set; }
+    [Parameter] public bool Starred { get; set; }
+    [Parameter] public bool Bin { get; set; }
+    [Parameter] public bool Recent { get; set; }
+    [Parameter] public Func<FileRow, bool> CanAct { get; set; } = _ => false;
+    [Parameter] public Func<FileRow, string> WhereText { get; set; } = _ => "";
+    [Parameter] public Func<string, string> SiteLabel { get; set; } = s => s.ToUpperInvariant();
+    /// quicklook | fullview | edit | download | share | star | copypath | open | restore | zip | move
+    [Parameter] public EventCallback<string> OnAction { get; set; }
+    [Parameter] public EventCallback<MouseEventArgs> OnMore { get; set; }
+    [Parameter] public EventCallback OnClose { get; set; }
+
+    private static string Range(long a, long b)
+    {
+        var x = DateTimeOffset.FromUnixTimeSeconds(a).ToLocalTime();
+        var y = DateTimeOffset.FromUnixTimeSeconds(b).ToLocalTime();
+        return x.Date == y.Date ? FileKinds.When(a) : $"{x:d MMM} – {y:d MMM yyyy}";
+    }
+}

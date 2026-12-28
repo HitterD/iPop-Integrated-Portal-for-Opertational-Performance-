@@ -2,6 +2,7 @@ using IPop.Application.Auth;
 using IPop.Application.Notifications;
 using IPop.Application.Realtime;
 using IPop.Core.Entities;
+using IPop.Infrastructure.Notifications;
 using IPop.Infrastructure.Persistence;
 using Microsoft.EntityFrameworkCore;
 
@@ -39,6 +40,10 @@ public static partial class NotificationGatewayEndpoints
         {
             if (string.IsNullOrWhiteSpace(req.ClientId) || string.IsNullOrWhiteSpace(req.Secret))
                 return Results.BadRequest(new { code = "invalid_client", message = "ClientId and Secret are required." });
+            if (GatewayModules.Owns(req.ClientId))
+                return Results.BadRequest(new { code = "reserved_client", message = "This ClientId belongs to an iPop module." });
+            if ((req.AllowedEventTypes ?? "").Split(',').FirstOrDefault(GatewayModules.Owns) is { } reserved)
+                return Results.BadRequest(new { code = "reserved_event_type", message = $"Event type \"{reserved.Trim()}\" belongs to an iPop module." });
             if (await db.NotificationGatewayClients.AnyAsync(c => c.ClientId == req.ClientId, ct))
                 return Results.Conflict(new { code = "client_exists", message = "ClientId already registered." });
             if (req.RateLimitPerSecond < 0 || req.MaxRecipients <= 0)
@@ -67,17 +72,13 @@ public static partial class NotificationGatewayEndpoints
         v1.MapPost("/notifications", async (NotificationEnqueueRequest req,
             HttpContext http, INotificationGatewayService svc, IPopDbContext db, CancellationToken ct) =>
         {
-            var clientId = http.Request.Headers["X-Client-Id"].FirstOrDefault();
-            var secret = http.Request.Headers["X-Client-Secret"].FirstOrDefault();
-            if (string.IsNullOrEmpty(clientId) || string.IsNullOrEmpty(secret))
-                return Results.Unauthorized();
+            var (client, refused) = await SignInClientAsync(http, svc, ct);
+            if (client is null) return refused!;
 
-            var client = await svc.AuthenticateClientAsync(clientId, secret, http.Connection.RemoteIpAddress?.ToString(), ct);
-            if (client is null)
-                return Results.Unauthorized();
+            if (!await TryTakeRateTicketAsync(client.Id, client.RateLimitPerSecond, ct)) return RateLimited();
 
-            if (!await TryTakeRateTicketAsync(client.Id, client.RateLimitPerSecond, ct))
-                return Results.Json(new { code = NotificationErrors.RateLimited, message = "Rate limit exceeded." }, statusCode: 429);
+            // Only iPop's modules may speak as Chat, The Hub, ...: "chat.emergency" breaks through mute and quiet hours.
+            if (GatewayModules.Owns(req.EventType)) return ModuleEventType(req.EventType);
 
             // The actor is for iPop's own modules only: an outside client can't claim to be someone (a leader's
             // notification breaks through the Notifier's quiet tiers).
@@ -99,8 +100,10 @@ public static partial class NotificationGatewayEndpoints
                 result.Status,
                 result.DeliveryCount,
                 result.AcceptedAt,
+                // The notification went out, but without its link: only a path inside iPop ("/news") is kept.
+                TargetUrlIgnored = !string.IsNullOrEmpty(req.TargetUrl) && OpenTarget.PathOrNull(req.TargetUrl) is null,
             });
-        });
+        }).RequireRateLimiting(ClientRateLimitPolicy);
 
         // ────────────────────────────────────────────────────────────────────────
         // Recipient-side status: mark read / acknowledge (user JWT). These phases of the
@@ -129,6 +132,8 @@ public static partial class NotificationGatewayEndpoints
             delivery.ReadAt = null;
             delivery.UpdatedAt = DateTime.UtcNow;
             await db.SaveChangesAsync(ct);
+            // Unread again = back in the list, with everything about the same thing.
+            await NotificationGroupActions.ApplyAsync(db, userId.Value, "undone", [NotificationGroupQuery.KeyOf(delivery.TargetKey, requestId)], null, null, DateTime.UtcNow, ct);
             await NotifyChangedAsync(http, realtime, ct);
             return Results.Ok(new { requestId, status = "unread" });
         }).RequireAuthorization();
@@ -140,11 +145,7 @@ public static partial class NotificationGatewayEndpoints
             var userId = await GetUserIdAsync(http, db, ct);
             if (userId is null) return Results.Unauthorized();
             var now = DateTime.UtcNow;
-            var unread = await db.NotificationDeliveries.AsNoTracking()
-                .CountAsync(d => d.UserId == userId.Value
-                    && d.Status != NotificationStatus.Read
-                    && d.Status != NotificationStatus.Acknowledged
-                    && (d.SnoozedUntil == null || d.SnoozedUntil <= now), ct);
+            var unread = await db.NotificationDeliveries.AsNoTracking().Where(d => d.UserId == userId.Value).Badge(now).CountAsync(ct);
             return Results.Ok(new { unread });
         }).RequireAuthorization();
 
@@ -186,12 +187,7 @@ public static partial class NotificationGatewayEndpoints
             if (userId is null) return Results.Unauthorized();
             if (string.IsNullOrWhiteSpace(req.Type)) return Results.BadRequest();
 
-            var pref = await db.NotificationPreferences.FirstOrDefaultAsync(p => p.UserId == userId.Value, ct);
-            if (pref is null)
-            {
-                pref = new NotificationPreference { Id = Guid.NewGuid(), UserId = userId.Value, UpdatedAt = DateTime.UtcNow };
-                db.NotificationPreferences.Add(pref);
-            }
+            var pref = await NotificationPreferenceRows.GetOrAddAsync(db, userId.Value, ct);
 
             var types = (pref.MutedTypes ?? "").Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
                 .ToHashSet(StringComparer.OrdinalIgnoreCase);
@@ -247,12 +243,7 @@ public static partial class NotificationGatewayEndpoints
                     return Results.Json(new { code = "invalid_quiet_hours", message = "Quiet hours format must be HH:mm." }, statusCode: 422);
             }
 
-            var p = await db.NotificationPreferences.FirstOrDefaultAsync(x => x.UserId == userId.Value, ct);
-            if (p is null)
-            {
-                p = new NotificationPreference { Id = Guid.NewGuid(), UserId = userId.Value };
-                db.NotificationPreferences.Add(p);
-            }
+            var p = await NotificationPreferenceRows.GetOrAddAsync(db, userId.Value, ct);
             p.QuietHoursEnabled = req.QuietHoursEnabled;
             p.QuietStart = req.QuietHoursEnabled ? req.QuietStart : null;
             p.QuietEnd = req.QuietHoursEnabled ? req.QuietEnd : null;
@@ -379,11 +370,14 @@ public static partial class NotificationGatewayEndpoints
         v1.MapPost("/notifications/{requestId:guid}/retry", async (Guid requestId,
             RetryRequest req, HttpContext http, INotificationGatewayService svc, IPopDbContext db, CancellationToken ct) =>
         {
-            var client = await AuthenticateRetryClientAsync(http, svc, ct);
-            if (client is null)
-                return Results.Unauthorized();
-            if (!await db.NotificationRequests.AsNoTracking().AnyAsync(r => r.Id == requestId && r.ClientId == client.Id, ct))
+            var (client, refused) = await SignInClientAsync(http, svc, ct);
+            if (client is null) return refused!;
+            if (!await TryTakeRateTicketAsync(client.Id, client.RateLimitPerSecond, ct)) return RateLimited();
+            var eventType = await db.NotificationRequests.AsNoTracking().Where(r => r.Id == requestId && r.ClientId == client.Id)
+                .Select(r => r.EventType).FirstOrDefaultAsync(ct);
+            if (eventType is null)
                 return Results.Json(new { code = "request_not_found", message = "Request not found for this client." }, statusCode: 404);
+            if (GatewayModules.Owns(eventType)) return ModuleEventType(eventType);   // sent before the rule existed
 
             var nik = req.UserNik;
             var user = await db.Users.AsNoTracking().FirstOrDefaultAsync(u => u.Nik == nik, ct);
@@ -394,7 +388,9 @@ public static partial class NotificationGatewayEndpoints
             return state is null
                 ? Results.Json(new { code = NotificationErrors.DeliveryNotFound, message = "No delivery found for this user/request." }, statusCode: 404)
                 : Results.Ok(state);
-        });
+        }).RequireRateLimiting(ClientRateLimitPolicy);
+
+        MapClientAdmin(v1);
 
         // ────────────────────────────────────────────────────────────────────────
         // Admin: client list — registered gateway clients (never the secret hash).
@@ -511,15 +507,19 @@ public static partial class NotificationGatewayEndpoints
         // paginated, newest first. This backs /notifications/inbox in Blazor.
         // ────────────────────────────────────────────────────────────────────────
         // summary=false (the Notifier): only the page and its total, no unread / per-category / snoozed counts.
-        v1.MapGet("/inbox", async (string? type, string? status, int? page, int? pageSize, string? category, string? q, bool? summary,
+        v1.MapGet("/inbox", async (string? type, string? status, int? page, int? pageSize, string? category, string? q, string? tag, bool? summary,
             DateTime? beforeAt, Guid? beforeId, HttpContext http, IPopDbContext db, CancellationToken ct) =>
         {
             var userId = await GetUserIdAsync(http, db, ct);
             if (userId is null) return Results.Unauthorized();
 
-            var result = await ListInboxCore(db, userId.Value, type, status, page ?? 1, pageSize ?? 20, ct, category, q, summary ?? true, beforeAt, beforeId);
-            return Results.Ok(result);
+            var result = await ListInboxCore(db, userId.Value, type, status, page ?? 1, pageSize ?? 20, ct, category, q, summary ?? true, beforeAt, beforeId, tag);
+            return Results.Ok(IPop.Api.Notifications.InAppClient.Is(http) ? result : WithoutPasscodes(result));
         }).RequireAuthorization();
+
+        MapInboxExisting(v1);
+        MapGroups(v1);
+        MapFocus(v1);
 
         return app;
     }
@@ -546,7 +546,7 @@ public static partial class NotificationGatewayEndpoints
             .Select(c => new GatewayClientListRow(
                 c.Id, c.ClientId, c.AllowedIps, c.AllowedEventTypes,
                 c.RateLimitPerSecond, c.MaxRecipients, c.IsActive, c.CreatedAt, c.SecretRotatedAt,
-                c.Requests.Count))
+                c.Requests.Count, c.SecretHash == GatewayModules.InternalSecret))
             .ToListAsync(ct);
 
     internal static async Task<GatewayRequestListResult> ListRequestsCore(
@@ -607,7 +607,7 @@ public static partial class NotificationGatewayEndpoints
     public record GatewayClientListRow(
         Guid Id, string ClientId, string? AllowedIps, string? AllowedEventTypes,
         int RateLimitPerSecond, int MaxRecipients, bool IsActive, DateTime CreatedAt,
-        DateTime? SecretRotatedAt, int RequestCount);
+        DateTime? SecretRotatedAt, int RequestCount, bool IsInternal = false);
 
     public record GatewayStatusCountRow(string Status, int Count);
 
@@ -629,7 +629,13 @@ public static partial class NotificationGatewayEndpoints
         // and the Notifier's priority tiers (NotifierSettings.KindOf) need the real one.
         string? EventType = null,
         // The /notifications category (NotificationCategory): mention | chat | mail | tickets | task | meeting | news | system.
-        string? Category = null);
+        string? Category = null,
+        // The same additions as NotificationDeliveryState, last and optional for older apps.
+        IReadOnlyList<string>? Tags = null, string? Level = null, string? TargetKey = null,
+        string? Needs = null, DateTime? NeedsUntil = null, DateTime? NeedsResolvedAt = null, DateTime? DoneAt = null,
+        string? Sound = null, string? QuietReason = null, bool HideContent = false,
+        // "dm" or "group" for a row that leads to a chat room: the kind of chat, also once the text is gone.
+        string? RoomType = null);
 
     public record SnoozeNotificationRequest(DateTime? Until = null, double? Hours = null);
     public record MuteTypeRequest(string Type, bool Muted);
@@ -638,7 +644,9 @@ public static partial class NotificationGatewayEndpoints
         IReadOnlyList<InboxItemRow> Items, int TotalCount,
         int UnreadCount, int Page, int PageSize,
         IReadOnlyDictionary<string, int>? UnreadByCategory = null, int SnoozedCount = 0,
-        bool? HasMore = null);
+        bool? HasMore = null,
+        // Groups with something unread: the number on the web bell. UnreadCount stays per notification (the Notifier).
+        int? UnreadGroups = null);
 
 
     // Preferensi notifikasi (Fase 4)

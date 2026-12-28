@@ -86,7 +86,7 @@ public sealed class MeetingRoomMedia
     /// The LiveKit media room of booking <paramref name="meetingId"/> in hall room <paramref name="key"/>.
     public string Room(string key, Guid meetingId)
     {
-        if (!HallBooking.Rooms.Any(r => r.Key == key)) throw new ArgumentException($"Unknown hall room '{key}'.", nameof(key));
+        if (HallBooking.NameOf(key) is null) throw new ArgumentException($"Unknown hall room '{key}'.", nameof(key));
         if (meetingId == Guid.Empty) throw new ArgumentException("A media room belongs to a booking.", nameof(meetingId));
         return $"{Namespace}-{key}-{meetingId:N}";
     }
@@ -96,7 +96,7 @@ public sealed class MeetingRoomMedia
     public (string Key, Guid MeetingId)? Parse(string? liveKitRoom)
     {
         if (string.IsNullOrEmpty(liveKitRoom)) return null;
-        foreach (var (key, _) in HallBooking.Rooms)
+        foreach (var (key, _) in HallBooking.All)
         {
             var prefix = $"{Namespace}-{key}-";
             if (liveKitRoom.StartsWith(prefix, StringComparison.Ordinal)

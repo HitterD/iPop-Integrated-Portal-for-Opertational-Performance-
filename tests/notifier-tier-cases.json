@@ -68,5 +68,15 @@
   { "eventType": "files.transfer", "priority": "normal", "leader": false, "kind": "system", "tier": "info" },
   { "eventType": "payroll.ready", "priority": "normal", "leader": false, "kind": "system", "tier": "info" },
   { "eventType": null, "priority": null, "leader": false, "kind": "system", "tier": "info" },
-  { "eventType": "", "priority": "normal", "leader": true, "kind": "system", "tier": "act" }
+  { "eventType": "", "priority": "normal", "leader": true, "kind": "system", "tier": "act" },
+  { "eventType": "mail.new", "priority": "low", "leader": true, "level": "info", "tags": ["info"], "kind": "mailmass", "tier": "info" },
+  { "eventType": "mail.new", "priority": "normal", "leader": true, "level": "info", "tags": ["info"], "kind": "mail", "tier": "info" },
+  { "eventType": "mail.new", "priority": "low", "leader": false, "level": "info", "tags": ["urgent", "info"], "kind": "mailmass", "tier": "info" },
+  { "eventType": "mail.new", "priority": "normal", "leader": true, "level": "kpi", "tags": ["kpi", "info"], "kind": "mail", "tier": "act" },
+  { "eventType": "news.published", "priority": "normal", "leader": true, "level": "info", "kind": "news", "tier": "act" },
+  { "eventType": "memo.published", "priority": "high", "leader": false, "level": "info", "kind": "news", "tier": "act" },
+  { "eventType": "mail.new", "priority": "normal", "leader": false, "level": "urgent", "tags": ["urgent"], "kind": "mail", "tier": "act" },
+  { "eventType": "mail.new", "priority": "normal", "leader": false, "level": "sign", "tags": ["urgent", "sign"], "kind": "mail", "tier": "msg" },
+  { "eventType": "mail.new", "priority": "normal", "leader": false, "level": "sign", "tags": ["sign"], "kind": "mail", "tier": "msg" },
+  { "eventType": "chat.message", "priority": "normal", "leader": false, "level": "urgent", "kind": "chat", "tier": "msg" }
 ]

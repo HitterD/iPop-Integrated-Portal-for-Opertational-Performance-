@@ -387,7 +387,8 @@ public partial class NotificationSettingsDialog
         catch { }
     }
 
-    // Per-module sounds (wwwroot/js/sounds.js keeps them in localStorage "notification-sounds").
+    // Per-module sounds: wwwroot/js/sounds.js plays from its per-account localStorage copy ("notification-sounds");
+    // the account (ui-prefs "sounds") is the source of truth and is synced by SoundPrefsSync.
     internal record SoundModule(string Key, string Name, string Icon, string Color);
     internal static readonly SoundModule[] SoundModules =
     [
@@ -440,6 +441,7 @@ public partial class NotificationSettingsDialog
     private async Task SaveSoundPrefs()
     {
         try { await JS.InvokeVoidAsync("ipopSound.setPrefs", soundVolume, soundMap); } catch { }
+        try { await Notifs.SaveSoundsAsync(soundVolume, soundMap); } catch { } // on the account: the Notifier and other browsers follow
         try { await Push.SyncPreferencesAsync(settings.PlaySound, soundVolume / 100.0); } catch { }
     }
 

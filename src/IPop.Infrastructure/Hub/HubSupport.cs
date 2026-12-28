@@ -9,16 +9,27 @@ using Microsoft.Extensions.Logging;
 
 namespace IPop.Infrastructure.Hub;
 
-/// Files in a Hub topic: readable by the topic's members only. An upload not yet linked to a topic: its uploader.
+/// Files in a Hub topic: readable by the topic's members once they belong to a post that is still there. An upload not
+/// yet posted (or in a deleted reply) stays readable by its uploader only (BIGIS 68: pending files never leak).
 public sealed class HubAttachmentPolicy(IPopDbContext db) : IAttachmentAccessPolicy
 {
     public string Area => AttachmentAreas.Hub;
 
     public async Task<bool> CanReadAsync(Guid attachmentId, Guid userId, CancellationToken ct)
     {
-        var topicIds = await db.HubAttachments.AsNoTracking().Where(a => a.AttachmentId == attachmentId).Select(a => a.TopicId).ToListAsync(ct);
-        if (topicIds.Count > 0)
-            return await db.HubMembers.AsNoTracking().AnyAsync(m => topicIds.Contains(m.TopicId) && m.UserId == userId, ct);
+        var links = await db.HubAttachments.AsNoTracking().Where(a => a.AttachmentId == attachmentId)
+            .Select(a => new { a.TopicId, a.PostId, a.UploaderId }).ToListAsync(ct);
+        foreach (var l in links)
+        {
+            if (l.PostId is not { } postId)
+            {
+                if (l.UploaderId == userId && await db.HubMembers.AnyAsync(m => m.TopicId == l.TopicId && m.UserId == userId, ct)) return true;
+                continue;
+            }
+            var postLive = await db.HubPosts.AnyAsync(p => p.Id == postId && p.DeletedAt == null, ct);
+            if ((postLive || l.UploaderId == userId) && await db.HubMembers.AnyAsync(m => m.TopicId == l.TopicId && m.UserId == userId, ct)) return true;
+        }
+        if (links.Count > 0) return false;
         return await db.Attachments.AsNoTracking().AnyAsync(a => a.Id == attachmentId && a.DeletedAt == null && a.UploaderId == userId, ct);
     }
 }

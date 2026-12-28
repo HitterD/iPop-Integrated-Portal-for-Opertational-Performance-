@@ -4,6 +4,7 @@ using IPop.Application.Projects;
 using IPop.Core.Entities;
 using IPop.Infrastructure.Persistence;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Logging;
 using static IPop.Infrastructure.Projects.ProjectAccess;
 
 namespace IPop.Infrastructure.Projects;
@@ -12,7 +13,8 @@ namespace IPop.Infrastructure.Projects;
 /// Hours of a task = EstimatedHours spread evenly over its working days (Mon-Fri minus the project's holidays/off days)
 /// between StartDate (or DueDate when only that is set) and DueDate, split equally between its assignees. Tasks without an
 /// estimate count 0 hours but still count as tasks. Done and soft-deleted tasks are ignored.
-public sealed class ProjectOverviewService(IPopDbContext db, INotificationGatewayService? gateway = null) : IProjectOverviewService
+public sealed class ProjectOverviewService(IPopDbContext db, INotificationGatewayService? gateway = null, INotificationNeeds? needs = null,
+    ILogger<ProjectOverviewService>? log = null) : IProjectOverviewService
 {
     public const int CapacityHours = 40;
     public const int WorkloadWeeks = 8;
@@ -35,7 +37,7 @@ public sealed class ProjectOverviewService(IPopDbContext db, INotificationGatewa
             .Select(t => new
             {
                 t.Id, t.Title, t.Status, t.StatusOptionId, t.StartDate, t.DueDate, t.CompletedAt,
-                Owner = t.Assignees.OrderBy(a => a.AssignedAt).Select(a => new { a.User.Name, a.User.Nik }).FirstOrDefault()
+                Owner = t.Assignees.OrderBy(a => a.AssignedAt).Select(a => new { a.User.Name, a.User.Nik, a.UserId }).FirstOrDefault()
             }).ToListAsync(ct);
         var memberCount = await db.ProjectMembers.CountAsync(m => m.ProjectId == projectId, ct);
         var hasBaseline = await db.ProjectBaselines.AnyAsync(b => b.ProjectId == projectId, ct);
@@ -100,13 +102,13 @@ public sealed class ProjectOverviewService(IPopDbContext db, INotificationGatewa
         foreach (var t in tasks.Where(t => t.Status != "done" && t.DueDate.HasValue && t.DueDate.Value.Date < today).OrderBy(t => t.DueDate).Take(10))
         {
             var (l, c) = Look(t.StatusOptionId, t.Status);
-            attention.Add(new(t.Id, t.Title, l, c, "late", t.Owner?.Name, t.Owner?.Nik));
+            attention.Add(new(t.Id, t.Title, l, c, "late", t.Owner?.Name, t.Owner?.Nik, t.Owner?.UserId));
         }
         foreach (var t in tasks.Where(t => t.Status != "done" && t.StatusOptionId is { } o && optionById.TryGetValue(o, out var op) && op.Label.Equals("Stuck", StringComparison.OrdinalIgnoreCase)
             && !attention.Any(a => a.TaskId == t.Id)).Take(10))
         {
             var (l, c) = Look(t.StatusOptionId, t.Status);
-            attention.Add(new(t.Id, t.Title, l, c, "stuck", t.Owner?.Name, t.Owner?.Nik));
+            attention.Add(new(t.Id, t.Title, l, c, "stuck", t.Owner?.Name, t.Owner?.Nik, t.Owner?.UserId));
         }
         var load = await BuildWorkloadAsync(projectId, thisWeek, 1, ct);
         foreach (var p in load.People.Where(p => p.Weeks[0].Hours > CapacityHours))
@@ -116,13 +118,13 @@ public sealed class ProjectOverviewService(IPopDbContext db, INotificationGatewa
             var t = tasks.FirstOrDefault(x => x.Id == biggest.TaskId);
             if (t is null) continue;
             var (l, c) = Look(t.StatusOptionId, t.Status);
-            attention.Add(new(t.Id, t.Title, l, c, "overloaded", p.Name, p.Nik));
+            attention.Add(new(t.Id, t.Title, l, c, "overloaded", p.Name, p.Nik, p.UserId));
         }
 
         var activities = await db.ProjectTaskActivities.AsNoTracking().Where(a => a.Task.ProjectId == projectId)
             .OrderByDescending(a => a.CreatedAt).Take(8)
-            .Select(a => new { a.Action, a.OldValue, a.NewValue, a.CreatedAt, a.Task.Title, Actor = a.Actor.Name, ActorNik = a.Actor.Nik }).ToListAsync(ct);
-        var updates = activities.Select(a => new OverviewUpdateDto(a.Actor, a.ActorNik, Humanise(a.Action, a.Title, a.OldValue, a.NewValue), a.CreatedAt)).ToList();
+            .Select(a => new { a.Action, a.OldValue, a.NewValue, a.CreatedAt, a.Task.Title, Actor = a.Actor.Name, ActorNik = a.Actor.Nik, a.ActorId }).ToListAsync(ct);
+        var updates = activities.Select(a => new OverviewUpdateDto(a.Actor, a.ActorNik, Humanise(a.Action, a.Title, a.OldValue, a.NewValue), a.CreatedAt, a.ActorId)).ToList();
 
         return Ok(new ProjectOverviewDto(project.Goal, project.StartDate, project.Deadline, finish == default ? null : finish, project.OwnerName,
             null, checklist, statusCounts, new OverviewBurnUpDto(labels, plan, done), msDtos, attention, updates));
@@ -280,7 +282,9 @@ public sealed class ProjectOverviewService(IPopDbContext db, INotificationGatewa
             db.ProjectTaskAssignees.Add(new ProjectTaskAssignee { TaskId = task.Id, UserId = request.ToUserId, AssignedAt = now });
             db.ProjectTaskActivities.Add(new ProjectTaskActivity { Id = Guid.NewGuid(), TaskId = task.Id, ActorId = userId, Action = "assignee_added", NewValue = to, CreatedAt = now });
         }
+        var settled = ProjectNeeds.Before(db);
         await db.SaveChangesAsync(ct);
+        await ProjectNeeds.ResolveAsync(db, needs, settled, log);
 
         if (gateway is not null)
         {
@@ -289,11 +293,11 @@ public sealed class ProjectOverviewService(IPopDbContext db, INotificationGatewa
             try
             {
                 if (request.ToUserId != userId)
-                    await gateway.PublishInternalAsync("projects", "project.task_assigned", $"Task Assignment: {task.Title}",
-                        $"\"{task.Title}\" in {projectName} was moved to you.", new NotificationTarget(UserId: request.ToUserId), userId, null, "normal", url, ct);
+                    await ProjectNotifications.PublishAsync(db, gateway, projectId, request.ToUserId, "project.task_assigned", $"Task Assignment: {task.Title}",
+                        $"\"{task.Title}\" in {projectName} was moved to you.", ProjectNotifications.AssignKey(task.Id, request.ToUserId, now), url, ct, userId);
                 if (request.FromUserId != userId)
-                    await gateway.PublishInternalAsync("projects", "project.task_unassigned", $"Task moved: {task.Title}",
-                        $"\"{task.Title}\" in {projectName} was moved to {to}.", new NotificationTarget(UserId: request.FromUserId), userId, null, "normal", url, ct);
+                    await ProjectNotifications.PublishAsync(db, gateway, projectId, request.FromUserId, "project.task_unassigned", $"Task moved: {task.Title}",
+                        $"\"{task.Title}\" in {projectName} was moved to {to}.", ProjectNotifications.UnassignKey(task.Id, request.FromUserId, now), url, ct, userId);
             }
             catch (Exception) { /* the change is saved; the notices are advisory */ }
         }

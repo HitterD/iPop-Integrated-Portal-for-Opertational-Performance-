@@ -114,14 +114,14 @@
   app.on('busy', m => { const b = m.b;
     document.querySelectorAll('.dlg').forEach(x => x.remove());
     const d = document.createElement('div'); d.className = 'dlg';
-    const first = (b.busyBy || '').split(' ')[0];
+    const first = firstName(b.busyBy);
     d.innerHTML = `<div class="dlgbox"><div class="ic">${IC('users')}</div><h3>${esc(b.machine)} is being helped by ${esc(b.busyBy)}</h3><p>Two people cannot control the same PC. You cannot end ${esc(first)}'s session. You can watch along, view only, if the user agrees.</p><div class="acts"><button id="dx">Cancel</button><button class="p" id="dj">${IC('eye')}Join view-only</button></div></div>`;
     document.body.appendChild(d);
     d.querySelector('#dx').onclick = () => d.remove();
     d.querySelector('#dj').onclick = () => { d.remove(); post({ type: 'connect', deviceId: b.deviceId, target: b.target, joinViewOnly: true }); };
   });
 
-  app.on('who', m => { me = m; $('#who').textContent = m.name ? `Signed in as ${m.name.split(' ')[0]} (${m.isAdmin ? 'Admin' : 'ICT'})` : ''; draw(); });
+  app.on('who', m => { me = m; $('#who').textContent = m.name ? `Signed in as ${firstName(m.name)} (${m.isAdmin ? 'Admin' : 'ICT'})` : ''; draw(); });
   app.on('refresh', load);
   app.on('toast', m => app.snack(m.text));
   window.book = { reload: load, get rows() { return rows; } };

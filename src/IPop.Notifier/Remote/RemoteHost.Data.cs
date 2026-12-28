@@ -15,7 +15,7 @@ public sealed partial class RemoteHost
         if (msg is null || sessionId is null) return;
         if (!perms.Accepts(topic, mode)) { Refuse(topic); return; }
         if (topic == "in") { PlayInput(msg); return; }
-        if (topic == "chat") { help?.Send(new { type = "chat", text = msg["text"]?.GetValue<string>() ?? "" }); return; }
+        if (topic == "chat") { help?.Send(new { type = "chat", text = msg["text"]?.GetValue<string>() ?? "", from = msg["from"]?.GetValue<string>() }); return; }
         if (topic == "clip") { if (clipSync) Clip.Apply(msg); return; }
         switch (msg["t"]?.GetValue<string>())
         {
@@ -23,7 +23,7 @@ public sealed partial class RemoteHost
                 mode = perms.ClampMode(msg["mode"]?.GetValue<string>());
                 if (mode == "view") input.ReleaseAll();
                 break;
-            case "quality": page?.Send(new { type = "quality", preset = msg["preset"]?.GetValue<string>() }); break;
+            case "quality": preset = Preset(msg["preset"]?.GetValue<string>()); page?.Send(new { type = "quality", preset }); break;
             case "clipSync": clipSync = perms.ClampClipSync(msg["on"]?.GetValue<bool>() == true); break;
             case "monitor": SwitchMonitor(msg["index"]?.GetValue<int>() ?? 0); break;
             case "media": _ = ShowMediaAsync(msg); break;

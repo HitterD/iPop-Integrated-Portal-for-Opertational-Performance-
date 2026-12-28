@@ -45,7 +45,7 @@ public sealed class PortfolioService(IPopDbContext db) : IPortfolioService
             .Skip((page - 1) * pageSize).Take(pageSize)
             .Select(p => new {
                 p.Id, p.Name, p.Status, p.Progress, p.Deadline, p.StartDate, p.Health, p.Color,
-                OwnerName = p.Owner.Name, OwnerNik = p.Owner.Nik,
+                OwnerName = p.Owner.Name, OwnerNik = p.Owner.Nik, p.OwnerId,
                 DepartmentName = p.Owner.DepartmentId == null ? null : db.Departments.Where(d => d.Id == p.Owner.DepartmentId).Select(d => d.Name).FirstOrDefault(),
                 NextMs = db.ProjectMilestones.Where(m => m.ProjectId == p.Id && m.AchievedAt == null && m.DueDate >= day)
                     .OrderBy(m => m.DueDate).Select(m => new { m.Title, m.DueDate }).FirstOrDefault(),
@@ -55,7 +55,7 @@ public sealed class PortfolioService(IPopDbContext db) : IPortfolioService
             }).ToListAsync(ct);
         var rows = projects.Select(p => new PortfolioProjectDto(p.Id, p.Name, p.Status, p.Progress, p.Deadline,
             p.TaskCount, p.DoneCount, p.OverdueCount, Health(p.Status, p.Deadline, p.OverdueCount, day, p.Health),
-            p.StartDate, p.NextMs?.Title, p.NextMs?.DueDate, p.OwnerName, p.OwnerNik, p.DepartmentName, p.Color)).ToList();
+            p.StartDate, p.NextMs?.Title, p.NextMs?.DueDate, p.OwnerName, p.OwnerNik, p.DepartmentName, p.Color, p.OwnerId)).ToList();
         var tasks = db.ProjectTasks.AsNoTracking().Where(t => t.ParentTaskId == null && visible.Any(p => p.Id == t.ProjectId));
 
         // Count distinct tasks assigned to the caller, including assignments on multiple projects.

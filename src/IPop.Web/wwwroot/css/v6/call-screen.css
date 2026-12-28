@@ -1,0 +1,148 @@
+/* 1:1 call screen polish, desktop only (mockup call-video-ui-polish, PR 1 = B + F: dark base, round button bar, dark ring
+   card and voice card). Every rule hangs off .callx-window.vx-dark or .callx-incoming.vx-ring, which GlobalCallOverlay only
+   renders on a computer while 1:1 video is switched on (CallState.VideoFeature / ShowVideoUi): the phone (m-call-full),
+   group calls, Meeting Rooms and the flag-off voice call keep their look. Only the call surface is dark; the app's light /
+   dark theme is not touched. Loaded after call-float.css. No backdrop-filter here (heavy on weak laptops). */
+
+/* ===== 0. one scale unit (--u): follows the viewport width AND height (0.8 .. 1.6), so nothing is cut at 900x600 and
+   nothing is tiny at 50 % zoom. Every size below is calc(N * var(--u)). ===== */
+.callx-window.vx-dark, .callx-incoming.vx-ring {
+  --u-zoom: 0px;
+  --u: max(clamp(.8px, min(calc(.35px + 100vw * .00045), calc(.35px + 100vh * .00072)), 1.6px), var(--u-zoom));
+  --btn: calc(56 * var(--u));
+  /* dark call surface; fixed values so the app theme (dark --danger is a light coral) cannot lower the contrast */
+  --vx-bg: #0b1410; --vx-card: #101b15; --vx-btn: rgba(255,255,255,.15); --vx-btn-h: rgba(255,255,255,.26);
+  --vx-green: #228055; --vx-green-h: #1c6b47; --vx-red: #dc2626; --vx-red-h: #c11f1f;
+  --surface: #101b15; --surface-2: #17261d; --surface-3: rgba(255,255,255,.12);
+  --ink: #fff; --ink-2: rgba(255,255,255,.88); --ink-3: rgba(255,255,255,.7); --ink-4: rgba(255,255,255,.55);
+  --line: rgba(255,255,255,.18); --line-soft: rgba(255,255,255,.1);
+  --accent-soft: rgba(76,215,135,.18); --accent-ink: #8fe6b5; --success: #5fd39b; --success-soft: rgba(76,215,135,.16);
+  --warn-soft: rgba(251,191,36,.2); --warn-ink: #fde08a; --danger-soft: rgba(248,113,113,.22); --danger-ink: #fecaca; --danger: var(--vx-red);
+  background: var(--vx-bg); color: #fff; border-color: rgba(255,255,255,.1);
+  box-shadow: 0 24px 60px rgba(0,0,0,.5), 0 0 0 1px rgba(255,255,255,.06);
+}
+
+/* Browser zoomed out (devicePixelRatio below 1 on a normal laptop screen): the viewport grows in CSS px but every px is
+   smaller on the glass. A floor of 1/zoom keeps the card and its buttons at their 100 % size on screen (56 px round
+   buttons stay >= 44 physical px down to 50 % zoom). */
+@media (max-resolution: .95dppx) { .callx-window.vx-dark, .callx-incoming.vx-ring { --u-zoom: 1.1px; } }
+@media (max-resolution: .85dppx) { .callx-window.vx-dark, .callx-incoming.vx-ring { --u-zoom: 1.25px; } }
+@media (max-resolution: .72dppx) { .callx-window.vx-dark, .callx-incoming.vx-ring { --u-zoom: 1.5px; } }
+@media (max-resolution: .55dppx) { .callx-window.vx-dark, .callx-incoming.vx-ring { --u-zoom: 2px; } }
+
+/* ===== 1. the window: voice phase (outgoing ring, connecting, talking) stays a small card, now dark ===== */
+.callx-window.vx-dark { width: calc(440 * var(--u)); max-width: calc(100vw - 40px); border-radius: calc(24 * var(--u)); }
+.callx-window.vx-dark.vx-recv { width: calc(760 * var(--u)); }   /* their screen: until PR 2 makes the video screen full */
+.callx-window.vx-dark .callx-head { padding: calc(14 * var(--u)) calc(14 * var(--u)) 0 calc(18 * var(--u)); }
+.callx-window.vx-dark .callx-body { padding: calc(10 * var(--u)) calc(24 * var(--u)) calc(18 * var(--u)); gap: calc(10 * var(--u)); }
+.callx-window.vx-dark .callx-body h2 { font-size: max(17px, calc(21 * var(--u))); }
+.callx-window.vx-dark .callx-timer { font-size: max(13px, calc(15 * var(--u))); color: rgba(255,255,255,.75); }
+.callx-window.vx-dark .callx-avatar.lg { width: calc(104 * var(--u)) !important; height: calc(104 * var(--u)) !important; }
+.callx-window.vx-dark .callx-ring::after { border-color: #4cd787; }
+.callx-window.vx-dark .callx-avatar.speaking { box-shadow: 0 0 0 3px var(--vx-bg), 0 0 0 6px #4cd787; }
+.callx-window.vx-dark .callx-meter { background: rgba(255,255,255,.14); }
+.callx-window.vx-dark .callx-meter > span { background: #4cd787; }
+.callx-window.vx-dark .callx-meters small, .callx-window.vx-dark .callx-meters .lucide { color: rgba(255,255,255,.72); }
+.callx-window.vx-dark .callx-badge { height: max(24px, calc(26 * var(--u))); font-size: max(11.5px, calc(12 * var(--u))); background: rgba(255,255,255,.12); color: #fff; }
+.callx-window.vx-dark .callx-badge.ok .callx-dot { background: #4cd787; }
+.callx-window.vx-dark .callx-badge.ringing { background: rgba(76,215,135,.18); color: #b6f0cf; }
+.callx-window.vx-dark .callx-badge.warn { background: var(--warn-soft); color: var(--warn-ink); }
+.callx-window.vx-dark .callx-badge.bad { background: var(--danger-soft); color: var(--danger-ink); }
+.callx-window.vx-dark .callx-head .callx-icon { width: max(34px, calc(36 * var(--u))); height: max(34px, calc(36 * var(--u))); color: rgba(255,255,255,.8); }
+.callx-window.vx-dark .callx-head .callx-icon .lucide { width: calc(18 * var(--u)); height: calc(18 * var(--u)); }
+.callx-window.vx-dark .callx-icon:hover { background: rgba(255,255,255,.14); color: #fff; }
+.callx-window.vx-dark .callx-resize::before { border-color: rgba(255,255,255,.55); }
+.callx-window.vx-dark :is(.callx-icon, .callx-btn, .callx-reconnect, .vx-stop, .vx-fs, .vx-gear):focus-visible { outline: 3px solid #fff; outline-offset: 2px; }
+.callx-window.vx-dark .callx-reconnect { background: rgba(255,255,255,.14); color: #fff; }
+
+/* ===== 2. button bar (Meet-like): round buttons, wide red End, muted = white fill, Camera / Share green while sending ===== */
+.callx-window.vx-dark .callx-controls {
+  gap: calc(8 * var(--u)); justify-content: center; align-items: flex-start;
+  padding: calc(14 * var(--u)) calc(14 * var(--u)) calc(18 * var(--u)); border-top: 1px solid rgba(255,255,255,.08);
+}
+.callx-window.vx-dark .callx-ctrl {
+  position: relative; gap: calc(6 * var(--u)); min-width: var(--btn); font-size: max(11px, calc(11.5 * var(--u))); font-weight: 500;
+  color: rgba(255,255,255,.86); line-height: 1.15; white-space: nowrap;
+}
+.callx-window.vx-dark .callx-ctrl > span { width: var(--btn); height: var(--btn); background: var(--vx-btn); color: #fff; transition: background .15s, transform .15s; }
+.callx-window.vx-dark .callx-ctrl .lucide { width: calc(23 * var(--u)); height: calc(23 * var(--u)); stroke-width: 1.9; }
+.callx-window.vx-dark .callx-ctrl:hover > span { background: var(--vx-btn-h); }
+.callx-window.vx-dark .callx-ctrl:active > span { transform: scale(.94); }
+.callx-window.vx-dark .callx-ctrl:focus-visible { outline: none; }
+.callx-window.vx-dark .callx-ctrl:focus-visible > span { box-shadow: 0 0 0 3px var(--vx-bg), 0 0 0 6px #fff; }
+.callx-window.vx-dark .callx-ctrl.on > span { background: #fff; color: #10201a; }
+.callx-window.vx-dark .callx-ctrl.on:hover > span { background: #e3ebe5; }
+.callx-window.vx-dark .callx-ctrl.vx-live > span { background: var(--vx-green); color: #fff; }
+.callx-window.vx-dark .callx-ctrl.vx-live:hover > span { background: var(--vx-green-h); }
+.callx-window.vx-dark .callx-ctrl.vx-na { color: rgba(255,255,255,.5); cursor: not-allowed; }
+.callx-window.vx-dark .callx-ctrl.vx-na > span { opacity: .38; }
+.callx-window.vx-dark .callx-ctrl.vx-na:hover > span { background: var(--vx-btn); }
+.callx-window.vx-dark .callx-ctrl.hangup { margin-left: calc(6 * var(--u)); color: #fff; }
+.callx-window.vx-dark .callx-ctrl.hangup > span { width: calc(76 * var(--u)); border-radius: 999px; background: var(--vx-red); color: #fff; }
+.callx-window.vx-dark .callx-ctrl.hangup:hover > span { background: var(--vx-red-h); filter: none; }
+.callx-window.vx-dark i.callx-audio-chev { width: calc(19 * var(--u)); height: calc(19 * var(--u)); right: calc(-3 * var(--u)); bottom: calc(-3 * var(--u)); background: #fff; color: #10201a; box-shadow: 0 0 0 calc(2.5 * var(--u)) var(--vx-bg); }
+.callx-window.vx-dark .callx-ctrl.on i.callx-audio-chev { background: #10201a; color: #fff; box-shadow: 0 0 0 calc(2.5 * var(--u)) #fff; }
+
+/* Small window / short viewport (height <= 740 or width <= 1000): icon-only. The name stays in the accessible name (the text
+   is only collapsed), the tooltip (data-tip) shows it on keyboard focus, and on hover where the button has no title. */
+@media (max-height: 740px), (max-width: 1000px) {
+  .callx-window.vx-dark .callx-ctrl { font-size: 0; gap: 0; }
+  .callx-window.vx-dark .callx-controls { padding-top: calc(12 * var(--u)); padding-bottom: calc(14 * var(--u)); }
+  .callx-window.vx-dark .callx-ctrl[data-tip]::after {
+    content: attr(data-tip); position: absolute; left: 50%; bottom: calc(100% + 8px); z-index: 9; transform: translateX(-50%);
+    padding: 6px 10px; border-radius: 8px; background: #000; color: #fff; font-size: 12.5px; font-weight: 600; line-height: 1.2;
+    white-space: nowrap; pointer-events: none; opacity: 0; box-shadow: 0 0 0 1px rgba(255,255,255,.16); transition: opacity .12s;
+  }
+  .callx-window.vx-dark .callx-ctrl[data-tip]:not([title]):hover::after, .callx-window.vx-dark .callx-ctrl[data-tip]:focus-visible::after { opacity: 1; }
+  .callx-window.vx-dark .callx-ctrl[aria-expanded="true"]::after { display: none; }
+}
+
+/* ===== 3. Audio menu (and its gear -> Meeting settings): the dark tokens above already colour it; only the details ===== */
+.callx-window.vx-dark .callx-audio-pop { background: #16241c; border-color: rgba(255,255,255,.14); box-shadow: 0 24px 60px rgba(0,0,0,.6); }
+.callx-window.vx-dark.has-audio-pop .callx-ctrl.callx-audio[aria-expanded="true"]::before { background: #16241c; border-color: rgba(255,255,255,.14); }
+.callx-window.vx-dark .cap-opt { color: #fff; }
+.callx-window.vx-dark .cap-opt:hover { background: rgba(255,255,255,.1); }
+.callx-window.vx-dark .cap-opt.on { background: rgba(76,215,135,.18); color: #b6f0cf; }
+.callx-window.vx-dark .cap-opt .lucide { color: rgba(255,255,255,.7); }
+.callx-window.vx-dark .cap-opt.on .lucide, .callx-window.vx-dark .cap-opt .cap-tick, .callx-window.vx-dark .cap-opt .cap-tick .lucide { color: #8fe6b5; }
+.callx-window.vx-dark :is(.cap-sec, .cap-foot, .cap-opt small, .cap-opt.static) { color: rgba(255,255,255,.7); }
+.callx-window.vx-dark :is(.cap-opt, .vx-gear):focus-visible { outline: 2px solid #fff; outline-offset: -2px; }
+.callx-window.vx-dark .vx-gear { color: rgba(255,255,255,.86); }
+.callx-window.vx-dark .vx-gear:hover { background: rgba(255,255,255,.12); }
+
+/* ===== 4. incoming ring card: dark, top-right as today, Decline | Accept side by side, "Decline with a message" full width ===== */
+.callx-incoming.vx-ring { width: min(calc(392 * var(--u)), calc(100vw - 32px)); top: calc(20 * var(--u)); right: calc(20 * var(--u)); padding: calc(20 * var(--u)); gap: calc(16 * var(--u)); border-radius: calc(26 * var(--u)); background: var(--vx-card); box-shadow: 0 28px 70px rgba(0,0,0,.55), 0 0 0 1px rgba(255,255,255,.1); }
+.vx-ring .callx-incoming-main { gap: calc(16 * var(--u)); }
+.vx-ring .callx-avatar { width: calc(68 * var(--u)) !important; height: calc(68 * var(--u)) !important; font-size: calc(24 * var(--u)) !important; }
+.vx-ring .callx-ring::after, .vx-ring.mi-ringing-call .callx-ring::before { border-color: #4cd787; }
+.vx-ring .callx-incoming-text { gap: calc(4 * var(--u)); }
+.vx-ring .callx-incoming-text strong { font-size: max(16px, calc(19 * var(--u))); letter-spacing: -.01em; color: #fff; }
+.vx-ring .callx-incoming-text span { font-size: max(13px, calc(14 * var(--u))); color: rgba(255,255,255,.75); gap: calc(7 * var(--u)); }
+.vx-ring .callx-incoming-text .lucide { width: calc(16 * var(--u)); height: calc(16 * var(--u)); color: #4cd787; }
+.vx-ring .callx-incoming-actions { grid-template-columns: 1fr 1fr; gap: calc(10 * var(--u)); }
+.vx-ring .callx-incoming-actions > .callx-ghost { grid-column: 1 / -1; }
+.vx-ring .callx-btn { height: max(46px, calc(50 * var(--u))); border-radius: 999px; font-size: max(14px, calc(15.5 * var(--u))); gap: calc(8 * var(--u)); padding: 0 calc(16 * var(--u)); }
+.vx-ring .callx-btn .lucide { width: calc(19 * var(--u)); height: calc(19 * var(--u)); }
+.vx-ring .callx-decline { background: var(--vx-red); color: #fff; }
+.vx-ring .callx-decline:hover:not(:disabled) { background: var(--vx-red-h); filter: none; }
+.vx-ring .callx-accept { background: var(--vx-green); color: #fff; }
+.vx-ring .callx-accept:hover:not(:disabled) { background: var(--vx-green-h); filter: none; }
+.vx-ring .callx-ghost { height: max(44px, calc(46 * var(--u))); background: rgba(255,255,255,.12); color: #fff; font-weight: 600; }
+.vx-ring .callx-ghost:hover { background: rgba(255,255,255,.2); filter: none; }
+.vx-ring .callx-ghost.on { background: rgba(76,215,135,.2); color: #b6f0cf; }
+.vx-ring :is(.callx-btn, .callx-replies button, .callx-reply-custom input):focus-visible { outline: 3px solid #fff; outline-offset: 2px; }
+.vx-ring .callx-replies { gap: calc(8 * var(--u)); }
+.vx-ring .callx-replies > button { min-height: 44px; box-sizing: border-box; padding: calc(11 * var(--u)) calc(14 * var(--u)); border-radius: calc(14 * var(--u)); border-color: rgba(255,255,255,.16); background: rgba(255,255,255,.06); color: #fff; font-size: max(13px, calc(14 * var(--u))); }
+.vx-ring .callx-replies > button:hover:not(:disabled) { background: rgba(255,255,255,.14); }
+.vx-ring .callx-reply-custom { gap: calc(8 * var(--u)); }
+.vx-ring .callx-reply-custom input { height: max(44px, calc(46 * var(--u))); padding: 0 14px; border-radius: calc(14 * var(--u)); background: rgba(255,255,255,.06); border-color: rgba(255,255,255,.16); color: #fff; font-size: max(13px, calc(14 * var(--u))); }
+.vx-ring .callx-reply-custom input::placeholder { color: rgba(255,255,255,.6); }
+.vx-ring .callx-reply-custom button { width: max(44px, calc(46 * var(--u))); height: max(44px, calc(46 * var(--u))); border-radius: calc(14 * var(--u)); background: var(--vx-green); }
+.vx-ring .callx-reply-custom button:disabled { opacity: 1; background: rgba(34,128,85,.35); color: rgba(255,255,255,.6); }
+.vx-ring .callx-warn { font-size: max(12px, calc(13 * var(--u))); }
+
+@media (prefers-reduced-motion: reduce) {
+  .callx-window.vx-dark .callx-ctrl > span { transition: none; }
+  .callx-window.vx-dark .callx-ctrl:active > span { transform: none; }
+  .callx-window.vx-dark .callx-ctrl[data-tip]::after { transition: none; }
+}

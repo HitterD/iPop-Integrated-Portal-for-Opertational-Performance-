@@ -34,6 +34,21 @@ test('four participants use the approved two by two grid', () => {
     assert.equal(layout.columns, 2);
     assert.equal(layout.rows, 2);
 });
+test('all ten rooms have their colours and a drawing, the same as the app; other names have none', () => {
+    const www = path.join(__dirname, '../src/IPop.Web/wwwroot');
+    const svg = fs.readFileSync(path.join(www, 'img/rooms.svg'), 'utf8');
+    // Browsers draw nothing at all from a sprite that is not well-formed XML; "--" inside a comment is enough.
+    for (const [, comment] of svg.matchAll(/<!--([\s\S]*?)-->/g)) assert.ok(!comment.includes('--'), 'XML comment with "--"');
+    const css = fs.readFileSync(path.join(www, 'css/v6/meeting-kit.css'), 'utf8');
+    const names = ['Robusta', 'Arabika', 'Kalosi', 'Kapal Api', 'Toraja', 'Gayo', 'Mandailing', 'Kintamani', 'Flores', 'Liberika'];
+    for (const name of names) {
+        const art = template.roomArt(name);
+        assert.ok(svg.includes(`<symbol id="${art.key}"`), name);
+        assert.ok(css.includes(`.r-${art.key}, .mr-r-${art.key}, .mrt-r-${art.key} { --a:${art.a}; --b:${art.b}; }`), name);
+    }
+    assert.equal((svg.match(/<symbol /g) || []).length, 10);
+    for (const other of ['', null, 'Meeting room', 'constructor']) assert.equal(template.roomArt(other), null);
+});
 test('initials and fallback names never expose Guid identities', () => {
     assert.equal(template.initials('Sari Andini'), 'SA');
     assert.equal(template.initials('  '), '?');
@@ -50,7 +65,7 @@ test('badge date prints the wall-clock time carried in the URL, whatever the rec
 function harness(people = []) {
     const logs = [], timers = [], frames = [], rooms = [], attached = [], detached = [], levels = [];
     class Element {
-        constructor(tag) { this.tag = tag; this.children = []; this.style = { setProperty() {} }; this.classList = { toggle() {} }; }
+        constructor(tag) { this.tag = tag; this.children = []; this.style = { setProperty() {} }; this.setAttribute = (k, v) => { this[k] = v; }; this.classList = { toggle() {} }; }
         append(...children) { this.children.push(...children); }
         replaceChildren(...children) { this.children = children; }
         remove() { this.removed = true; }
@@ -58,7 +73,7 @@ function harness(people = []) {
         requestVideoFrameCallback(fn) { frames.push(fn); }
         set innerHTML(_) { throw Error('Unsafe HTML insertion'); }
     }
-    const elements = new Map(['stage', 'audio', 'room-name', 'meeting-title', 'meeting-date', 'swatch'].map(id => [id, new Element(id)]));
+    const elements = new Map(['stage', 'audio', 'room-name', 'meeting-title', 'meeting-date', 'swatch', 'room-art'].map(id => [id, new Element(id)]));
     const E = Object.fromEntries(['ParticipantConnected', 'ParticipantDisconnected', 'TrackSubscribed', 'TrackUnsubscribed', 'TrackMuted', 'TrackUnmuted', 'ParticipantNameChanged', 'ActiveSpeakersChanged', 'Disconnected'].map(k => [k, k]));
     const track = kind => ({ kind, attach(el) { attached.push(el); }, detach(el) { detached.push(el); } });
     class Room {

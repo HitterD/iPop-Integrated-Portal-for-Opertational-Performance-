@@ -1,4 +1,4 @@
-using System.Text;
+﻿using System.Text;
 using IPop.Api.Chat;
 using IPop.Api.Endpoints;
 using IPop.Api.Presence;
@@ -82,18 +82,7 @@ if (builder.Configuration["DataProtection:KeyCertificatePath"] is { Length: > 0 
     dataProtection.ProtectKeysWithCertificate(keyCert).UnprotectKeysWithAnyCertificate(keyCert);
 }
 
-builder.Services.AddScoped<IPasswordHasher, Argon2PasswordHasher>();
-builder.Services.AddSingleton<ITokenService, JwtTokenService>();
-builder.Services.AddScoped<IAuthWorkflow, AuthWorkflow>();
-// Per-address sign-in throttle (30 failures / 15 min, any accounts). ALWAYS registered so the login endpoint can bind
-// it (an unregistered optional class parameter made ASP.NET fail to infer the parameter and crash-looped staging); it is
-// a no-op unless Auth:LoginThrottle:Enabled is true: behind the proxy every user shares one remote address until the
-// client-IP chain is verified, so enabling it blindly would lock out the whole office.
-builder.Services.AddSingleton(new IPop.Infrastructure.Auth.LoginThrottle(
-    builder.Configuration.GetValue("Auth:LoginThrottle:Enabled", false)
-        ? builder.Configuration.GetValue("Auth:LoginThrottle:FailuresPerWindow", 30)
-        : int.MaxValue,
-    TimeSpan.FromMinutes(15)));
+IPop.Api.AuthServices.AddIPopAuth(builder.Services, builder.Configuration);   // hasher, tokens, AuthWorkflow, throttles
 builder.Services.AddScoped<IPop.Application.Auth.IPasswordReset, IPop.Infrastructure.Auth.PasswordResetService>();
 // Forgot/reset password are anonymous: 5 requests per IP per 15 minutes.
 builder.Services.AddRateLimiter(o =>
@@ -103,6 +92,16 @@ builder.Services.AddRateLimiter(o =>
     o.AddPolicy(IPop.Api.Endpoints.CallEndpoints.CallRateLimitPolicy, http => System.Threading.RateLimiting.RateLimitPartition.GetFixedWindowLimiter(
         http.User.FindFirst("nik")?.Value ?? http.Connection.RemoteIpAddress?.ToString() ?? "unknown",
         _ => new System.Threading.RateLimiting.FixedWindowRateLimiterOptions { PermitLimit = 10, Window = TimeSpan.FromMinutes(1) }));
+    // Mail tags (create/rename/delete): 60 writes per signed-in user per minute.
+    o.AddPolicy(IPop.Api.Endpoints.MailTagEndpoints.RateLimitPolicy, http => System.Threading.RateLimiting.RateLimitPartition.GetFixedWindowLimiter(
+        http.User.FindFirst("nik")?.Value ?? http.Connection.RemoteIpAddress?.ToString() ?? "unknown",
+        _ => new System.Threading.RateLimiting.FixedWindowRateLimiterOptions { PermitLimit = 60, Window = TimeSpan.FromMinutes(1) }));
+    // Browser error reports (js/client-error.js): anonymous, 30 per client address per minute.
+    IPop.Api.Endpoints.ClientErrorEndpoints.AddRateLimit(o);
+    // An open /notifications list asking which of its rows still exist: 120 per signed-in user per minute.
+    IPop.Api.Endpoints.NotificationGatewayEndpoints.AddExistingRateLimit(o);
+    // Outside systems that publish notifications: 600 calls per address per minute, before their secret is checked.
+    IPop.Api.Endpoints.NotificationGatewayEndpoints.AddClientRateLimit(o);
     o.AddPolicy("auth-reset", http => System.Threading.RateLimiting.RateLimitPartition.GetFixedWindowLimiter(
         http.Connection.RemoteIpAddress?.ToString() ?? "unknown",
         _ => new System.Threading.RateLimiting.FixedWindowRateLimiterOptions { PermitLimit = 5, Window = TimeSpan.FromMinutes(15) }));
@@ -110,6 +109,7 @@ builder.Services.AddRateLimiter(o =>
     o.AddPolicy("push-action", http => System.Threading.RateLimiting.RateLimitPartition.GetFixedWindowLimiter(
         http.Connection.RemoteIpAddress?.ToString() ?? "unknown",
         _ => new System.Threading.RateLimiting.FixedWindowRateLimiterOptions { PermitLimit = 30, Window = TimeSpan.FromMinutes(1) }));
+    IPop.Api.Endpoints.PushEndpoints.AddTabRateLimit(o);
     // Link previews make the server fetch the web: 60 lookups per user per minute.
     o.AddPolicy(IPop.Api.Endpoints.LinkPreviewEndpoints.RateLimitPolicy, http => System.Threading.RateLimiting.RateLimitPartition.GetFixedWindowLimiter(
         http.User.FindFirst("nik")?.Value ?? http.Connection.RemoteIpAddress?.ToString() ?? "unknown",
@@ -118,6 +118,10 @@ builder.Services.AddRateLimiter(o =>
     o.AddPolicy(IPop.Api.Endpoints.LinkPreviewEndpoints.ImageRateLimitPolicy, http => System.Threading.RateLimiting.RateLimitPartition.GetFixedWindowLimiter(
         http.Connection.RemoteIpAddress?.ToString() ?? "unknown",
         _ => new System.Threading.RateLimiting.FixedWindowRateLimiterOptions { PermitLimit = 240, Window = TimeSpan.FromMinutes(1) }));
+    // The Hub gate + access requests from shared links (BIGIS 68 review): 30 per signed-in user per minute.
+    o.AddPolicy(IPop.Api.Endpoints.HubPeopleEndpoints.AccessRateLimitPolicy, http => System.Threading.RateLimiting.RateLimitPartition.GetFixedWindowLimiter(
+        http.User.FindFirst("nik")?.Value ?? http.Connection.RemoteIpAddress?.ToString() ?? "unknown",
+        _ => new System.Threading.RateLimiting.FixedWindowRateLimiterOptions { PermitLimit = 30, Window = TimeSpan.FromMinutes(1) }));
     // Chat attachment uploads: 30 requests per signed-in user per minute.
     o.AddPolicy(IPop.Api.Endpoints.ChatEndpoints.UploadRateLimitPolicy, http => System.Threading.RateLimiting.RateLimitPartition.GetFixedWindowLimiter(
         http.User.FindFirst("nik")?.Value ?? http.Connection.RemoteIpAddress?.ToString() ?? "unknown",
@@ -130,15 +134,26 @@ builder.Services.AddRateLimiter(o =>
     o.AddPolicy(IPop.Api.Notifier.NotifierDeviceLogs.RateLimitPolicy, http => System.Threading.RateLimiting.RateLimitPartition.GetFixedWindowLimiter(
         http.User.FindFirst("nik")?.Value ?? http.Connection.RemoteIpAddress?.ToString() ?? "unknown",
         _ => new System.Threading.RateLimiting.FixedWindowRateLimiterOptions { PermitLimit = 2, Window = TimeSpan.FromMinutes(1) }));
+    // NAS credential checks: 5 DSM sign-ins per user per 10 minutes (BIGIS #55, DSM Auto Block counts per IP).
+    o.AddPolicy(IPop.Api.Endpoints.FileCredentialLimits.Policy, IPop.Api.Endpoints.FileCredentialLimits.Partition);
     // iDesk webhook is anonymous (HMAC-signed); iDesk itself sends at most 120/min.
     o.AddPolicy(IPop.Api.Endpoints.TicketEndpoints.WebhookRateLimitPolicy, http => System.Threading.RateLimiting.RateLimitPartition.GetFixedWindowLimiter(
         http.Connection.RemoteIpAddress?.ToString() ?? "unknown",
         _ => new System.Threading.RateLimiting.FixedWindowRateLimiterOptions { PermitLimit = 120, Window = TimeSpan.FromMinutes(1) }));
+    // iDesk's presence lookup: one iDesk event can reach many people at once, so more room than the webhook (iDesk fails open on 429).
+    o.AddPolicy(IPop.Api.Endpoints.IdeskPresenceEndpoint.RateLimitPolicy, http => System.Threading.RateLimiting.RateLimitPartition.GetFixedWindowLimiter(
+        http.Connection.RemoteIpAddress?.ToString() ?? "unknown",
+        _ => new System.Threading.RateLimiting.FixedWindowRateLimiterOptions { PermitLimit = 600, Window = TimeSpan.FromMinutes(1) }));
 });
 builder.Services.AddScoped<IPermissionEvaluator>(sp => new PermissionEvaluator(sp.GetRequiredService<IPopDbContext>(), sp.GetRequiredService<IPop.Infrastructure.Rbac.PermissionCache>()));
-builder.Services.AddSingleton<SynologySessionCache>();
+// Up to 2 s random pause before a stored-credential NAS sign-in when others to that NAS are under way: after a restart, re-logins spread out
+// instead of hitting each NAS together (BIGIS #55 D). Sessions stay in memory only, never Redis.
+builder.Services.AddSingleton(sp => new SynologySessionCache(maxLoginJitter: TimeSpan.FromSeconds(2),
+    brake: NasBrakeOptions.From(sp.GetRequiredService<IConfiguration>())));   // Files:NasBrake (default 6 per 5 min)
 builder.Services.AddScoped<IFileAccessService, FileAccessService>();
+builder.Services.AddScoped<FilePlacement>(); // conflict-safe move/copy/restore/upload (audit item 62, B-4/B-5/B-9)
 builder.Services.AddSingleton<IPop.Infrastructure.Files.AttachmentFileCache>();
+builder.Services.AddSingleton<IPop.Infrastructure.Files.PreviewCache>();
 builder.Services.AddScoped<ISettings, DbSettings>();
 
 var smtp = SmtpOptions.Bind(builder.Configuration);
@@ -174,21 +189,10 @@ builder.Services.AddScoped<OfficeOptions>(_ => new OfficeOptions
 // No client-wide timeout: the gateway gives API calls 100 s and file transfers (500 MB mail
 // attachments) 30 min itself, per request.
 // NAS TLS: a pinned public key per host (Synology:CertificatePins), else a normal chain check - never "accept any".
-// ConnectTimeout: an unreachable plant NAS fails in 10 s instead of hanging until the browser gives up.
 var nasPins = new IPop.Infrastructure.Files.NasCertificatePins(builder.Configuration);
 builder.Services.AddSingleton(nasPins);
 builder.Services.AddHttpClient<ISynologyGateway, HttpSynologyGateway>(c => c.Timeout = Timeout.InfiniteTimeSpan)
-    .ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler
-    {
-        ConnectTimeout = TimeSpan.FromSeconds(10),
-        PooledConnectionLifetime = TimeSpan.FromMinutes(10),
-        SslOptions = new System.Net.Security.SslClientAuthenticationOptions
-        {
-            RemoteCertificateValidationCallback = (sender, cert, _, errors) =>
-                nasPins.Accept(sender is System.Net.Security.SslStream ssl ? ssl.TargetHostName : "", cert as System.Security.Cryptography.X509Certificates.X509Certificate2
-                    ?? (cert is null ? null : new System.Security.Cryptography.X509Certificates.X509Certificate2(cert)), errors),
-        },
-    });
+    .ConfigurePrimaryHttpMessageHandler(() => HttpSynologyGateway.CreateHandler(nasPins));
 
 builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
     .AddJwtBearer(o =>
@@ -211,7 +215,16 @@ builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
                 if (!Guid.TryParse(sub, out var userId)) { ctx.Fail("no subject"); return; }
                 Guid? family = Guid.TryParse(ctx.Principal!.FindFirst(AccessTokenGuard.SessionClaim)?.Value, out var f) ? f : null;
                 var db = ctx.HttpContext.RequestServices.GetRequiredService<IPopDbContext>();
-                switch (await AccessTokenGuard.CheckAsync(db, userId, family, DateTime.UtcNow, ctx.HttpContext.RequestAborted))
+                AccessCheck check;
+                try { check = await AccessTokenGuard.CheckAsync(db, userId, family, DateTime.UtcNow, ctx.HttpContext.RequestAborted); }
+                catch (OperationCanceledException) when (ctx.HttpContext.RequestAborted.IsCancellationRequested)
+                {
+                    // The browser left mid-request (page closed): nobody is signed in and nobody reads the answer. Rethrowing would
+                    // only make the handler log an error.
+                    ctx.Fail("request aborted");
+                    return;
+                }
+                switch (check)
                 {
                     case AccessCheck.Rejected:
                         ctx.Fail("session revoked, account locked or deactivated");
@@ -235,6 +248,7 @@ builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
     });
 builder.Services.AddAuthorization(o =>
     o.AddPolicy("AdminOnly", p => p.RequireRole("Admin")));
+IPop.Api.CoreServices.AddIPopCoreServices(builder.Services);   // IMemoryCache etc.: needed with or without Oidc:Enabled
 IPop.Api.Sso.SsoSetup.AddIPopSso(builder.Services, builder.Configuration);
 
 // Dev-only CORS: Blazor WASM dev server runs on 5103, API on 5083 (spec §6 wiring).
@@ -243,11 +257,13 @@ var webOrigins = builder.Configuration.GetSection("Cors:WebOrigins").Get<string[
     ?? new[] { "http://localhost:5103", "https://localhost:5103" };
 builder.Services.AddCors(o => o.AddPolicy("web-dev", p => p
     .WithOrigins(webOrigins)
-    .AllowAnyHeader().AllowAnyMethod().AllowCredentials().WithExposedHeaders("Retry-After")));
+    .AllowAnyHeader().AllowAnyMethod().AllowCredentials().WithExposedHeaders("Retry-After", "X-Hub-Note")));
 
 var redisConnection = builder.Configuration.GetConnectionString("Redis")
     ?? throw new InvalidOperationException("ConnectionStrings:Redis is required");
-builder.Services.AddSignalR()
+builder.Services.AddSingleton<IPop.Api.Realtime.SessionConnections>();
+builder.Services.AddHostedService<IPop.Api.Realtime.SessionConnectionsWorker>();   // lock / revoked session = connections closed
+builder.Services.AddSignalR(o => Microsoft.AspNetCore.SignalR.HubOptionsExtensions.AddFilter<IPop.Api.Realtime.SessionConnections>(o))
     .AddHubOptions<IPop.Api.Notes.NotesHub>(o => o.MaximumReceiveMessageSize = 768 * 1024)
     .AddStackExchangeRedis(
         redisConnection,
@@ -263,6 +279,7 @@ builder.Services.AddScoped<IBadgeProvider, IPop.Infrastructure.Hub.HubBadgeProvi
 builder.Services.AddSingleton<PresenceBroadcaster>();
 builder.Services.AddSingleton<PresenceConnections>();
 builder.Services.AddSingleton<PresenceDevices>();
+builder.Services.AddSingleton<PresenceSweepSignal>();
 builder.Services.AddSingleton<IDirectoryChangeNotifier, DirectoryChangeNotifier>();
 builder.Services.AddSingleton<IAuditChangeNotifier, AuditChangeNotifier>();
 builder.Services.AddHostedService<PresenceSweepWorker>();
@@ -303,7 +320,9 @@ builder.Services.AddHostedService<IPop.Infrastructure.Projects.TimerAutoStopWork
 builder.Services.AddHostedService<IPop.Infrastructure.Meetings.MeetingReminderWorker>();
 builder.Services.AddScoped<IPop.Application.MeetingRooms.IMeetingRoomService, IPop.Infrastructure.MeetingRooms.MeetingRoomService>();
 builder.Services.AddScoped<IPop.Application.MeetingRooms.IRoomBookingWriter, IPop.Api.MeetingRooms.RoomMeetingCreator>();
-// Wrong room-password counts (5 / 5 min per user and booking), in memory: one API instance, resets on restart.
+builder.Services.AddScoped<IPop.Application.MeetingRooms.IMeetingLinkService, IPop.Infrastructure.MeetingRooms.MeetingLinkService>();
+// Wrong passcode counts (5 / 5 min per user, shared by links, Meeting ID form and room passcode sheet), in memory: one
+// API instance, resets on restart.
 builder.Services.AddSingleton<IPop.Infrastructure.MeetingRooms.RoomPasswordLimiter>();
 var meetingMedia = new IPop.Infrastructure.MeetingRooms.MeetingRoomMedia(builder.Configuration);
 // Explicit deployment identity, independent of ASP.NET environment (production also uses Development).
@@ -311,6 +330,10 @@ IPop.Infrastructure.MeetingRooms.MeetingRoomMedia.ValidateDeployment(builder.Con
 builder.Services.AddSingleton(meetingMedia);
 // When each hall room was last empty (overrun rule) + last metadata written; in memory, starts "empty at app start".
 builder.Services.AddSingleton<IPop.Infrastructure.MeetingRooms.RoomOccupancyTracker>();
+builder.Services.AddSingleton<IPop.Infrastructure.MeetingRooms.RecorderLoad>();
+// Meeting rooms 6–10 stay closed until the load test passes: anything but "true" keeps the five rooms.
+IPop.Application.Hall.HallBooking.TenRoomsOpen =
+    bool.TryParse(builder.Configuration[IPop.Application.Hall.HallBooking.TenRoomsKey], out var tenRooms) && tenRooms;
 builder.Services.AddScoped<IPop.Application.MeetingRooms.IMeetingRecordingService, IPop.Infrastructure.MeetingRooms.MeetingRecordingService>();
 builder.Services.AddSingleton<IPop.Infrastructure.MeetingRooms.MeetingChatRateLimiter>();
 builder.Services.AddScoped<IPop.Application.MeetingRooms.IMeetingChatService, IPop.Infrastructure.MeetingRooms.MeetingChatService>();
@@ -321,9 +344,14 @@ builder.Services.AddSingleton(new IPop.Infrastructure.MeetingRooms.RecordingTick
 builder.Services.AddHostedService<IPop.Infrastructure.MeetingRooms.MeetingRecordingWorker>();
 // Every 30 s: removes people no longer allowed in a hall room (booking ended / next booking / removed attendee) and keeps the room's booking metadata fresh.
 builder.Services.AddHostedService<IPop.Infrastructure.MeetingRooms.MeetingRoomBookingWorker>();
+// Someone taken off a running meeting goes out at once, and again whenever their old LiveKit token brings them back.
+builder.Services.AddHostedService<IPop.Infrastructure.MeetingRooms.MeetingRemovalGuard>();
 
 // Mail module
 builder.Services.AddScoped<IMailService, MailService>();
+builder.Services.Configure<IPop.Application.Chat.ChatPrivacyOptions>(builder.Configuration.GetSection("Chat"));   // Chat:HideNik (default on), see ChatNikFilter
+builder.Services.Configure<IPop.Application.Mail.MailPrivacyOptions>(builder.Configuration.GetSection("Mail"));   // Mail:HideNik, see MailNikFilter
+builder.Services.AddScoped<IPop.Infrastructure.Mail.MailTagManager>();
 // Images pasted into mail bodies live in the attachment store (area "mail"); readable by the mail's participants.
 builder.Services.AddScoped<IAttachmentAccessPolicy, IPop.Infrastructure.Mail.MailAttachmentPolicy>();
 
@@ -339,8 +367,10 @@ builder.Services.AddHostedService<IPop.Api.Calls.CallReaperWorker>();
 
 // Projects module
 builder.Services.AddScoped<IPop.Application.Projects.IProjectService, IPop.Infrastructure.Projects.ProjectService>();
+builder.Services.AddScoped<IPop.Application.Projects.IProjectChecklistItems, IPop.Infrastructure.Projects.ProjectService>();
 builder.Services.AddScoped<IPop.Application.Projects.IProjectFieldService, IPop.Infrastructure.Projects.ProjectFieldService>();
 builder.Services.AddScoped<IPop.Application.Projects.IProjectStatusService, IPop.Infrastructure.Projects.ProjectStatusService>();
+builder.Services.AddScoped<IPop.Application.Projects.IProjectStatusSetService, IPop.Infrastructure.Projects.ProjectStatusSetService>();
 builder.Services.AddScoped<IPop.Application.Projects.IPortfolioService, IPop.Infrastructure.Projects.PortfolioService>();
 builder.Services.AddScoped<IPop.Application.Projects.ITaskFileService, IPop.Infrastructure.Projects.TaskFileService>();
 builder.Services.AddScoped<IPop.Application.Projects.IMyWorkService, IPop.Infrastructure.Projects.MyWorkService>();
@@ -355,6 +385,9 @@ builder.Services.AddScoped<IAttachmentAccessPolicy, IPop.Infrastructure.Projects
 builder.Services.AddScoped<IPop.Application.Projects.IProjectTimeService, IPop.Infrastructure.Projects.ProjectTimeService>();
 
 builder.Services.AddScoped<INotificationGatewayService, NotificationGatewayService>();
+builder.Services.AddScoped<INotificationNeeds, NotificationNeeds>();
+builder.Services.AddSingleton(new NotificationOptions(
+    builder.Configuration.GetValue("Notifications:ImportantOnlyAuto", false), builder.Configuration.GetValue("Notifications:HideContentAllModules", false)));
 // Real-time notification push (SignalR) — broadcaster impl + hub registered with hubs below.
 builder.Services.AddSingleton<IPop.Application.Notifications.INotificationRealtimeBroadcaster, IPop.Api.Notifications.NotificationBroadcaster>();
 // Web Push → Windows toasts. No VAPID keys (Push:VapidPublicKey/PrivateKey) = push off, fail-closed.
@@ -375,6 +408,7 @@ builder.Services.AddSingleton<IPop.Infrastructure.Notifications.Push.PushQueue>(
 builder.Services.AddSingleton<IPop.Infrastructure.Notifications.Push.IDesktopToastSink, IPop.Api.Notifications.DesktopToastSink>();
 builder.Services.AddScoped<IPop.Infrastructure.Notifications.Push.PushDispatcher>();
 if (outboundWorkers) builder.Services.AddHostedService<IPop.Infrastructure.Notifications.Push.PushWorker>();
+if (outboundWorkers) builder.Services.AddHostedService<NotificationDigestWorker>();
 
 // News & Memos module (single table with type enum: news/announcement/memo)
 builder.Services.AddScoped<IPop.Application.News.INewsService, IPop.Infrastructure.News.NewsService>();
@@ -404,6 +438,8 @@ builder.Services.AddScoped<IPop.Infrastructure.Notes.NoteFilePreviewService>();
 builder.Services.AddSingleton(IPop.Infrastructure.Tickets.IdeskOptions.Bind(builder.Configuration));
 builder.Services.AddSingleton<IPop.Infrastructure.Tickets.TicketModuleCache>();
 builder.Services.AddHttpClient<IPop.Application.Tickets.IIdeskClient, IPop.Infrastructure.Tickets.HttpIdeskClient>();
+// Asked up to 10 times a second by MeetingRemovalGuard: no log lines per request (failures are logged by the callers).
+builder.Logging.AddFilter("System.Net.Http.HttpClient.ILiveKitRoomAdmin", LogLevel.Warning);
 builder.Services.AddHttpClient<IPop.Infrastructure.Calls.ILiveKitRoomAdmin, IPop.Infrastructure.Calls.LiveKitRoomAdmin>(c => c.Timeout = TimeSpan.FromSeconds(5));
 builder.Services.AddHttpClient<IPop.Infrastructure.Calls.ILiveKitEgress, IPop.Infrastructure.Calls.LiveKitEgress>(c => c.Timeout = TimeSpan.FromSeconds(10));
 builder.Services.AddScoped<IPop.Infrastructure.Tickets.IdeskCalendarSync>();
@@ -412,13 +448,18 @@ builder.Services.AddScoped<IPop.Application.Tickets.ITicketService>(sp => new IP
     sp.GetRequiredService<IPop.Infrastructure.Tickets.TicketModuleCache>(), sp.GetRequiredService<IPop.Application.Notifications.INotificationGatewayService>(),
     sp.GetRequiredService<IPop.Application.Realtime.IRealtime>(), sp.GetRequiredService<ILogger<IPop.Infrastructure.Tickets.TicketService>>(),
     sp.GetRequiredService<IPop.Infrastructure.Tickets.IdeskCalendarSync>(),
-    sp.GetService<IPop.Infrastructure.Notifications.Push.IDesktopToastSink>()));
+    sp.GetService<IPop.Infrastructure.Notifications.Push.IDesktopToastSink>(), sp.GetRequiredService<IPop.Application.Notifications.INotificationNeeds>()));
 if (outboundWorkers) builder.Services.AddHostedService<IPop.Infrastructure.Tickets.TicketOutboxWorker>();
 if (outboundWorkers) builder.Services.AddHostedService<IPop.Infrastructure.Tickets.TicketReconcileWorker>();
 if (outboundWorkers) builder.Services.AddHostedService<IPop.Infrastructure.Tickets.IdeskCalendarWorker>();
+builder.Services.AddExternalCalendar(builder.Configuration, outboundWorkers); // MDaemon/Google + ICS feed (#110)
 
-// The Hub — confidential cross-department topics (docs/superpowers/specs/2026-11-21-the-hub-design.md).
+// The Hub — private cross-department topics (docs/superpowers/specs/2026-11-21-the-hub-design.md, BIGIS 68).
+builder.Services.AddScoped<IPop.Infrastructure.Hub.HubCore>();
+builder.Services.AddScoped<IPop.Infrastructure.Hub.HubTopicBuilder>();
 builder.Services.AddScoped<IPop.Application.Hub.IHubService, IPop.Infrastructure.Hub.HubService>();
+builder.Services.AddScoped<IPop.Application.Hub.IHubResolutionService, IPop.Infrastructure.Hub.HubResolutionService>();
+builder.Services.AddScoped<IPop.Application.Hub.IHubPeopleService, IPop.Infrastructure.Hub.HubPeopleService>();
 builder.Services.AddScoped<IAttachmentAccessPolicy, IPop.Infrastructure.Hub.HubAttachmentPolicy>();
 if (outboundWorkers) builder.Services.AddHostedService<IPop.Infrastructure.Hub.HubReminderWorker>();
 
@@ -440,8 +481,14 @@ builder.Services.AddHostedService(sp => new IPop.Infrastructure.Files.LocalToNas
     sp.GetRequiredService<IServiceScopeFactory>(), sp.GetRequiredService<IConfiguration>(),
     sp.GetRequiredService<ILogger<IPop.Infrastructure.Files.LocalToNasWorker>>(), builder.Environment.ContentRootPath));
 builder.Services.AddHostedService<IPop.Infrastructure.Notifications.NotificationLinkBackfill>();
+builder.Services.AddHostedService<NotificationFocusBackfill>();
 builder.Services.AddHostedService<IPop.Infrastructure.Files.FileOperationWorker>();
 builder.Services.AddHostedService<IPop.Infrastructure.Files.FileOperationRetentionWorker>();
+// Files audit rows are queued by the endpoints and saved in batches, off the folder-open path (audit item 62, F-3).
+builder.Services.AddSingleton<IPop.Infrastructure.Files.FileAuditQueue>();
+builder.Services.AddSingleton<IPop.Api.Endpoints.BulkZipStore>();
+builder.Services.AddHostedService<IPop.Api.Endpoints.BulkZipSweeper>();
+builder.Services.AddHostedService<IPop.Infrastructure.Files.FileAuditWriter>();
 
 // Pairing perangkat SJA Notifier lewat NIK (Sja:AppSecret wajib di user-secrets/env).
 builder.Services.AddHttpClient<ISjaGateway, HttpSjaGateway>();
@@ -477,10 +524,12 @@ builder.Services.AddSingleton(new IPop.Infrastructure.Links.LinkPreviewImageSign
 builder.Services.AddScoped<IPop.Infrastructure.Links.InternalLinkResolver>();
 builder.Services.AddScoped<IPop.Infrastructure.Links.LinkPreviewService>();
 
+IPop.Api.Diagnostics.ListCompression.AddListCompression(builder.Services);
+
 var app = builder.Build();
 
-// Unhandled errors answer a bare 500 — never a stack trace, even though the deployed API runs
-// in Development for DevSeed (pentest: sanitize framework errors). Sits inside the developer
+// Unhandled errors answer a bare 500 — never a stack trace, even when an API runs in Development
+// (pentest: sanitize framework errors). Sits inside the developer
 // exception page, so it catches first.
 // Optional client allowlist (pentest H-06): with Security:AllowedClientNetworks set, only those
 // networks (the https reverse proxy, this host, Docker) reach the API; LAN browsers go through
@@ -525,9 +574,10 @@ if (app.Environment.IsDevelopment() || migrateOnly)
     using var scope = app.Services.CreateScope();
     var db = scope.ServiceProvider.GetRequiredService<IPopDbContext>();
     await db.Database.MigrateAsync();
-    await DevSeed.EnsureSeededAsync(db, scope.ServiceProvider.GetRequiredService<IPop.Application.Auth.IPasswordHasher>());
-    // Reference data: built-in project templates (idempotent, by fixed id).
-    await IPop.Infrastructure.Projects.BuiltInProjectTemplates.EnsureSeededAsync(db);
+    // Reference data + create-only admin bootstrap everywhere; demo data (DevSeed) only in Development.
+    // Never resets an existing user: the migrate Job runs on every Argo CD sync of prod.
+    await StartupSeed.RunAsync(db, scope.ServiceProvider.GetRequiredService<IPop.Application.Auth.IPasswordHasher>(),
+        app.Configuration[AdminBootstrap.PasswordConfigKey], app.Environment.IsDevelopment(), app.Logger);
 }
 if (migrateOnly)
 {
@@ -547,6 +597,8 @@ for (var attempt = 1; ; attempt++)
 }
 {
     using var scope = app.Services.CreateScope();
+    await IPop.Infrastructure.MeetingRooms.HallRoomRows.EnsureAsync(
+        scope.ServiceProvider.GetRequiredService<IPopDbContext>(), CancellationToken.None, app.Logger);
     await IPop.Infrastructure.MeetingRooms.RoomPasswordBackfill.RunAsync(
         scope.ServiceProvider.GetRequiredService<IPopDbContext>(), DateTime.UtcNow, CancellationToken.None, app.Logger);
 }
@@ -568,6 +620,7 @@ app.Use((http, next) =>
     return next(http);
 });
 app.UseCors("web-dev");
+IPop.Api.Diagnostics.ListCompression.UseListCompression(app);   // only endpoints marked CompressList()
 // Dev serves http and https side by side (http for LAN browsing, https for calls' microphone);
 // redirecting would push http pages onto the self-signed port and break their CORS preflights.
 // Behind the cluster ingress TLS ends at the reverse proxy, so Https:Redirect=false there.
@@ -594,6 +647,7 @@ app.UseRateLimiter();
 app.UseMiddleware<IPop.Api.Diagnostics.UploadAdmissionMiddleware>();
 
 app.MapAuth();
+app.MapClientErrors();
 app.MapDeviceLink();
 app.MapHris();
 app.MapAdmin();
@@ -602,6 +656,7 @@ app.MapRbac();
 app.MapDirectory();
 app.MapApproval();
 app.MapFiles();
+app.MapFileAdmin();
 app.MapOnlyOffice();
 app.MapChat();
 app.MapChatGroupSettings();
@@ -621,8 +676,11 @@ app.MapUploadAdmission();
 app.MapMail();
 app.MapMailGroups();
 app.MapMailInlineImages();
+app.MapMailTags();
+app.MapMailSettings();
 app.MapProjects();
 app.MapProjectFields();
+app.MapProjectChecklist();
 app.MapProjectTime();
 app.MapProjectPortfolio();
 app.MapMeetings();
@@ -633,15 +691,20 @@ app.MapCalendarSharing();
 app.MapCalendarDelegates();
 app.MapCalendarGroupShares();
 app.MapCalendarHolidays();
+app.MapExternalCalendar();
 app.MapNews();
 app.MapNewsComposer();
 app.MapNewsComposerMedia();
 app.MapNewsVideos();
 app.MapNotes();
 app.MapTickets();
+app.MapIdeskNotifierPresence(); // iDesk asks whether a person's Notifier is online (BIGIS 71)
 app.MapHub();
+app.MapHubResolution();
+app.MapHubPeople();
 app.MapNotificationGateway();
 app.MapPush();
+app.MapAndroidRelease();
 app.MapPresence();
 app.MapDocumentDemo();
 app.MapSettings();
@@ -659,6 +722,7 @@ app.MapHub<IPop.Api.Notifications.NotificationHub>("/hubs/notification").Require
 app.MapMe();
 app.MapUiPrefs();
 app.MapNotifier();
+app.MapNotifierApprovals();
 app.MapRemote();
 app.MapRemoteMachines();
 app.MapRemoteAdmin();

@@ -1,0 +1,121 @@
+@using IPop.Application.Mail
+@using IPop.Web.Services
+@inherits MailSettingsPartBase
+@inject MailTagService Tags
+@inject MailService MailSvc
+@implements IDisposable
+@* Display: list density (with a live preview), tag chips on/off, and Maintenance (pane widths, Empty Trash — moved here from the Trash banner). *@
+<MailSettingsPane Part="@Part">
+    <ChildContent>
+        <div class="ms-card">
+            <h3>List density</h3>
+            <div class="ms-sub">Choose how much of each message you see.</div>
+            <div class="ms-dens" role="radiogroup" aria-label="List density">
+                <button type="button" role="radio" class="ms-dc @(density == MailListDensity.Compact ? "on" : "")" aria-checked="@(density == MailListDensity.Compact ? "true" : "false")" @onclick="() => SetDensityAsync(MailListDensity.Compact)">
+                    <b>Compact<i data-lucide="check"></i></b>
+                    <span class="ms-mr"><b>Rina Wijaya · 09:41</b><span>@KpiMark Q4 target review — Please…</span></span>
+                    <small>2 lines. More mail on screen.</small>
+                </button>
+                <button type="button" role="radio" class="ms-dc @(density == MailListDensity.Comfortable ? "on" : "")" aria-checked="@(density == MailListDensity.Comfortable ? "true" : "false")" @onclick="() => SetDensityAsync(MailListDensity.Comfortable)">
+                    <b>Comfortable<i data-lucide="check"></i></b>
+                    <span class="ms-mr"><b>Rina Wijaya · 09:41</b><b class="ms-subj">@KpiMark Q4 target review</b><span>Please confirm your numbers by…</span></span>
+                    <small>3 lines. Easier to scan.</small>
+                </button>
+            </div>
+            <div class="ms-trow">
+                <div><b id="ms-chips-l">Show tags as chips</b><small>Turns [KPI] in a subject into a coloured chip.</small></div>
+                <button type="button" class="apple-switch @(Tags.ShowChips ? "on" : "")" role="switch" aria-labelledby="ms-chips-l" aria-checked="@(Tags.ShowChips ? "true" : "false")" @onclick="ToggleChipsAsync"><span class="apple-switch-knob"></span></button>
+            </div>
+        </div>
+        <div class="ms-card">
+            <h3>Maintenance</h3>
+            <div class="ms-trow">
+                <div><b>Pane widths</b><small>Mailboxes, list and reading pane go back to the default.</small></div>
+                <button type="button" class="ms-btn sm" @onclick="ResetPanesAsync"><i data-lucide="rotate-ccw"></i>Reset</button>
+            </div>
+            <div class="ms-trow">
+                <div><b>Empty Trash</b><small>@TrashText</small></div>
+                <button type="button" class="ms-btn sm dng" disabled="@(Busy || trash == 0)" @onclick="EmptyTrashAsync"><i data-lucide="trash-2"></i>Empty</button>
+            </div>
+        </div>
+    </ChildContent>
+    <Preview>
+        <div class="ms-card ms-pvcard">
+            <span class="ms-mr"><b>Rina Wijaya <span class="ms-time">09:41</span></b><span>@KpiMark<b class="ms-subj ms-inl">Q4 target review</b> — Please confirm…</span></span>
+            @if (density == MailListDensity.Comfortable)
+            {
+                <span class="ms-mr ms-gap"><b>Budi Santoso <span class="ms-time">09:12</span></b><b class="ms-subj">@UrgentMark PR-2291 needs signature</b><span>Could you sign before noon?</span></span>
+            }
+            else
+            {
+                <span class="ms-mr ms-gap"><b>Budi Santoso <span class="ms-time">09:12</span></b><span>@UrgentMark<b class="ms-subj ms-inl">PR-2291 needs signature</b></span></span>
+            }
+        </div>
+    </Preview>
+</MailSettingsPane>
+
+@code {
+    private static readonly MailSettingsSection Part = MailSettingsSections.Resolve("display");
+    private string density = MailListDensity.Compact;
+    private int trash;
+
+    private string TrashText => trash switch
+    {
+        0 => "Trash is already empty.",
+        1 => "Permanently deletes the 1 message in Trash.",
+        _ => $"Permanently deletes the {trash:N0} messages in Trash.",
+    };
+
+    private MailTagDto KpiTag => Tags.Find("KPI") ?? new MailTagDto(Guid.Empty, "KPI", "#3a86c8", null, true, 0);
+    private MailTagDto UrgentTag => Tags.Find("URGENT") ?? new MailTagDto(Guid.Empty, "URGENT", "#e5372b", null, true, 0);
+
+    // The chip when "Show tags as chips" is on, the bracket text as typed when it is off.
+    private RenderFragment KpiMark => @<text>@if (Tags.ShowChips) { <MailTagChip Tag="KpiTag" /> } else { <text>[KPI] </text> }</text>;
+    private RenderFragment UrgentMark => @<text>@if (Tags.ShowChips) { <MailTagChip Tag="UrgentTag" /> } else { <text>[URGENT] </text> }</text>;
+
+    protected override async Task OnInitializedAsync()
+    {
+        Tags.Changed += OnTags;
+        await LoadAsync(async () =>
+        {
+            density = MailListDensity.Parse(await Auth.GetUserSettingAsync(MailListDensity.Key));
+            await Tags.LoadAsync();
+            trash = (await MailSvc.GetCountsAsync())?.TrashTotal ?? 0;
+        }, "Could not load display settings.");
+    }
+
+    private void OnTags() => _ = InvokeAsync(StateHasChanged);
+
+    private async Task SetDensityAsync(string d)
+    {
+        density = d;
+        await Auth.SetUserSettingAsync(MailListDensity.Key, d);
+    }
+
+    private Task ToggleChipsAsync() => Tags.SetShowChipsAsync(!Tags.ShowChips);
+
+    private async Task ResetPanesAsync()
+    {
+        bool ok;
+        try
+        {
+            await using var mod = await JS.InvokeAsync<IJSObjectReference>("import", "./js/mail-settings.js?v=20261218-panel");
+            ok = await mod.InvokeAsync<bool>("resetPanes", Auth.Me?.Nik);
+        }
+        catch (JSException) { ok = false; }
+        Toasts.Show(ok ? "Pane widths reset. They apply the next time Mail opens." : "Could not reset pane widths.", ok ? ToastKind.Success : ToastKind.Error);
+    }
+
+    private async Task EmptyTrashAsync()
+    {
+        if (!await Confirm.AskAsync("Empty Trash?", "Messages in Trash will be deleted forever.", "Empty Trash", danger: true)) return;
+        Busy = true;
+        using var res = await Auth.SendAsync(HttpMethod.Post, "/api/mail/empty-trash");
+        Busy = false;
+        if (!res.IsSuccessStatusCode) { Toasts.Show("Could not empty Trash.", ToastKind.Error); return; }
+        trash = 0;
+        Toasts.Show("Trash emptied.", ToastKind.Success);
+    }
+
+    public void Dispose() => Tags.Changed -= OnTags;
+}

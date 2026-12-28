@@ -1,4 +1,5 @@
 import { newDrawId } from './draw-block.js';
+import { withPersonHints } from './people-label.js';
 import { Extension } from '@tiptap/core';
 import Suggestion from '@tiptap/suggestion';
 import { PluginKey, TextSelection } from '@tiptap/pm/state';
@@ -206,6 +207,15 @@ export function listPopup(renderItem, emptyText, host) {
   };
 }
 
+// A scheme, "www.", a host.tld or an IP address at the start of a path.
+const ADDRESS = /https?:|:\/\/|www\.|[a-z0-9-]\.[a-z]{2,}(:\d+)?(\/|$)|(\d{1,3}\.){3}\d{1,3}(:\d+)?(\/|$)/i;
+/// True when the "/" at `from` continues a web address (pasted or being typed), so it is text, not a command.
+function inAddress(state, from) {
+  const $from = state.doc.resolve(from);
+  const word = /\S*$/.exec($from.parent.textBetween(0, $from.parentOffset, null, ' '))[0];
+  return ADDRESS.test(word);
+}
+
 export const SlashMenu = Extension.create({
   name: 'slashMenu',
   addOptions() { return { host: null }; },
@@ -216,10 +226,7 @@ export const SlashMenu = Extension.create({
       pluginKey: new PluginKey('slash'),
       char: '/',
       allowedPrefixes: null,
-      allow: ({ state, range }) => {
-        const $from = state.doc.resolve(range.from);
-        return $from.parent.type.name !== 'codeBlock';
-      },
+      allow: ({ state, range }) => state.doc.resolve(range.from).parent.type.name !== 'codeBlock' && !inAddress(state, range.from),
       // Keep category metadata during search; the picker searches across every category.
       items: ({ query }) => filterSlash(cmds, query),
       command: ({ editor, range, props }) => props.run({ editor, range }),
@@ -238,16 +245,16 @@ export function mentionSuggestion(host) {
     allowSpaces: true,
     // Two spaces in a row = the user moved on: no popup at all (not even "No one named …").
     allow: ({ state, range }) => !/\s{2,}/.test(state.doc.textBetween(range.from, range.to, ' ')),
-    items: async ({ query }) => (query.trim().length < 2 || /\s{2,}/.test(query) ? [] : await host.searchPeople(query.trim())),
+    items: async ({ query }) => (query.trim().length < 2 || /\s{2,}/.test(query) ? [] : withPersonHints(await host.searchPeople(query.trim()))),
     command: ({ editor, range, props }) => {
       editor.chain().focus().insertContentAt(range, [
         { type: 'mention', attrs: { id: props.id, label: props.name } }, { type: 'text', text: ' ' },
       ]).run();
       host.mentioned(props);
     },
-    // Second line: department (never the NIK — office rule). People who can't open the page are
+    // Second line: department · site, plus the email for twin names (never the NIK or position — office rule). People who can't open the page are
     // marked; picking one asks whether to share the page with them (host.mentioned).
-    render: () => listPopup(p => `<span class="nt-av" style="background:${host.avatarColor(p.nik || p.id)}">${esc(host.initials(p.name))}</span><div><div class="nm">${esc(p.name)}</div><div class="ds">${esc(p.department || '')}</div></div>${p.hasAccess === false ? '<span class="nt-noacc">No access</span>' : ''}`,
+    render: () => listPopup(p => `<span class="nt-av" style="background:${host.avatarColor(p.id)}">${esc(host.initials(p.name))}</span><div><div class="nm">${esc(p.name)}</div><div class="ds">${esc(p.hint || p.department || '')}</div></div>${p.hasAccess === false ? '<span class="nt-noacc">No access</span>' : ''}`,
       q => (q.trim().length < 2 ? 'Type at least 2 letters of a name' : `No one named “${esc(q.trim())}”`), host),
   };
 }

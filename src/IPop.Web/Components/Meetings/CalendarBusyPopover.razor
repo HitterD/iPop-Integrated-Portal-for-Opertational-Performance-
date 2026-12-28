@@ -17,7 +17,7 @@
 <div class="cal-pop-backdrop" @onclick="OnClose"></div>
 <div class="cal-pop cal-bp" role="dialog" aria-label="@Name" style="@($"left:min({Px(X)}, calc(100vw - 316px));top:max(8px, min({Px(Y)}, calc(100vh - 260px)))")" @onkeydown="KeyAsync">
     <div class="cal-bp-h">
-        <PersonAvatar Nik="@i.OwnerNik" Name="@Name" Size="40" Decorative="true" />
+        <PersonAvatar UserId="@i.OwnerId" Name="@Name" Size="40" Decorative="true" />
         <span><b>@Name</b><span>@(Department is { Length: > 0 } d ? $"{d} · {share}" : share)</span></span>
         <button type="button" class="cal-bp-x" title="Close" aria-label="Close" @onclick="OnClose"><i data-lucide="x"></i></button>
     </div>
@@ -37,7 +37,7 @@
     }
     <div class="cal-bp-row">
         <button type="button" class="cal-bp-btn gray cal-bp-find" @onclick="OnFindTime"><i data-lucide="calendar-clock"></i>Find another time</button>
-        <a class="cal-bp-btn tinted cal-bp-chat" href="@PLinks.Chat(i.OwnerNik ?? "")"><i data-lucide="message-circle"></i>Chat</a>
+        <a class="cal-bp-btn tinted cal-bp-chat" href="@(i.OwnerId is { } owner ? PLinks.Chat(owner) : "/chat")"><i data-lucide="message-circle"></i>Chat</a>
     </div>
 </div>
 

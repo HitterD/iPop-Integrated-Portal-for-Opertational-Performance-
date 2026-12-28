@@ -5,12 +5,12 @@ namespace IPop.Web.Components.Meetings;
 
 /// Meeting scheduling v3 §1: one colour, icon and label per meeting kind, used by the badge, the detail header,
 /// Calendar chips and the legend. Room kind = the room's own roast colour (r-{key}); voice = indigo; in person = teal;
-/// no kind = a plain event (blue).
+/// event (explicit "event" kind, a plain event with people) and no kind = a plain event (blue).
 public static class MeetingKinds
 {
-    public const string Voice = "voice", Room = "room", InPerson = "inperson";
+    public const string Voice = "voice", Room = "room", InPerson = "inperson", Event = "event";
 
-    public static bool IsKnown(string? kind) => kind is Voice or Room or InPerson;
+    public static bool IsKnown(string? kind) => kind is Voice or Room or InPerson or Event;
 
     /// Who holds a clashing date: "Booked by “title”", or "Already booked" when the title is hidden from the viewer
     /// (the server sends the placeholder "Booked").
@@ -19,7 +19,7 @@ public static class MeetingKinds
 
     /// Room name for a hall key ("kapal-api" → "Kapal Api"), null for an unknown key.
     public static string? RoomName(string? roomKey) =>
-        roomKey is null ? null : HallBooking.Rooms.FirstOrDefault(r => r.Key == roomKey).Name;
+        HallBooking.NameOf(roomKey);
 
     /// Colour class: r-{key} for a known room (an unknown room falls back to the voice colour rather than failing),
     /// k-voice, k-person, or k-event for a plain event.
@@ -40,16 +40,16 @@ public static class MeetingKinds
         _ => "calendar",
     };
 
-    /// Badge label: the room name, "Voice call", "In person" ("Event" for no kind).
+    /// Badge label: the room name, "Group call" (the voice kind; stored value stays "voice"), "In person" ("Event" for no kind).
     public static string Label(string? kind, string? roomKey, string? roomName = null) => kind switch
     {
         Room => roomName ?? RoomName(roomKey) ?? "Meeting room",
-        Voice => "Voice call",
+        Voice => "Group call",
         InPerson => "In person",
         _ => "Event",
     };
 
-    /// Detail header caption: "Meeting room · Kalosi", "Voice call", "In person".
+    /// Detail header caption: "Meeting room · Kalosi", "Group call", "In person".
     public static string Caption(string? kind, string? roomKey) => kind switch
     {
         Room => RoomName(roomKey) is { } n ? $"Meeting room · {n}" : "Meeting room",

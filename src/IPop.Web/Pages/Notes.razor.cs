@@ -23,7 +23,7 @@ public partial class Notes
     [Parameter] public Guid? Id { get; set; }
     [SupplyParameterFromQuery(Name = "b")] public string? BlockId { get; set; }
 
-    internal const string EditorModulePath = "./js/notes/notes-editor.js?v=20261120-c1";
+    internal const string EditorModulePath = "./js/notes/notes-editor.js?v=20261222-a2";
     private const string EditorModule = EditorModulePath;
 
     private enum View { Home, Page, New, Trash }
@@ -75,7 +75,7 @@ public partial class Notes
     private Guid? GuideId => sidebar?.Pages.FirstOrDefault(p => p.IsGuide && p.IsMine)?.Id;
     private string FontClass => note?.Font is "serif" or "mono" ? $"f-{note.Font}" : "";
 
-    public record PresenceUser(string Name, string? Nik, string Color);
+    public record PresenceUser(string Name, string? Id, string Color) { public Guid? UserId => Guid.TryParse(Id, out var g) ? g : null; }
 
     // ── Lifecycle ────────────────────────────────────────────────────────────
 
@@ -293,7 +293,7 @@ public partial class Notes
             apiBase = Http.BaseAddress?.ToString() ?? "",
             pageId = p.Id,
             access = CanWriteNotes ? p.Access : "view",
-            user = new { name = me?.Name ?? "Me", nik = me?.Nik ?? "", color = AvatarPalette.For(me?.Nik) },
+            user = new { name = me?.Name ?? "Me", id = me?.UserId?.ToString() ?? "", color = AvatarPalette.For(me?.UserId) },
             accent = p.Accent,
             pages = (sidebar?.Pages ?? []).Select(x => new { id = x.Id, title = DisplayTitle(x.Title), emoji = x.Emoji ?? "📄" }),
             dotnet = selfRef,
@@ -409,7 +409,7 @@ public partial class Notes
     [JSInvokable]
     public void OnPresence(List<PresenceUser> users)
     {
-        presence = users.GroupBy(u => u.Nik ?? u.Name).Select(g => g.First()).ToList();
+        presence = users.GroupBy(u => u.Id ?? u.Name).Select(g => g.First()).ToList();
         StateHasChanged();
     }
 
@@ -440,37 +440,6 @@ public partial class Notes
 
     /// The Lock button on a whiteboard page is the page lock (people keep viewing, commenting and voting).
     [JSInvokable] public Task OnBoardLockToggle() => ToggleLockAsync();
-
-    /// The server refused this page's edits for good (share removed, page deleted, or an update it will never accept).
-    /// The editor is already read-only; say why, and whether recent typing was lost, instead of a silent endless "Offline".
-    [JSInvokable]
-    public void OnRefused(string reason, bool unsaved)
-    {
-        if (pop is Pop.Style or Pop.Emoji or Pop.Template or Pop.Repeat) pop = Pop.None;
-        if (reason == "locked" && note is not null)
-        {
-            saveState = "locked";
-            note = note with { LockedAt = note.LockedAt ?? DateTime.UtcNow };
-        }
-        else if (reason == "forbidden" && note is not null)
-        {
-            saveState = "saved";
-            note = note with { Access = "view" };
-        }
-        else if (reason == "not_found" && note is not null)
-        {
-            pageError = "not_found";
-        }
-        var why = reason switch
-        {
-            "not_found" => "You no longer have access to this page",
-            "invalid_update" => "That change is too large to save — try pasting it in smaller parts",
-            "locked" => "This page was locked, so your last change wasn't saved",
-            _ => "You no longer have edit access to this page",
-        };
-        Toasts.Show(unsaved ? $"{why}. Your last changes were not saved — copy them before leaving." : why + ".", ToastKind.Error);
-        StateHasChanged();
-    }
 
     /// The owner changed this person's share level while the page was open (NotesEndpoints sends "noteAccessChanged"). The page
     /// used to keep the old level until a reload: an editor turned viewer kept typing into edits the server refused, a viewer
@@ -765,11 +734,11 @@ public partial class Notes
     // ── Formatting helpers ───────────────────────────────────────────────────
 
     private static string DisplayTitle(string? t) => string.IsNullOrWhiteSpace(t) ? "Untitled" : t;
-    /// Versions list contributors by name only; match them to a NIK from people already on screen.
-    private string? ContributorNik(string name) =>
-        presence.FirstOrDefault(u => u.Name == name)?.Nik
-        ?? (shares is { } sh ? (sh.OwnerName == name ? sh.OwnerNik : sh.Shares.FirstOrDefault(s => s.UserName == name)?.UserNik) : null)
-        ?? (Auth.Me?.Name == name ? Auth.Me?.Nik : null);
+    /// Versions list contributors by name only; match them to a user id from people already on screen.
+    private Guid? ContributorUserId(string name) =>
+        presence.FirstOrDefault(u => u.Name == name)?.UserId
+        ?? (shares is { } sh ? (sh.OwnerName == name ? sh.OwnerId : sh.Shares.FirstOrDefault(s => s.UserName == name)?.UserId) : null)
+        ?? (Auth.Me?.Name == name ? Auth.Me?.UserId : null);
     private static string FirstName(string? name) => IPop.Application.PersonName.Short(name);
     private static string LevelLabel(string level) => level switch { "edit" => "Can edit", "comment" => "Can comment", _ => "Can view" };
 

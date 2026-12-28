@@ -23,12 +23,13 @@ function el(id) {
     id, hidden: false, disabled: false, textContent: '', value: '', innerHTML: '', offsetWidth: 0,
     classList: { set: new Set(), add(c) { this.set.add(c); }, remove(c) { this.set.delete(c); }, contains(c) { return this.set.has(c); },
       toggle(c, on) { if (on === undefined ? !this.set.has(c) : on) this.set.add(c); else this.set.delete(c); } },
-    focus() {}, select() {},
+    attrs: {}, setAttribute(k, v) { this.attrs[k] = String(v); }, addEventListener() {},
+    focus() { this.focused = true; }, select() {},
   };
 }
 
 function window_() {
-  const ids = ['nik', 'pw', 'server', 'auto', 'err', 'go', 'browser', 'again', 'hint', 'adv', 'f', 'pasteLink', 'paste', 'pcode', 'pgo', 'perr'];
+  const ids = ['nik', 'pw', 'server', 'auto', 'err', 'go', 'browser', 'again', 'hint', 'adv', 'f', 'pasteLink', 'paste', 'pcode', 'pgo', 'perr', 'chk', 'eye', 'capsIc', 'back'];
   const els = Object.fromEntries(ids.map(i => [i, el(i)]));
   els.again.hidden = true; els.pasteLink.hidden = true;
   els.hint.textContent = 'default hint';
@@ -37,7 +38,7 @@ function window_() {
   const handlers = {}, posted = [], timers = [];
   const ctx = {
     document: { querySelector: s => extra[s] || els[s.replace(/^#/, '')], body },
-    ICON: { min: '', x: '' },
+    ICON: { min: '', x: '' }, IC: n => n,
     app: { post: m => posted.push(m), on: (t, f) => { handlers[t] = f; }, ready() {} },
     setTimeout: (f, ms) => { timers.push({ f, ms }); return timers.length; }, clearTimeout() {},
   };
@@ -86,6 +87,30 @@ test('Decline in the browser returns the window to normal with a note', () => {
   assert.equal(w.els.browser.textContent, 'Sign in with browser');
   assert.equal(w.els.pasteLink.hidden, true);
   assert.match(w.els.hint.textContent, /cancelled in the browser/);
+});
+
+test('Use employee ID instead stops the browser wait and returns to the NIK form (v5)', () => {
+  const w = window_();
+  w.els.browser.onclick();
+  assert.equal(w.body.classList.contains('wait'), true);
+  w.els.back.onclick();
+  assert.deepEqual({ ...w.posted.at(-1) }, { type: 'cancelBrowser' });
+  assert.equal(w.els.browser.disabled, false);
+  assert.equal(w.body.classList.contains('wait'), false);
+  assert.equal(w.els.pasteLink.hidden, true);
+  assert.equal(w.els.nik.focused, true);
+});
+
+test('Start with Windows is a real switch and the password has show / hide (v5)', () => {
+  const w = window_();
+  w.els.auto.classList.add('on');
+  w.els.chk.onkeydown({ key: ' ', preventDefault() {} });
+  assert.equal(w.els.auto.classList.contains('on'), false);
+  assert.equal(w.els.chk.attrs['aria-checked'], 'false');
+  w.els.pw.type = 'password';
+  w.els.eye.onclick();
+  assert.equal(w.els.pw.type, 'text');
+  assert.equal(w.els.eye.attrs['aria-label'], 'Hide password');
 });
 
 test('the sign-in window has the paste field and no Connect-card wording', () => {

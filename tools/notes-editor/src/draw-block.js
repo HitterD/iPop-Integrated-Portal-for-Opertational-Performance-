@@ -72,7 +72,7 @@ export async function mountScene(container, { ydoc, id, readOnly, mode = 'block'
     ? mod.mountDraw(container, { Y, doc: ydoc, id, readOnly, theme: isDark() ? 'dark' : 'light', mode, onLinkOpen, onFullscreen, toast, library,
         upload: files?.upload, loadFile: files?.load, openFile: files?.open, awareness, boardKey: String(id),
         templates: templates || extras?.drawTemplates, prefs: prefs || extras?.drawPrefs, taskCreate: taskCreate || extras?.drawTaskCreate, lastProject: lastProject || extras?.drawLastProjectName,
-        comments, tasks, pages, title, taskSearch, voteMap: ydoc.getMap(`wbvote:${id}`), me: { id: awareness?.getLocalState()?.user?.nik },
+        comments, tasks, pages, title, taskSearch, voteMap: ydoc.getMap(`wbvote:${id}`), me: { id: awareness?.getLocalState()?.user?.id },
         emojiData: extras?.drawEmojiData, stickers: extras?.drawStickers, linkPreview: extras?.drawLinkPreview, loadPreviewImage: extras?.drawPreviewImage,
         boardLock: mode === 'board' && id === 'board' ? extras?.drawBoardLock : null,
         people: extras?.drawPeople, history: extras?.drawHistory ? { list: () => extras.drawHistory.list(), scene: v => extras.drawHistory.scene(v, String(id)), restore: extras.drawHistory.restore } : null,

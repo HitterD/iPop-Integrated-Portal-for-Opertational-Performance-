@@ -16,6 +16,9 @@ public partial class TicketNew
 {
     [CascadingParameter] public MainLayout? Layout { get; set; }
     [SupplyParameterFromQuery(Name = "from")] public Guid? From { get; set; }
+    /// Pre-fill from another page (Files "Contact ICT", BIGIS #55). Ignored when an unsent draft exists.
+    [SupplyParameterFromQuery(Name = "title")] public string? PrefillTitle { get; set; }
+    [SupplyParameterFromQuery(Name = "description")] public string? PrefillDescription { get; set; }
 
     [Inject] private AuthState Auth { get; set; } = default!;
     [Inject] private TicketApi Api { get; set; } = default!;
@@ -85,9 +88,11 @@ public partial class TicketNew
 
     private string ScheduleSummary => s.ScheduledDate is null ? "Pick a date and time"
         : s.ScheduledTime is null ? $"{TicketUi.ScheduleLabel(s.ScheduledDate, null)} · now pick a time"
-        : $"{TicketUi.ScheduleLabel(s.ScheduledDate, s.ScheduledTime)} · ICT confirms the slot in iDesk";
+        : $"{TicketUi.ScheduleLabel(s.ScheduledDate, s.ScheduledTime)} · requested time";
 
     private string Err(string key) => errKey == key ? "err" : "";
+    /// The submit bar repeats the field's message; a bare "At least 5 characters" needs its field named.
+    private string? BarError => errKey is "title" or "description" ? $"{char.ToUpperInvariant(errKey[0])}{errKey[1..]}: {errMsg}" : errMsg;
 
     // ── Lifecycle ────────────────────────────────────────────────────────
 
@@ -99,6 +104,7 @@ public partial class TicketNew
         await Auth.LoadMeAsync();
         if (Cache.Peek<Draft>(DraftKey) is { } saved) { s = saved; if (!s.IsBlank) saveState = "saved"; }
         if (From is { } from) await PrefillFromAsync(from);
+        else if (!string.IsNullOrWhiteSpace(PrefillTitle)) PrefillFromQuery();
         if (s.ScheduledDate is { } sd && DateOnly.TryParseExact(sd, "yyyy-MM-dd", out var d) && d >= Today) calMonth = new(d.Year, d.Month, 1);
         var list = Cache.Peek<TicketListDto>(Tickets.CacheKey);
         notRegistered = list?.NotRegistered == true;
@@ -141,6 +147,17 @@ public partial class TicketNew
         else if (s.Category is not null && !m.Categories.Contains(s.Category)) s.Category = m.DefaultCategory;
         if (!m.SupportsHardwareInstallation && s.Category == TicketUi.HardwareInstallation) s.Category = null;
         if (!Priorities.Contains(s.Priority)) s.Priority = Priorities.Contains("MEDIUM") ? "MEDIUM" : Priorities[0];
+    }
+
+    private void PrefillFromQuery()
+    {
+        if (!s.IsBlank)
+        {
+            Toasts.Show("Your unsent ticket draft was kept. The details are on your clipboard.", ToastKind.Info);
+            return;
+        }
+        // A pre-fill only: nothing is saved as a draft until the user edits the form.
+        s = new Draft { Title = PrefillTitle!.Trim(), Description = (PrefillDescription ?? "").Trim() };
     }
 
     private async Task PrefillFromAsync(Guid id)
@@ -445,7 +462,7 @@ public partial class TicketNew
     private async Task Scroll()
     {
         StateHasChanged();
-        try { await JS.InvokeVoidAsync("ipopTickets.scrollTop", "#tk-form"); } catch (JSException) { } catch (InvalidOperationException) { }
+        try { await JS.InvokeVoidAsync("ipopTickets.scrollTop", "#tk-form-scroll"); } catch (JSException) { } catch (InvalidOperationException) { }
     }
 
     private async Task Shake(string sel)

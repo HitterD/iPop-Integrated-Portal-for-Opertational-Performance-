@@ -20,7 +20,10 @@ public static class AccessTokenGuard
         var user = await db.Users.AsNoTracking().Where(u => u.Id == userId)
             .Select(u => new { u.IsActive, u.LockedUntil, u.MustChangePassword })
             .FirstOrDefaultAsync(ct);
-        if (user is null || !user.IsActive || user.LockedUntil > now) return AccessCheck.Rejected;
+        // Only an admin lock ends live sessions. The 15-minute lock after wrong passwords guards the password
+        // prompt; the devices already signed in proved the password, and rejecting them signed people out
+        // whenever someone (or an app with an old saved password) mistyped five times.
+        if (user is null || !user.IsActive || IsAdminLock(user.LockedUntil, now)) return AccessCheck.Rejected;
 
         // Tokens minted before families existed carry no claim; they age out within 15 minutes.
         if (family is { } f && !await db.AuthSessions.AnyAsync(
@@ -29,6 +32,13 @@ public static class AccessTokenGuard
 
         return user.MustChangePassword ? AccessCheck.MustChangePassword : AccessCheck.Ok;
     }
+
+    /// Admin lock = far-future LockedUntil (AdminEndpoints /lock); the wrong-password lock lasts minutes.
+    public static bool IsAdminLock(DateTime? lockedUntil, DateTime now) => lockedUntil > now.AddDays(1);
+
+    /// Same rule for ticket-based reads (file/media/recording tickets) that run without the JWT: an active account
+    /// that is not admin-locked. The wrong-password lock only guards the password prompt.
+    public static bool AccountUsable(bool isActive, DateTime? lockedUntil, DateTime now) => isActive && !IsAdminLock(lockedUntil, now);
 
     /// While a password change is pending only the auth endpoints answer; everything else
     /// (APIs and hubs) is refused, so the /set-password redirect is not just a client nicety.

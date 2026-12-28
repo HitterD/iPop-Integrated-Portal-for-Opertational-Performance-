@@ -136,6 +136,6 @@ public class NoteBoardThumbnailTests
         Assert.NotNull(b.ThumbnailAt);
         Assert.Null(b.Excerpt);
         Assert.Equal("First lines of the page", list.Single(p => p.Id == page).Excerpt);
-        Assert.Equal(a.Nik, list.Single(p => p.Id == page).OwnerNik);
+        Assert.Equal(a.Id, list.Single(p => p.Id == page).OwnerId);
     }
 }

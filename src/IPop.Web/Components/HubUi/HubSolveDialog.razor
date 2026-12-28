@@ -1,0 +1,84 @@
+@* Mark as solved: the points everyone will get, who agrees so far, "I agree", and tasks in Projects for action items
+   that don't have one yet. Undo stays in the toast for a moment. *@
+@{
+    var t = S.Topic!;
+    var agreed = t.Resolution.Agreed;
+    var withMe = agreed.Count + (agree && agreed.All(a => a.Id != S.Me) ? 1 : 0);
+    var notYet = t.People.Where(p => agreed.All(a => a.Id != p.Id) && p.Id != S.Me).Select(p => HubText.First(p.Name)).ToList();
+    var needTask = t.Resolution.Points.Count(p => p.Kind == HubPointKinds.Action && p.TaskId is null);
+}
+<HubDialog Title="Mark as solved?" OnClose="S.CloseDialog">
+    <ChildContent>
+        <p class="hb-lead">Everyone in the topic gets this resolution. Anyone can reopen it later with a reason.</p>
+        <div class="hb-sumlist">
+            @foreach (var p in t.Resolution.Points)
+            {
+                var tag = HubPointRow.Tag(p.Kind);
+                <div><span class="hb-tag @tag.Css">@tag.Label</span><span>@HubMentions.Plain(p.Text)@if (p.Pic is not null || p.DueDate is not null) {<span class="hb-muted"> · @string.Join(", ", new[] { p.Pic is null ? null : HubText.First(p.Pic.Name), p.DueDate is { } d ? HubText.Day(d) : null }.Where(x => x is not null))</span>}</span></div>
+            }
+        </div>
+        <div class="hb-check between"><span class="hb-flexc">@if (agreed.Count > 0) {<HubStack People="agreed" Size="22" />}<span>@withMe of @t.People.Count agree@(agree ? ", including you" : "")</span></span>
+            @if (notYet.Count > 0) { <span class="hb-sub">Not yet: @string.Join(", ", notYet)</span> }</div>
+        <label class="hb-check"><input type="checkbox" class="hb-cbx" @bind="agree" />I agree with this resolution</label>
+        @if (needTask > 0)
+        {
+            <label class="hb-check"><input type="checkbox" class="hb-cbx" @bind="tasks" />Create tasks in Projects for @HubText.Plural(needTask, "action item", "action items") without one</label>
+            @if (tasks)
+            {
+                <div class="hb-indent">
+                    <div class="hb-info warn tight"><i data-lucide="eye"></i><span>Everyone in the project will see the action items’ text. The topic’s title and replies stay private.</span></div>
+                    @if (projects is null) { <span class="hb-sub">Loading your projects…</span> }
+                    else if (projects.Count == 0) { <span class="hb-sub">You aren’t in a project you can add tasks to.</span> }
+                    else
+                    {
+                        <select class="hb-field sm" @bind="projectId" aria-label="Project">
+                            @foreach (var pr in projects) { <option value="@pr.Id">@pr.Name</option> }
+                        </select>
+                    }
+                </div>
+            }
+        }
+    </ChildContent>
+    <Footer>
+        <span class="hb-note"><i data-lucide="bell" class="s14"></i>@HubText.Plural(t.People.Count - 1, "person", "people") will be notified</span>
+        <span class="hb-sp"></span>
+        <button type="button" class="hb-btn ghost" @onclick="S.CloseDialog">Cancel</button>
+        <button type="button" class="hb-btn ok @(busy ? "busy" : "")" @onclick="SolveAsync"><i data-lucide="circle-check"></i>Mark as solved</button>
+    </Footer>
+</HubDialog>
+
+@code {
+    private bool agree = true, tasks, busy;
+    private List<HubProjectOptionDto>? projects;
+    private Guid projectId;
+
+    protected override async Task OnInitializedAsync()
+    {
+        projects = (await S.Api.ProjectsAsync()).Value ?? [];
+        string? last = null;
+        try { last = await S.JS.InvokeAsync<string?>("localStorage.getItem", "hub.taskProject"); } catch { }
+        projectId = projects.FirstOrDefault(p => p.Id.ToString() == last)?.Id ?? projects.FirstOrDefault()?.Id ?? Guid.Empty;
+    }
+
+    private async Task SolveAsync()
+    {
+        busy = true;
+        var id = S.Topic!.Id;
+        Guid? pid = tasks && projectId != Guid.Empty ? projectId : null;
+        var ok = await S.RunAsync(() => S.Api.SolveAsync(id, new HubSolveRequest(agree, pid)));
+        busy = false;
+        if (!ok) return;
+        S.Dialog = null;
+        S.FlashPost = S.Topic!.Posts.LastOrDefault()?.Id;
+        S.Toasts.ShowUndo("Marked as solved. Everyone was notified.", async () =>
+        {
+            var back = await S.Api.UndoSolveAsync(id);
+            if (!back.Ok) { S.Toasts.Show(back.Message ?? "Couldn't undo.", ToastKind.Error); return; }
+            if (S.Topic?.Id == id) S.Topic = back.Value;
+            S.Notify();
+            await S.ReloadListAsync();
+        }, "Undo", 6000);
+        S.Notify();
+        await S.ReloadListAsync();
+    }
+}

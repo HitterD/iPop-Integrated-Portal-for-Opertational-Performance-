@@ -1,0 +1,24 @@
+@* "Discard changes?" before an edit with unsaved text is left. Keep editing has the focus; Escape is the page's. *@
+<div class="backdrop on" @onclick="OnKeep" @onclick:stopPropagation></div>
+<div class="confirm-center" @onclick="OnKeep" @onclick:stopPropagation>
+    <div class="confirm-card ask-card" role="alertdialog" aria-modal="true" aria-labelledby="discard-edit-title" @onclick:stopPropagation>
+        <span tabindex="0" @onfocus="() => discard.FocusAsync()"></span>
+        <h3 class="confirm-title" id="discard-edit-title">Discard changes?</h3>
+        <div class="confirm-actions">
+            <button type="button" class="comp-btn confirm-cancel" @ref="keep" @onclick="OnKeep">Keep editing</button>
+            <button type="button" class="cm-btn primary confirm-submit ask-yes" @ref="discard" @onclick="OnDiscard">Discard</button>
+        </div>
+        <span tabindex="0" @onfocus="() => keep.FocusAsync()"></span>
+    </div>
+</div>
+
+@code {
+    [Parameter] public EventCallback OnKeep { get; set; }
+    [Parameter] public EventCallback OnDiscard { get; set; }
+    private ElementReference keep, discard;
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (firstRender) await keep.FocusAsync();
+    }
+}

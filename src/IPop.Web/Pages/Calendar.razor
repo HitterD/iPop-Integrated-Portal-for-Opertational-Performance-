@@ -17,13 +17,15 @@
    opens its source module; own events and meetings open the event drawer. *@
 
 <PageTitle>Calendar — IPop</PageTitle>
+@if (EventTypeStyles is { Length: > 0 } ets) { <style>@ets</style> }
 
 @inject PhoneState Phone
 @using IPop.Web.Components.Phone.Calendar
+@using IPop.Web.Components.Calendar
 @if (Phone.IsPhone && !phoneGrid)
 {
     <PhoneScreen Title="Calendar" Class="m-calendar-screen">
-        <Trailing><button type="button" class="m-calendar-icon" aria-label="Today" @onclick="GoToday"><i data-lucide="calendar-check"></i></button><button type="button" class="m-calendar-icon" aria-label="Calendar options" @onclick="() => phoneOptions = true"><i data-lucide="more-horizontal"></i></button></Trailing>
+        <Trailing>@if (anchor.Date != DateTime.Today) { <button type="button" class="m-calendar-today" aria-label="Back to today" @onclick="GoToday">Today</button> }<button type="button" class="m-calendar-icon" aria-label="Calendar options" @onclick="() => phoneOptions = true"><i data-lucide="more-horizontal"></i></button></Trailing>
         <ChildContent>
             @if (PersonMode && person is not null)
             {
@@ -31,11 +33,25 @@
             }
             @if (managing is not null) { <p class="m-calendar-notice">Managing @managing.Name's calendar<button type="button" @onclick="() => ManageAsync(null)">My calendar</button></p> }
             @if (loadError) { <div class="m-calendar-notice" role="alert">Could not load the calendar.<button type="button" @onclick="LoadAsync">Retry</button></div> }
-            <WeekStripAgenda Anchor="anchor" Items="@Visible.Concat(OverlayItems).ToList()" Loading="loadingFeed" OnDay="PhonePickDay" OnWeek="PhoneShiftWeek" OnOpen="item => OpenItemAsync(item)" />
-            @if (UpcomingPending.Count > 0 && !PersonMode) { <h2 class="m-calendar-date">Awaiting your reply</h2>@foreach (var invite in UpcomingPending) { <button type="button" class="m-calendar-pending" @onclick="() => OpenItemAsync(invite)">@invite.Title<small>@When(invite)</small></button> } }
+            <WeekStripAgenda Anchor="anchor" Items="@Visible.Concat(OverlayItems).ToList()" Loading="loadingFeed" WeekStartsSunday="display.WeekStartsSunday" CanCreate="CanCreate && !PersonMode"
+                             OnDay="PhonePickDay" OnWeek="PhoneShiftWeek" OnOpen="item => OpenItemAsync(item)" OnTitle="() => monthPicker = true" OnNew="() => OpenCreate(DefaultStart())">
+                <Banner>
+                    @if (UpcomingPending.Count > 0 && !PersonMode)
+                    {
+                        <button type="button" class="m-calendar-invites" @onclick="() => phoneInvites = true"><i data-lucide="mail"></i><span><b>@UpcomingPending.Count @(UpcomingPending.Count == 1 ? "invitation" : "invitations")</b><small>@string.Join(" · ", UpcomingPending.Take(2).Select(i => i.Title))</small></span><em>Review</em></button>
+                    }
+                </Banner>
+            </WeekStripAgenda>
         </ChildContent>
     </PhoneScreen>
     <Fab Icon="plus" Label="New event" Visible="CanCreate" OnClick="() => OpenCreate(DefaultStart())" />
+    <BottomSheet Open="monthPicker" OpenChanged="v => monthPicker = v" Title="Go to date">
+        <MonthPickerSheet Month="miniMonth" Anchor="anchor" WeekStartsSunday="display.WeekStartsSunday" HasItems="d => MiniDots(d) > 0"
+                          OnMonth="async dir => await MiniShiftAsync(dir)" OnToday="async () => { monthPicker = false; await GoToday(); }" OnPick="async d => { monthPicker = false; await PhonePickDay(d); }" />
+    </BottomSheet>
+    <BottomSheet Open="phoneInvites" OpenChanged="v => phoneInvites = v" Title="Awaiting your reply">
+        @foreach (var invite in UpcomingPending) { <button type="button" class="m-calendar-pending" @onclick="() => { phoneInvites = false; return OpenItemAsync(invite); }">@invite.Title<small>@When(invite)</small></button> }
+    </BottomSheet>
     <BottomSheet Open="phoneOptions" OpenChanged="v => phoneOptions = v" Title="Calendar options" Size="SheetSize.Tall">
         <div class="m-calendar-options">
             <button type="button" @onclick="GoToday">Today</button>
@@ -43,7 +59,7 @@
             <button type="button" @onclick="() => { phoneOptions = false; OpenSettings(); }">Settings, sharing &amp; delegates</button>
             <button type="button" @onclick="() => { phoneOptions = false; phoneGrid = true; railOpen = true; }">Calendars &amp; all controls</button>
             <button type="button" @onclick="OpenColleaguesAsync">Add calendar</button>
-            @if (PersonMode && person is not null) { <button type="button" @onclick="() => MeetWithAsync(person.Nik, person.Name)">Find a time together</button> }
+            @if (PersonMode && person is not null) { <button type="button" @onclick="() => MeetWithAsync(person.Id, person.Name)">Find a time together</button> }
             @if (!PersonMode) { @foreach (var source in Sources) { <button type="button" role="switch" aria-checked="@(!hidden.Contains(source.Key) ? "true" : "false")" @onclick="() => ToggleSourceAsync(source.Key)">@source.Label</button> } }
         </div>
     </BottomSheet>
@@ -52,161 +68,7 @@ else
 {
     @if (Phone.IsPhone) { <div class="m-calendar-grid-back"><button type="button" @onclick="() => phoneGrid = false"><i data-lucide="chevron-left"></i>Week &amp; agenda</button></div> }
 <div class="cal-page">
-    @if (railOpen) { <OverlayHook OnClose="() => railOpen = false" /><div class="cal-rail-scrim" @onclick="() => railOpen = false"></div> }
-    <aside class="cal-rail @(railOpen ? "m-open" : "")">
-        @* Phone only (mobile/calendar.css): one row with New event + this; the rest opens as a sheet. *@
-        <div class="cal-m-bar">
-            <button class="cal-create" disabled="@(!CanCreate)" @onclick="() => OpenCreate(DefaultStart())"><i data-lucide="plus"></i> New event</button>
-            <button type="button" class="cal-btn cal-m-more" aria-expanded="@(railOpen ? "true" : "false")" @onclick="() => railOpen = !railOpen"><i data-lucide="layers"></i> Calendars</button>
-        </div>
-        <div class="cal-m-sheet-head"><strong>Calendars</strong><button type="button" class="cal-icon" aria-label="Close calendars" @onclick="() => railOpen = false"><i data-lucide="x"></i></button></div>
-        <div class="cal-rail-strip">
-        <button class="cal-create" disabled="@(!CanCreate)" title="@(CanCreate ? null : "You can view this calendar but not change it")" @onclick="() => OpenCreate(DefaultStart())"><i data-lucide="plus"></i> New event</button>
-
-        <div class="cal-mini" aria-label="Mini calendar">
-            <div class="cal-mini-head">
-                <span>@miniMonth.ToString("MMMM yyyy")</span>
-                <button class="cal-icon" title="Previous month" aria-label="Previous month" @onclick="() => miniMonth = miniMonth.AddMonths(-1)"><i data-lucide="chevron-left"></i></button>
-                <button class="cal-icon" title="Next month" aria-label="Next month" @onclick="() => miniMonth = miniMonth.AddMonths(1)"><i data-lucide="chevron-right"></i></button>
-            </div>
-            <div class="cal-mini-grid">
-                @foreach (var d in WeekdayShort) { <span class="cal-mini-dow">@d</span> }
-                @foreach (var day in MonthCells(miniMonth))
-                {
-                    var dd = day;
-                    <button class="cal-mini-day @(dd.Month != miniMonth.Month ? "out" : "") @(dd == DateTime.Today ? "today" : "") @(InRange(dd) ? "in-range" : "") @(dd == anchor ? "sel" : "")"
-                            @onclick="() => PickDate(dd)" aria-label="@dd.ToString("dddd d MMMM yyyy")">
-                        @dd.Day
-                        @if (HasItems(dd)) { <span class="cal-mini-dot"></span> }
-                    </button>
-                }
-            </div>
-        </div>
-
-        @if (!PersonMode)
-        {
-        <CalendarMeetingLegend />
-        <div class="cal-sources">
-            <div class="cal-rail-title">Show on my calendar</div>
-            @foreach (var s in Sources)
-            {
-                var src = s;
-                var on = !hidden.Contains(src.Key);
-                <label class="cal-source src-@src.Key">
-                    <input type="checkbox" checked="@on" @onchange="() => ToggleSourceAsync(src.Key)" />
-                    <span class="cal-check" aria-hidden="true">@if (on) { <i data-lucide="check"></i> }</span>
-                    <i data-lucide="@src.Icon" class="cal-source-icon"></i>
-                    <span class="cal-source-name">@src.Label</span>
-                    <span class="cal-source-count">@items.Count(i => i.Source == src.Key)</span>
-                </label>
-            }
-        </div>
-        }
-
-        @if (showIntro && !PersonMode)
-        {
-            <div class="cal-intro mi-rise" role="note">
-                <span class="cal-intro-ic"><i data-lucide="shield-check"></i></span>
-                <b>Your calendar now shows only busy times</b>
-                <p>To protect important schedules, people no longer see your event titles unless you share them.@if (introFollowers.Count > 0) { <text> <b>@introFollowers.Count @(introFollowers.Count == 1 ? "person follows" : "people follow")</b> your calendar.</text> }</p>
-                @if (introFollowers.Count > 0)
-                {
-                    <div class="cal-intro-faces">
-                        @foreach (var f in introFollowers.Take(5)) { <PersonAvatar Nik="@f.Nik" Name="@f.Name" Size="22" Decorative="true" /> }
-                        @if (introFollowers.Count > 5) { <span class="more">+@(introFollowers.Count - 5)</span> }
-                    </div>
-                }
-                <div class="cal-intro-actions">
-                    @if (introFollowers.Count > 0)
-                    {
-                        <button class="cal-btn primary" disabled="@introBusy" @onclick="IntroShareTitlesAsync">@(introBusy ? "Sharing…" : "Let them see titles")</button>
-                    }
-                    <button class="cal-btn" @onclick="IntroChooseAsync">Choose people…</button>
-                    <button class="cal-btn ghost" @onclick="DismissIntroAsync">Keep busy only</button>
-                </div>
-            </div>
-        }
-
-        @if (UpcomingPending.Count > 0 && !PersonMode)
-        {
-            <div class="cal-invites">
-                <div class="cal-rail-title">@(managing is null ? "Awaiting your reply" : $"Awaiting {managing.Name}'s reply")</div>
-                @foreach (var inv in UpcomingPending)
-                {
-                    var it = inv;
-                    <button class="cal-invite" @onclick="() => OpenItemAsync(it)">
-                        <span class="cal-invite-title">@it.Title</span>
-                        <span class="cal-invite-when">@When(it)</span>
-                    </button>
-                }
-            </div>
-        }
-        </div>
-
-        @* One "Calendars" list: me, calendars I manage, calendars I follow (mockup §1). *@
-        <div class="cal-others cal-list">
-            <div class="cal-rail-title cal-others-head">
-                <span>Calendars</span>
-                <button type="button" class="cal-icon sm" title="Layout" aria-label="Calendars options" aria-expanded="@(listMenu ? "true" : "false")" @onclick="() => listMenu = !listMenu"><i data-lucide="more-horizontal"></i></button>
-                @if (listMenu)
-                {
-                    <div class="cal-other-menu cal-list-menu" role="menu" aria-label="Calendars options">
-                        <div class="cal-menu-cap">Day view with other calendars</div>
-                        <button role="menuitemradio" aria-checked="@(!sideBySide ? "true" : "false")" class="@(!sideBySide ? "on" : "")" @onclick="() => SetSideBySideAsync(false)"><i data-lucide="layers"></i> Overlay @if (!sideBySide) { <i data-lucide="check" class="ck"></i> }</button>
-                        <button role="menuitemradio" aria-checked="@(sideBySide ? "true" : "false")" class="@(sideBySide ? "on" : "")" @onclick="() => SetSideBySideAsync(true)"><i data-lucide="columns-3"></i> Side by side @if (sideBySide) { <i data-lucide="check" class="ck"></i> }</button>
-                        <hr />
-                        <button role="menuitem" @onclick="() => { listMenu = false; OpenSettings(); }"><i data-lucide="settings"></i> Calendar settings</button>
-                    </div>
-                }
-            </div>
-            <button type="button" class="cal-list-row me @(managing is null && !PersonMode ? "cur" : "")" @onclick="() => ManageAsync(null)">
-                <span class="cal-check me" aria-hidden="true"><i data-lucide="check"></i></span>
-                <span class="cal-source-name">My calendar</span>
-            </button>
-            @foreach (var m in managed)
-            {
-                var mc = m;
-                <button type="button" class="cal-list-row @(managing?.Nik == mc.Nik ? "cur" : "")" aria-pressed="@(managing?.Nik == mc.Nik ? "true" : "false")" @onclick="() => ManageAsync(mc)">
-                    <PersonAvatar Nik="@mc.Nik" Name="@mc.Name" Size="20" Class="cal-other-av" Decorative="true" />
-                    <span class="cal-source-name">@mc.Name<small>@LevelLabel(mc.Level)</small></span>
-                    <span class="cal-pill">Manage</span>
-                </button>
-            }
-            @foreach (var o in others)
-            {
-                var oc = o;
-                <div class="cal-other oc-@oc.Color @(otherMenu == oc.Nik ? "menu-on" : "")" @key="oc.Nik">
-                    <div class="cal-other-row">
-                    <label class="cal-source">
-                        <input type="checkbox" aria-label="Show @oc.Name calendar" checked="@oc.IsVisible" @onchange="() => ToggleOtherAsync(oc)" />
-                        <span class="cal-check" aria-hidden="true">@if (oc.IsVisible) { <i data-lucide="check"></i> }</span>
-                        <span class="cal-source-name" title="@(oc.Department is null ? oc.Name : $"{oc.Name} · {oc.Department}")">@oc.Name<small>@AccessShort(oc.Access)</small></span>
-                    </label>
-                    <button class="cal-icon sm cal-other-more" title="Options" aria-label="Options for @oc.Name" aria-expanded="@(otherMenu == oc.Nik ? "true" : "false")" @onclick="() => otherMenu = otherMenu == oc.Nik ? null : oc.Nik"><i data-lucide="more-horizontal"></i></button>
-                    </div>
-                    @if (otherMenu == oc.Nik)
-                    {
-                        <div class="cal-other-menu" role="menu" aria-label="Calendar options for @oc.Name">
-                            <a role="menuitem" href="@PLinks.Calendar(oc.Nik)"><i data-lucide="calendar-search"></i> View calendar</a>
-                            <button role="menuitem" @onclick="() => MeetWithAsync(oc.Nik, oc.Name)"><i data-lucide="calendar-plus"></i> Invite to meeting</button>
-                            <a role="menuitem" href="@PLinks.Chat(oc.Nik)"><i data-lucide="message-circle"></i> Chat</a>
-                            <div class="cal-menu-cap">Colour</div>
-                            <div class="cal-swatches">
-                                @foreach (var c in OtherPalette)
-                                {
-                                    var cc = c;
-                                    <button class="cal-swatch oc-@cc @(oc.Color == cc ? "on" : "")" title="Colour" aria-label="Colour @cc" @onclick="() => SetOtherColorAsync(oc, cc)"></button>
-                                }
-                            </div>
-                            <button role="menuitem" class="danger" @onclick="() => RemoveOtherAsync(oc)"><i data-lucide="eye-off"></i> Stop following</button>
-                        </div>
-                    }
-                </div>
-            }
-            <button type="button" class="cal-btn cal-add-colleagues" @onclick="OpenColleaguesAsync"><i data-lucide="plus"></i> Add calendar</button>
-        </div>
-
-    </aside>
+    <CalendarRail Host="this" />
 
     <section class="cal-main">
         @if (PersonMode && person is not null)
@@ -214,19 +76,24 @@ else
             var pp = person;
             <div class="cal-who mi-rise" role="region" aria-label="@pp.Name's calendar">
                 <a class="cal-icon" href="/calendar" title="Back to my calendar" aria-label="Back to my calendar"><i data-lucide="arrow-left"></i></a>
-                <PersonAvatar Nik="@pp.Nik" Name="@pp.Name" Size="44" Class="cal-who-av" Viewable="true" />
+                <PersonAvatar UserId="@pp.Id" Name="@pp.Name" Size="44" Class="cal-who-av" Viewable="true" />
                 <div class="cal-who-t">
                     <b>@pp.Name</b>
                     <span>@(pp.Department ?? pp.Site ?? "")@(pp.Department is not null || pp.Site is not null ? " · " : "")<span class="cal-acc"><i data-lucide="@PersonAccessIcon"></i>@PersonPronounBusy</span></span>
-                    <small class="cal-who-free">@FreeLine(pp)</small>
+                    @if (pp.Leave is { } lv)
+                    {
+                        <small class="cal-who-free cal-who-leave" style="--b:@(CalendarEventTypeUi.IsColor(lv.Color) ? lv.Color : "#e8590c")"><i data-lucide="@lv.Icon" aria-hidden="true"></i>@FreeLine(pp)</small>
+                    }
+                    else { <small class="cal-who-free">@FreeLine(pp)</small> }
                 </div>
                 <span class="cal-who-sp"></span>
-                <a class="cal-btn" href="@PLinks.Chat(pp.Nik)"><i data-lucide="message-circle"></i><span>Chat</span></a>
-                <button class="cal-btn cal-follow @(pp.Following ? "on" : "") @(followPop ? "mi-pop" : "")" aria-pressed="@(pp.Following ? "true" : "false")" @onclick="FollowPersonAsync" @onanimationend="() => followPop = false">
+                <a class="cal-btn" href="@PLinks.Chat(pp.Id)"><i data-lucide="message-circle"></i><span>Chat</span></a>
+                <button class="cal-btn cal-follow @(pp.Following ? "on" : "") @(followPop ? "mi-pop" : "")" aria-pressed="@(pp.Following ? "true" : "false")" @onclick="FollowPersonAsync">
                     <i data-lucide="@(pp.Following ? "check" : "eye")"></i><span>@(pp.Following ? "Following" : "Follow")</span>
                 </button>
-                <button class="cal-btn primary" @onclick="() => MeetWithAsync(pp.Nik, pp.Name)"><i data-lucide="calendar-plus"></i><span>Invite to meeting</span></button>
+                <button class="cal-btn primary" @onclick="() => MeetWithAsync(pp.Id, pp.Name)"><i data-lucide="calendar-plus"></i><span>Invite to meeting</span></button>
             </div>
+            <div class="cal-who-legend" aria-label="Key"><span><i class="sw busy" aria-hidden="true"></i>Busy</span><span><i class="sw mine" aria-hidden="true"></i>You (faint)</span><span><i class="sw tentative" aria-hidden="true"></i>Tentative</span></div>
         }
         @if (managing is not null && !PersonMode)
         {
@@ -237,13 +104,12 @@ else
             </div>
         }
         <header class="cal-toolbar">
-            <button class="cal-btn" @onclick="GoToday">Today</button>
+            <button class="cal-btn cal-today" disabled="@TodayInRange" @onclick="GoToday">Today</button>
             <div class="cal-nav">
                 <button class="cal-icon" title="Previous" aria-label="Previous" @onclick="() => ShiftAsync(-1)"><i data-lucide="chevron-left"></i></button>
                 <button class="cal-icon" title="Next" aria-label="Next" @onclick="() => ShiftAsync(1)"><i data-lucide="chevron-right"></i></button>
             </div>
-            <h2 class="cal-range">@RangeLabel</h2>
-            @if (loadingFeed) { <i data-lucide="loader-circle" class="cal-spin"></i> }
+            <h2 class="cal-range">@RangeLabel@if (view == "week") { <small class="cal-wk" title="Week @CalendarLayout.WeekNumber(ViewRange().From.AddDays(3))">W@(CalendarLayout.WeekNumber(ViewRange().From.AddDays(3)))</small> }</h2>
             @if (PersonMode)
             {
                 <label class="cal-mine-toggle"><button type="button" role="switch" aria-checked="@(showMineBehind ? "true" : "false")" class="cs-switch sm @(showMineBehind ? "on" : "")" @onclick="() => showMineBehind = !showMineBehind" aria-label="Show my calendar too"></button> Show my calendar too</label>
@@ -256,7 +122,8 @@ else
                     <button role="tab" aria-selected="@(view == k ? "true" : "false")" class="cal-seg-item @(view == k ? "on" : "")" @onclick="() => SetViewAsync(k)">@label</button>
                 }
             </div>
-            <button class="cal-icon cal-gear" title="Calendar settings" aria-label="Calendar settings" @onclick="() => OpenSettings()"><i data-lucide="settings"></i></button>
+            <button class="cal-icon cal-gear" title="Calendar settings, sharing &amp; delegates" aria-label="Calendar settings" @onclick="() => OpenSettings()"><i data-lucide="settings"></i></button>
+            @if (loadingFeed) { <div class="cal-progress" role="progressbar" aria-label="Loading calendar"></div> }
         </header>
 
         @if (loadError)
@@ -264,168 +131,9 @@ else
             <div class="cal-error" role="alert"><i data-lucide="alert-triangle"></i> Could not load the calendar. <button class="cal-link" @onclick="LoadAsync">Retry</button></div>
         }
 
-        @if (view is "day" or "week")
-        {
-            var days = VisibleDays().ToList();
-            var cols = GridColumns(days);
-            <div class="cal-grid-wrap @(SideBySideActive ? "split" : "")" style="--cal-days:@cols.Count">
-                <div class="cal-grid-head">
-                    <div class="cal-gutter"></div>
-                    @foreach (var c in cols)
-                    {
-                        var dd = c.Day;
-                        if (c.Split)
-                        {
-                            <div class="cal-col-head person @(c.Person is null ? "me" : $"oc-{c.Person.Color}")">
-                                @if (c.Person is null) { <span class="cal-col-name">You</span> }
-                                else
-                                {
-                                    <PersonAvatar Nik="@c.Person.Nik" Name="@c.Person.Name" Size="22" Class="cal-other-av" Decorative="true" />
-                                    <span class="cal-col-name" title="@c.Person.Name">@c.Person.Name</span>
-                                }
-                            </div>
-                            continue;
-                        }
-                        <button class="cal-col-head @(dd == DateTime.Today ? "today" : "")" @onclick="() => PickDayView(dd)">
-                            <span class="cal-dow">@dd.ToString("ddd")</span><span class="cal-dnum">@dd.Day</span>
-                        </button>
-                    }
-                </div>
-                <div class="cal-allday">
-                    <div class="cal-gutter">all-day</div>
-                    @foreach (var c in cols)
-                    {
-                        var dd = c.Day; var col = c;
-                        <div class="cal-allday-cell" @ondblclick="() => OpenCreate(dd, allDay: true)">
-                            @foreach (var it in AllDayOn(dd, col))
-                            {
-                                var item = it;
-                                <button class="cal-chip src-@item.Source kind-@item.Kind @CalendarKinds.ItemClass(item) @OtherClass(item) @(item.Rsvp == "pending" ? "pending" : "") @JustSaved(item)" title="@Tooltip(item)" @onclick="e => OpenItemAsync(item, e)" @onclick:stopPropagation="true">
-                                    <i data-lucide="@IconFor(item)"></i><span>@item.Title</span>
-                                </button>
-                            }
-                        </div>
-                    }
-                </div>
-                <div class="cal-grid-scroll" id="cal-grid-scroll">
-                    <div class="cal-grid-body">
-                        <div class="cal-hours">
-                            @for (var h = 0; h < 24; h++) { <div class="cal-hour-label">@(h == 0 ? "" : $"{h:00}:00")</div> }
-                        </div>
-                        @foreach (var c in cols)
-                        {
-                            var dd = c.Day; var col = c;
-                            <div class="cal-day-col @(dd == DateTime.Today && !c.Split ? "today" : "") @(c.Person is { } cp ? $"oc-{cp.Color} person" : "")">
-                                @for (var h = 0; h < 24; h++)
-                                {
-                                    var hh = h;
-                                    if (col.Person is { } who)
-                                    {
-                                        <div class="cal-slot" @onclick="() => MeetWithAsync(who.Nik, who.Name, dd.AddHours(hh))" title="New meeting with @who.Name at @($"{hh:00}:00")"></div>
-                                        continue;
-                                    }
-                                    if (PersonMode && person is { } pw)
-                                    {
-                                        <div class="cal-slot invite" data-label="Meeting with @(pw.Name.Split(' ')[0]) · @($"{hh:00}:00")" @onclick="() => MeetWithAsync(pw.Nik, pw.Name, dd.AddHours(hh))" title="Invite @pw.Name at @($"{hh:00}:00")"></div>
-                                        continue;
-                                    }
-                                    <div class="cal-slot" @onclick="() => OpenCreate(dd.AddHours(hh))" title="New event at @($"{hh:00}:00")"></div>
-                                }
-                                @foreach (var p in LayoutDay(dd, col))
-                                {
-                                    if (p.Item is null)
-                                    {
-                                        <button class="cal-event cal-overflow" style="top:@Px(p.Top);height:@Px(p.Height);left:calc(@Pct(p.Col, p.Cols) + 2px);width:calc(@Pct(1, p.Cols) - 4px)"
-                                                title="Show all in Agenda" @onclick="() => ShowAgendaAsync(dd)" @onclick:stopPropagation="true">+@p.Hidden more</button>
-                                        continue;
-                                    }
-                                    var item = p.Item;
-                                    <button class="cal-event src-@item.Source kind-@item.Kind @CalendarKinds.ItemClass(item) @(SelectedItem(item) ? "sel" : "") @OtherClass(item) @(item.Rsvp == "pending" ? "pending" : "") @(item.Rsvp == "decline" ? "declined" : "") @JustSaved(item)"
-                                            style="top:@Px(p.Top);height:@Px(p.Height);left:calc(@Pct(p.Col, p.Cols) + 2px);width:calc(@Pct(1, p.Cols) - 4px)"
-                                            title="@Tooltip(item)" @onclick="e => OpenItemAsync(item, e)" @onclick:stopPropagation="true">
-                                        <span class="cal-event-title"><i data-lucide="@IconFor(item)"></i>@item.Title</span>
-                                        @if (p.Height >= 34 && CalendarKinds.RoomLine(item) is { } roomLine)
-                                        {
-                                            <span class="cal-event-room"><i aria-hidden="true"></i>@roomLine</span>
-                                            @if (p.Height >= 60) { <span class="cal-event-time">@TimeRange(item)</span> }
-                                        }
-                                        else if (p.Height >= 34) { <span class="cal-event-time">@TimeRange(item)@(item.OwnerNik is not null && !SideBySideActive ? $" · {item.Subtitle}" : "")</span> }
-                                    </button>
-                                }
-                                @if (dd == DateTime.Today)
-                                {
-                                    <div class="cal-now" style="top:@Px((DateTime.Now - DateTime.Today).TotalHours * HourPx)"><span></span></div>
-                                }
-                            </div>
-                        }
-                    </div>
-                </div>
-            </div>
-        }
-        else if (view == "month")
-        {
-            <div class="cal-month">
-                @foreach (var d in WeekdayShort) { <div class="cal-month-dow">@d</div> }
-                @foreach (var day in MonthCells(anchor))
-                {
-                    var dd = day;
-                    var dayItems = ItemsOn(dd, true).ToList();
-                    <div class="cal-month-cell @(dd.Month != anchor.Month ? "out" : "") @(dd == DateTime.Today ? "today" : "")" @ondblclick="() => OpenCreate(dd.AddHours(9))">
-                        <button class="cal-month-num" @onclick="() => PickDayView(dd)" aria-label="Open @dd.ToString("d MMMM")">@dd.Day</button>
-                        @foreach (var it in dayItems.Take(3))
-                        {
-                            var item = it;
-                            <button class="cal-chip src-@item.Source kind-@item.Kind @CalendarKinds.ItemClass(item) @OtherClass(item) @(item.Rsvp == "pending" ? "pending" : "") @JustSaved(item)" title="@Tooltip(item)" @onclick="e => OpenItemAsync(item, e)">
-                                @if (CalendarKinds.ItemIcon(item) is { } mi) { <i data-lucide="@mi"></i> }
-                                @if (!IsAllDayLike(item)) { <span class="cal-chip-time">@item.Start.ToString("HH:mm")</span> }
-                                <span>@item.Title</span>
-                            </button>
-                        }
-                        @if (dayItems.Count > 3)
-                        {
-                            <button class="cal-more" @onclick="() => PickDayView(dd)">+@(dayItems.Count - 3) more</button>
-                        }
-                    </div>
-                }
-            </div>
-        }
-        else
-        {
-            var groups = AgendaDays().ToList();
-            <div class="cal-agenda">
-                @if (groups.Count == 0 && !loadingFeed)
-                {
-                    <div class="cal-empty"><i data-lucide="calendar-check"></i><div>Nothing scheduled in the next 30 days.</div></div>
-                }
-                @foreach (var g in groups)
-                {
-                    <div class="cal-agenda-day">
-                        <div class="cal-agenda-date @(g.Day == DateTime.Today ? "today" : "")">
-                            <span class="cal-dnum">@g.Day.Day</span>
-                            <span><b>@g.Day.ToString("dddd")</b><small>@g.Day.ToString("MMMM yyyy")</small></span>
-                        </div>
-                        <div class="cal-agenda-items">
-                            @foreach (var it in g.Items)
-                            {
-                                var item = it;
-                                <button class="cal-agenda-item src-@item.Source kind-@item.Kind @CalendarKinds.ItemClass(item) @JustSaved(item)" @onclick="() => OpenItemAsync(item)">
-                                    <span class="cal-agenda-time">@(IsAllDayLike(item) ? "All day" : TimeRange(item))</span>
-                                    <span class="cal-agenda-bar"></span>
-                                    <i data-lucide="@IconFor(item)"></i>
-                                    <span class="cal-agenda-body">
-                                        <span class="cal-agenda-title">@item.Title</span>
-                                        <span class="cal-agenda-sub">@SourceLabel(item.Source)@(item.Subtitle is null ? "" : $" · {item.Subtitle}")@(item.Location is null ? "" : $" · {item.Location}")</span>
-                                    </span>
-                                    @if (item.Rsvp is "pending") { <span class="cal-badge">Reply</span> }
-                                    else if (item.Rsvp is "maybe") { <span class="cal-badge soft">Maybe</span> }
-                                    else if (item.Rsvp is "decline") { <span class="cal-badge soft">Declined</span> }
-                                </button>
-                            }
-                        </div>
-                    </div>
-                }
-            </div>
-        }
+        @if (view is "day" or "week") { <CalendarWeekGrid Host="this" /> }
+        else if (view == "month") { <CalendarMonthView Host="this" /> }
+        else { <CalendarAgendaView Host="this" /> }
     </section>
 </div>
 
@@ -442,11 +150,6 @@ else
         {
         <header class="cal-drawer-head">
             <h3>@(editing ? (form.Id is null ? "New event" : "Edit event") : "Event")</h3>
-            @if (!editing && detail is { CanEdit: true })
-            {
-                <button class="cal-icon" title="Edit" aria-label="Edit" @onclick="StartEdit"><i data-lucide="pencil"></i></button>
-                <button class="cal-icon danger" title="@(detail.MeetingId is null ? "Delete" : "Cancel meeting")" aria-label="Delete" @onclick="DeleteAsync"><i data-lucide="trash-2"></i></button>
-            }
             <button class="cal-icon" title="Close" aria-label="Close" @onclick="CloseDrawer"><i data-lucide="x"></i></button>
         </header>
         }
@@ -480,19 +183,37 @@ else
                         }
                     </div>
                 }
-                @if (d.RoomId is not null) { <a class="cal-btn" href="/chat/@d.RoomId"><i data-lucide="message-circle"></i> Open in Chat · @d.RoomName</a> }
-                else { <a class="cal-btn" href="@($"/calls?tab=scheduled&meeting={d.MeetingId}")"><i data-lucide="external-link"></i> Open in Calls &amp; Meetings</a> }
+                @if (d.RoomId is not null || d.MeetingKind != MeetingKinds.Event)
+                {
+                    <div class="cal-mdetail-foot">
+                        @if (d.RoomId is not null) { <a class="cal-btn" href="/chat/@d.RoomId"><i data-lucide="message-circle"></i> Open in Chat · @d.RoomName</a> }
+                        else { <a class="cal-btn" href="@($"/calls?tab=scheduled&meeting={d.MeetingId}")"><i data-lucide="external-link"></i> Open in Calls &amp; Meetings</a> }
+                    </div>
+                }
             </div>
         }
         else if (!editing && detail is not null)
         {
             <div class="cal-drawer-body">
-                @if (detail.External is { } ext)
+                @if (detail.External is { Label: not null } cx)
+                {
+                    <CalendarExternalNote Header="true" Source="@cx.Source" Label="@cx.Label" />
+                }
+                else if (detail.External is { } ext)
                 {
                     <span class="cal-idesk-badge"><i data-lucide="life-buoy"></i>iDesk · @(ext.Source == "idesk-visit" ? "ICT visit" : "Zoom")</span>
                 }
-                <div class="cal-detail-title"><span class="cal-dot src-@(detail.External is not null ? "idesk" : detail.RoomId is not null ? "chat" : detail.MeetingId is not null ? "meetings" : "personal")"></span>@detail.Title</div>
+                <div class="cal-detail-title"><span class="cal-dot src-@(detail.External is { Label: not null } ? "ext-" + detail.External.Source : detail.External is not null ? "idesk" : detail.RoomId is not null ? "chat" : detail.MeetingId is not null ? "meetings" : "personal")"></span>@detail.Title</div>
+                @if (detail.CanEdit)
+                {
+                    @* Edit and Delete as the same labelled action row the meeting detail has; the header only closes. *@
+                    <div class="mk-detail cal-pacts"><div class="acts">
+                        <button type="button" class="act edit" @onclick="StartEdit"><i><i data-lucide="pencil"></i></i>Edit</button>
+                        <button type="button" class="act cancel red" @onclick="DeleteAsync"><i><i data-lucide="trash-2"></i></i>@(detail.MeetingId is null ? "Delete" : "Cancel meeting")</button>
+                    </div></div>
+                }
                 <div class="cal-detail-row"><i data-lucide="clock"></i><span>@DetailWhen(detail)</span></div>
+                @if (detail.Type is { } dty) { <div class="@($"cal-detail-row cal-detail-type {CalendarEventTypeUi.Css(dty.Slug)}")"><span class="mk-kt" aria-hidden="true"><i data-lucide="@dty.Icon"></i></span><span><b>@dty.Name</b> · @(dty.CountsAsBusy ? "Busy" : "Free") for colleagues</span></div> }
                 @if (detail.RecurrenceText is { } rt) { <div class="cal-detail-row"><i data-lucide="repeat"></i><span>@rt</span></div> }
                 @if (detail.MeetingStatus is "cancelled") { <div class="cal-detail-row warn"><i data-lucide="ban"></i><span>This meeting was cancelled.</span></div> }
                 @if (detail.External is { Source: "idesk-zoom" } && detail.Link is not null)
@@ -522,7 +243,11 @@ else
                 }
                 @if (detail.CanEdit) { <div class="cal-detail-row"><i data-lucide="@VisIcon(detail.Visibility)"></i><span>@VisLabel(detail.Visibility)</span></div> }
                 @if (detail.Notes is not null) { <div class="cal-detail-notes">@detail.Notes</div> }
-                @if (detail.External is { } ex)
+                @if (detail.External is { Label: not null } cn)
+                {
+                    <CalendarExternalNote Source="@cn.Source" Visibility="@detail.Visibility" CanSetPrivacy="cn.CanSetPrivacy" IsFree="cn.IsFree" OnVisibility="SetExternalVisibilityAsync" />
+                }
+                else if (detail.External is { } ex)
                 {
                     @if (ex.People.Count > 0)
                     {
@@ -535,7 +260,7 @@ else
                         </ul>
                     }
                     <div class="cal-ext-hint">@(ex.Source == "idesk-visit"
-                        ? "ICT comes to your desk at this time. To change the slot, ask in the ticket chat."
+                        ? "This is the requested time. To change it, ask in the ticket chat."
                         : "Booked in iDesk. Move or cancel it there and your calendar follows automatically.")</div>
                     <div class="cal-ext-acts">
                         @if (ex.Url is { } u)
@@ -579,7 +304,7 @@ else
                     <ul class="cal-people">
                         @foreach (var p in detail.Attendees)
                         {
-                            <li><PersonAvatar Nik="@p.Nik" Name="@p.Name" Size="26" Class="cal-person-av" Decorative="true" /><span>@p.Name@if (p.RespondedBy is not null) { <small class="cal-set-by">set by @p.RespondedBy</small> }</span><span class="cal-rsvp-tag rsvp-@p.Rsvp">@RsvpLabel(p.Rsvp)</span></li>
+                            <li><PersonAvatar UserId="@p.UserId" Name="@p.Name" Size="26" Class="cal-person-av" Decorative="true" /><span>@p.Name@if (p.RespondedBy is not null) { <small class="cal-set-by">set by @p.RespondedBy</small> }</span><span class="cal-rsvp-tag rsvp-@p.Rsvp">@RsvpLabel(p.Rsvp)</span></li>
                         }
                     </ul>
                 }
@@ -591,22 +316,32 @@ else
         }
         else if (editing)
         {
-            <div class="cal-drawer-body cal-form">
-                @if (prefillSource is not null)
-                {
-                    <div class="cal-prefill" role="status"><i data-lucide="sparkles"></i><span>@prefillSource</span>
-                        <button type="button" class="cal-icon sm" title="Clear what was filled in" aria-label="Clear what was filled in" @onclick="ClearPrefill"><i data-lucide="x"></i></button></div>
-                }
-                <input class="cal-title-input" placeholder="Event title" @bind="form.Title" @bind:event="oninput" maxlength="200" aria-label="Title" />
+            <IPop.Web.Components.Calendar.CalendarEventDialog @key="@(form.Id?.ToString() ?? "new")" Title="@form.Title" TitleChanged="t => form.Title = t"
+                    Autofocus="@(form.Id is null && !Phone.IsPhone)" Saving="saving" FormError="@formError" OnSave="SaveAsync" OnCancel="CancelEdit">
+                <Header>
+                    @if (prefillSource is not null)
+                    {
+                        <div class="cal-prefill" role="status"><i data-lucide="sparkles"></i><span>@prefillSource</span>
+                            <button type="button" class="cal-icon sm" title="Clear what was filled in" aria-label="Clear what was filled in" @onclick="ClearPrefill"><i data-lucide="x"></i></button></div>
+                    }
+                </Header>
+                <ChildContent>
                 <MeetingKindPicker Kind="@form.Kind" KindChanged="SetFormKind" RoomKey="@form.RoomKey" RoomKeyChanged="k => { form.RoomKey = k; roomCheck = null; formError = null; }"
                                    Location="@form.Location" LocationChanged="v => form.Location = v"
-                                   Start="FormStartUtc" End="FormEndUtc" OnTimesChanged="SetFormTimes" ExceptMeeting="form.MeetingId" />
+                                   Start="FormStartUtc" End="FormEndUtc" OnTimesChanged="SetFormTimes" ExceptMeeting="form.MeetingId"
+                                   Types="@(form.MeetingId is null ? PickerTypes : [])" CustomTypeId="form.CustomTypeId" CustomTypeIdChanged="SetFormCustomType" />
+                @if (FormType is null && form.Kind == CalendarKinds.Event && (form.People.Count > 0 || !string.IsNullOrEmpty(form.RoomIdText)))
+                {
+                    <div class="cal-kind-chip" role="status"><span class="mk-kt k-event" aria-hidden="true"><i data-lucide="calendar"></i></span><b>Event with people</b><span>· Becomes a meeting with RSVP · no call link</span></div>
+                }
 
                 @* ── When ── *@
                 <div class="cal-group">
-                    <label class="cal-row cal-switch-row">
+                    <label class="cal-row cal-switch-row @(CalendarKinds.AllDayAllowed(form.Kind) ? "" : "off")">
                         <i data-lucide="sun"></i><span class="cal-row-label">All day</span>
-                        <input type="checkbox" class="cal-switch" role="switch" @bind="form.AllDay" />
+                        @if (!CalendarKinds.AllDayAllowed(form.Kind)) { <span class="cal-row-note">Not for meeting rooms · a booking is 8 h max</span> }
+                        else if (FormType is { AutoAllDay: true } aft) { <span class="cal-row-note">Set by @aft.Name</span> }
+                        <input type="checkbox" class="cal-switch" role="switch" @bind="form.AllDay" disabled="@(!CalendarKinds.AllDayAllowed(form.Kind) || FormType is { AutoAllDay: true })" />
                     </label>
                     <div class="cal-row">
                         <i data-lucide="clock"></i><span class="cal-row-label">Starts</span>
@@ -614,7 +349,7 @@ else
                     </div>
                     <div class="cal-row">
                         <i data-lucide="clock-4"></i><span class="cal-row-label">Ends</span>
-                        <div class="cal-row-ctl cal-pills"><AppDatePicker @bind-Value="form.EndDate" Min="form.StartDate" Pill="true" Compact="true" AriaLabel="End date" />@if (!form.AllDay) { <AppTimePicker TValue="TimeOnly" Value="form.EndTime" ValueChanged="SetFormEndTime" Pill="true" IsTimeDisabled="FormEndDisabled" AriaLabel="End time" /> }</div>
+                        <div class="cal-row-ctl cal-pills"><AppDatePicker @bind-Value="form.EndDate" Min="form.StartDate" Max="CalendarKinds.EndDateMax(form.Kind, form.StartDate)" Pill="true" Compact="true" AriaLabel="End date" />@if (!form.AllDay) { <AppTimePicker TValue="TimeOnly" Value="form.EndTime" ValueChanged="SetFormEndTime" Pill="true" IsTimeDisabled="FormEndDisabled" AriaLabel="End time" /> }</div>
                     </div>
                     <div class="cal-row cal-repeat-row">
                         <i data-lucide="repeat"></i><span class="cal-row-label">Repeat</span>
@@ -632,44 +367,11 @@ else
                         </div>
                         @if (repeatOpen && form.Id is null)
                         {
-                            <div class="cal-repeat-pop" role="dialog" aria-label="Repeat">
-                                <div class="cal-seg sm" role="radiogroup" aria-label="How often">
-                                    @foreach (var (k, l) in new[] { ("", "Never"), ("D", "Daily"), ("W", "Weekly"), ("M", "Monthly") })
-                                    {
-                                        var kk = k;
-                                        <button type="button" role="radio" aria-checked="@(repeatFreq == kk ? "true" : "false")" class="cal-seg-item @(repeatFreq == kk ? "on" : "")" @onclick="() => SetRepeatFreq(kk)">@l</button>
-                                    }
-                                </div>
-                                @if (repeatFreq == "W")
-                                {
-                                    <div class="cal-repeat-days" role="group" aria-label="On these days">
-                                        @foreach (var (iso, s) in WeekDays)
-                                        {
-                                            var d = iso;
-                                            <button type="button" class="@(repeatDays.Contains(d) ? "on" : "")" aria-pressed="@(repeatDays.Contains(d) ? "true" : "false")" aria-label="@DayNames[d]" @onclick="() => ToggleRepeatDay(d)">@s</button>
-                                        }
-                                    </div>
-                                }
-                                @if (repeatFreq == "M")
-                                {
-                                    <div class="cal-repeat-monthly" role="radiogroup" aria-label="Monthly pattern">
-                                        <label><input type="radio" name="cal-rep-month" checked='@(repeatMonthly == "date")' @onchange='() => repeatMonthly = "date"' /> On the @form.StartDate.Day@Ord(form.StartDate.Day)</label>
-                                        <label><input type="radio" name="cal-rep-month" checked='@(repeatMonthly == "weekday")' @onchange='() => repeatMonthly = "weekday"' /> On the @(((form.StartDate.Day - 1) / 7 + 1).ToString() + Ord((form.StartDate.Day - 1) / 7 + 1)) @form.StartDate.ToString("dddd")</label>
-                                        <label><input type="radio" name="cal-rep-month" checked='@(repeatMonthly == "last")' @onchange='() => repeatMonthly = "last"' /> On the last @form.StartDate.ToString("dddd")</label>
-                                    </div>
-                                }
-                                @if (repeatFreq != "")
-                                {
-                                    <div class="cal-repeat-ends">
-                                        <span class="cal-hint">Ends</span>
-                                        <label><input type="radio" name="cal-rep-end" checked="@(repeatEnd == "never")" @onchange='() => repeatEnd = "never"' /> After a year</label>
-                                        <label><input type="radio" name="cal-rep-end" checked="@(repeatEnd == "until")" @onchange='() => repeatEnd = "until"' /> On <AppDatePicker @bind-Value="repeatUntil" AriaLabel="Repeat until" Compact="true" /></label>
-                                        <label><input type="radio" name="cal-rep-end" checked="@(repeatEnd == "count")" @onchange='() => repeatEnd = "count"' /> After <input class="cal-repeat-count" type="number" min="2" max="100" @bind="repeatCount" @onfocus='() => repeatEnd = "count"' aria-label="Number of times" /> times</label>
-                                    </div>
-                                    <div class="cal-repeat-sum" @key="RepeatLabel + RepeatOccurrences">@RepeatLabel · @RepeatOccurrences @(form.People.Count > 0 || form.RoomIdText != "" ? "meetings" : "events")</div>
-                                }
-                                <div class="cal-repeat-foot"><button type="button" class="cal-btn primary" @onclick="() => repeatOpen = false">Done</button></div>
-                            </div>
+                            <IPop.Web.Components.Calendar.CalendarRepeatPicker StartDate="form.StartDate" Freq="@repeatFreq" OnFreq="SetRepeatFreq" Days="repeatDays" OnToggleDay="ToggleRepeatDay"
+                                Monthly="@repeatMonthly" MonthlyChanged="v => repeatMonthly = v" End="@repeatEnd" EndChanged="v => repeatEnd = v"
+                                Until="repeatUntil" UntilChanged="v => repeatUntil = v" Count="repeatCount" CountChanged="v => repeatCount = v"
+                                Label="@RepeatLabel" Occurrences="RepeatOccurrences" Unit="@(form.People.Count > 0 || form.RoomIdText != "" ? "meetings" : "events")"
+                                OnDone="() => repeatOpen = false" />
                         }
                     </div>
                     <div class="cal-row">
@@ -680,11 +382,14 @@ else
 
                 @* ── Who ── *@
                 <div class="cal-group">
+                    @if (FormType is null)
+                    {
                     <div class="cal-row">
                         <i data-lucide="users"></i><span class="cal-row-label">Chat group</span>
                         <div class="cal-row-ctl"><AppSelect Label="Chat group" Block="true" Value="@form.RoomIdText" ValueChanged='v => form.RoomIdText = v ?? ""' Options="ChatGroupSelect"
                                                              Disabled="@(form.Id is not null && form.MeetingId is not null)" /></div>
                     </div>
+                    }
                     <div class="cal-row cal-row-stack">
                         <div class="cal-row-head"><i data-lucide="eye"></i><span class="cal-row-label">Who can see it</span></div>
                         <div class="cal-seg cal-vis-seg" role="radiogroup" aria-label="Who can see it">
@@ -698,7 +403,11 @@ else
                         <small class="cal-hint" @key="form.Visibility">@((VisibilityOptions.FirstOrDefault(v => v.Key == form.Visibility) is { Key: not null } vo ? vo : VisibilityOptions[0]).Hint). People you invite always see the meeting.</small>
                     </div>
                 </div>
-                @if (string.IsNullOrEmpty(form.RoomIdText))
+                @if (FormType is { } jft)
+                {
+                    <small class="cal-hint cal-type-hint">@jft.Name is just for you: no participants and no room. Pick another kind to invite people.</small>
+                }
+                else if (string.IsNullOrEmpty(form.RoomIdText))
                 {
                     <div class="cal-field">
                         <span>Participants</span>
@@ -708,7 +417,7 @@ else
                                           ExceptMeeting="form.MeetingId" OnFindTime="() => LoadFreeBusyAsync()" />
                             <button type="button" class="cal-book" title="Address book" aria-label="Address book" @onclick="OpenAddressBookAsync"><i data-lucide="book-user"></i></button>
                         </div>
-                        <small>Inviting people or a group turns this into a meeting with RSVP.</small>
+                        <small>Invited people get Going / Maybe / Can't go.@if (form.Kind == CalendarKinds.Event) { <text> No call link is added; choose <b>Group call</b> for that.</text> }</small>
                     </div>
                     @if (ShowFindATime)
                     {
@@ -730,13 +439,17 @@ else
                                     {
                                         var clash = ProposalClashes(lane);
                                         <div class="cal-fat-lane">
-                                            <span class="cal-fat-who" title="@lane.Name">@(lane.Nik == Auth.Me?.Nik ? "You" : lane.Name)@if (clash) { <i data-lucide="alert-circle" class="cal-fat-warn" aria-label="Busy at the proposed time"></i> }</span>
+                                            <span class="cal-fat-who" title="@lane.Name">@(lane.UserId == Auth.Me?.UserId ? "You" : lane.Name)@if (clash) { <i data-lucide="alert-circle" class="cal-fat-warn" aria-label="Busy at the proposed time"></i> }</span>
                                             <div class="cal-fat-track">
                                                 @foreach (var b in lane.Blocks)
                                                 {
-                                                    if (FatSpan(b.StartAt, b.EndAt) is { } sp)
+                                                    if (FatSpan(b.StartAt, b.EndAt) is { } sp && b.Type is { } bt)
                                                     {
-                                                        <span class="cal-fat-busy @(b.Tentative ? "tentative" : "")" style="left:@sp.Left;width:@sp.Width" title="@(b.Tentative ? "Tentative" : "Busy") @b.StartAt.ToLocalTime().ToString("HH:mm")–@b.EndAt.ToLocalTime().ToString("HH:mm")"></span>
+                                                        <span class="@($"cal-fat-leave {CalendarEventTypeUi.Css(bt.Slug)}")" style="left:@sp.Left;width:@sp.Width" title="@bt.Name"><i data-lucide="@bt.Icon" aria-hidden="true"></i>@(bt.Name == "Cuti" ? "On leave: Cuti" : bt.Name)</span>
+                                                    }
+                                                    else if (FatSpan(b.StartAt, b.EndAt) is { } sp2)
+                                                    {
+                                                        <span class="cal-fat-busy @(b.Tentative ? "tentative" : "")" style="left:@sp2.Left;width:@sp2.Width" title="@(b.Tentative ? "Tentative" : "Busy") @b.StartAt.ToLocalTime().ToString("HH:mm")–@b.EndAt.ToLocalTime().ToString("HH:mm")"></span>
                                                     }
                                                 }
                                                 @if (prop is { } pp) { <span class="cal-fat-prop @(clash ? "clash" : "")" style="left:@pp.Left;width:@pp.Width"></span> }
@@ -744,7 +457,11 @@ else
                                         </div>
                                     }
                                 </div>
-                                <div class="cal-fat-legend"><span class="busy"></span>Busy <span class="tentative"></span>Tentative <span class="prop"></span>Proposed</div>
+                                <div class="cal-fat-legend"><span class="busy"></span>Busy <span class="tentative"></span>Tentative <span class="prop"></span>Proposed @if (FatLeaves().Any()) { <span class="leave"></span><text>On leave</text> }</div>
+                                @foreach (var lv in FatLeaves().DistinctBy(x => (x.Who, x.From.Date)).Take(3))
+                                {
+                                    <div class="@($"cal-fat-skip {CalendarEventTypeUi.Css(lv.Type.Slug)}")" role="note"><i data-lucide="@lv.Type.Icon" aria-hidden="true"></i><span><b>@lv.Who</b> @(lv.Who == "You" ? "are" : "is") on @lv.Type.Name · @LeaveRange(lv.From, lv.To). Suggestions skip these dates.</span></div>
+                                }
                                 @if (fat.Suggestions.Count > 0)
                                 {
                                     <div class="cal-fat-sugg-title">Free for everyone</div>
@@ -774,7 +491,7 @@ else
                     {
                         <label class="cal-row"><i data-lucide="map-pin"></i><input class="cal-row-input" placeholder="Location (optional)" aria-label="Location" @bind="form.Location" maxlength="300" /></label>
                     }
-                    @if (form.Kind is "" or MeetingKinds.InPerson)
+                    @if (form.Kind is "" or MeetingKinds.InPerson && FormType is null)
                     {
                         <label class="cal-row"><i data-lucide="link"></i><input class="cal-row-input" placeholder="External meeting link (optional)" aria-label="Meeting link" @bind="form.Link" maxlength="1000" /></label>
                     }
@@ -782,46 +499,10 @@ else
                 </div>
                 @if (roomCheck is { Booked: > 0 } rcheck)
                 {
-                    <div class="cal-rcheck" role="group" aria-label="Repeat check">
-                        <div class="cal-rcheck-h"><i data-lucide="triangle-alert"></i><span><b>@rcheck.Booked of @rcheck.Total dates are booked</b><span>Skip them or move them to a free room, then Save.</span></span></div>
-                        @foreach (var o in rcheck.Occurrences.Where(o => !o.Free))
-                        {
-                            var occ = o;
-                            var pick = RoomChoice(occ.Date);
-                            <div class="cal-rcheck-row">
-                                <span><b>@occ.Date.ToDateTime(TimeOnly.MinValue).ToString("ddd d MMM")</b><small>@IPop.Web.Components.Meetings.MeetingKinds.BookedByText(occ.BookedBy)</small></span>
-                                <span class="cal-seg sm" role="radiogroup" aria-label="@($"What to do on {occ.Date:ddd d MMM}")">
-                                    <button type="button" role="radio" aria-checked="@(pick is null ? "true" : "false")" class="cal-seg-item @(pick is null ? "on" : "")" @onclick="() => { SetRoomChoice(occ.Date, null); roomMoveMenu = null; }">Skip</button>
-                                    @if (occ.FreeRooms.Count > 0)
-                                    {
-                                        @* v3 gaps: every room free on that date, from a small menu with the room colours. *@
-                                        <button type="button" role="radio" aria-checked="@(pick is not null ? "true" : "false")" aria-haspopup="menu" aria-expanded="@(roomMoveMenu == occ.Date ? "true" : "false")"
-                                                class="cal-seg-item cal-move @(pick is not null ? "on" : "")" @onclick="() => ToggleRoomMoveMenu(occ.Date)">
-                                            @if (pick is not null) { <i class="@($"mk-sw r-{pick}")"></i><text>Move to @MeetingKinds.RoomName(pick)</text> } else { <text>Move to…</text> }<i data-lucide="chevron-down"></i>
-                                        </button>
-                                    }
-                                </span>
-                                @if (roomMoveMenu == occ.Date)
-                                {
-                                    <div class="cal-move-menu" role="menu" aria-label="@($"Move {occ.Date:ddd d MMM} to")" @onkeydown="RoomMoveKey" @onkeydown:stopPropagation="true">
-                                        <div class="cal-move-h">Free at @occ.StartAt.ToLocalTime().ToString("HH:mm")–@occ.EndAt.ToLocalTime().ToString("HH:mm")</div>
-                                        @foreach (var room in occ.FreeRooms)
-                                        {
-                                            var rk = room;
-                                            <button type="button" role="menuitemradio" aria-checked="@(pick == rk ? "true" : "false")" class="cal-move-opt" @onclick="() => { SetRoomChoice(occ.Date, rk); roomMoveMenu = null; }"><i class="@($"mk-sw r-{rk}")"></i>@MeetingKinds.RoomName(rk)@if (pick == rk) {<i data-lucide="check" class="cal-move-ok"></i>}</button>
-                                        }
-                                    </div>
-                                }
-                            </div>
-                        }
-                    </div>
+                    <IPop.Web.Components.Calendar.CalendarRoomCheck Check="rcheck" Choices="roomChoices" OnChoice="SetRoomChoice" />
                 }
-                @if (formError is not null) { <div class="cal-form-error" role="alert">@formError</div> }
-            </div>
-            <footer class="cal-drawer-foot">
-                <button class="cal-btn" @onclick="CancelEdit">Cancel</button>
-                <button class="cal-btn primary" disabled="@(saving || string.IsNullOrWhiteSpace(form.Title))" @onclick="SaveAsync">@(saving ? "Saving…" : "Save")</button>
-            </footer>
+                </ChildContent>
+            </IPop.Web.Components.Calendar.CalendarEventDialog>
         }
         else
         {
@@ -839,14 +520,15 @@ else
 @if (pop is not null)
 {
     var po = pop;
-    <CalendarBusyPopover Item="po" Name="@OtherName(po.OwnerNik)" Department="@(others.FirstOrDefault(o => o.Nik == po.OwnerNik)?.Department ?? person?.Department)"
-                         Asked="@askedFor.Contains(po.OwnerNik ?? "")" X="popX" Y="popY" OnClose="() => pop = null"
-                         OnAsk="() => AskForDetailsAsync(po.OwnerNik!, OtherName(po.OwnerNik))"
-                         OnFindTime="() => MeetWithAsync(po.OwnerNik!, OtherName(po.OwnerNik), po.Start)"
+    <CalendarBusyPopover Item="po" Name="@OtherName(po.OwnerId)" Department="@(others.FirstOrDefault(o => o.UserId == po.OwnerId)?.Department ?? person?.Department)"
+                         Asked="@askedFor.Contains(po.OwnerId ?? Guid.Empty)" X="popX" Y="popY" OnClose="() => pop = null"
+                         OnAsk="() => AskForDetailsAsync(po.OwnerId!.Value, OtherName(po.OwnerId))"
+                         OnFindTime="() => MeetWithAsync(po.OwnerId!.Value, OtherName(po.OwnerId), po.Start)"
                          OnOpenMine="@(PopMine is not null ? EventCallback.Factory.Create(this, OpenPopMineAsync) : default)" />
 }
 
-<CalendarSettingsSheet Open="settingsOpen" OpenChanged="v => settingsOpen = v" Changed="OnSettingsChangedAsync" AllowFor="allowFor" />
+<CalendarSettingsSheet Open="settingsOpen" OpenChanged="v => settingsOpen = v" Changed="OnSettingsChangedAsync" DisplayChanged="OnDisplayChangedAsync" ConnectedChanged="OnConnectedChangedAsync" AllowFor="allowFor"
+                       ShowHolidays="@(!hidden.Contains("holidays"))" ShowHolidaysChanged="SetShowHolidaysAsync" />
 
 @if (scopeTcs is not null)
 {

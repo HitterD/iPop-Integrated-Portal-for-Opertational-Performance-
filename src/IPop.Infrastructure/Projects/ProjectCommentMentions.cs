@@ -10,7 +10,7 @@ namespace IPop.Infrastructure.Projects;
 /// and must not continue into another letter or digit ("@Dewi" does not match "@Dewianti").
 public static class ProjectCommentMentions
 {
-    public static async Task<int> NotifyAsync(IPopDbContext db, INotificationGatewayService? gateway, Guid taskId, Guid authorId,
+    public static async Task<int> NotifyAsync(IPopDbContext db, INotificationGatewayService? gateway, Guid taskId, Guid commentId, Guid authorId,
         string content, CancellationToken ct)
     {
         if (gateway is null || string.IsNullOrEmpty(content) || !content.Contains('@')) return 0;
@@ -26,13 +26,15 @@ public static class ProjectCommentMentions
         foreach (var m in members.Where(m => !string.IsNullOrWhiteSpace(m.Name)).OrderByDescending(m => m.Name.Length))
         {
             if (!Consume(ref rest, m.Name)) continue;
-            var snippet = content.Length > 140 ? content[..140] + "…" : content;
+            var snippet = NotificationText.Cut(content, 141);
             try
             {
-                await gateway.PublishInternalAsync("projects", "project.task_mention", $"{author} mentioned you in {task.Title}",
-                    $"\"{snippet}\" · {task.ProjectName}", new NotificationTarget(UserId: m.UserId), authorId, null, "normal",
+                await gateway.PublishInternalAsync("projects", "project.task_mention", $"{author}{ProjectNotifications.MentionedIn}{task.Title}",
+                    $"\"{snippet}\" · {task.ProjectName}", new NotificationTarget(UserId: m.UserId), authorId,
+                    $"{ProjectNotifications.CommentKey(commentId)}-{m.UserId:N}", "normal",
                     $"/projects/{task.ProjectId}?task={taskId}", ct);
                 sent++;
+                await ProjectNotifications.RecheckAsync(db, task.ProjectId, m.UserId, ct, commentId);
             }
             catch (Exception ex) when (ex is not OperationCanceledException) { /* advisory: the comment is saved */ }
         }

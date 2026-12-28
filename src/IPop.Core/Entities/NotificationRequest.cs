@@ -36,6 +36,9 @@ public class NotificationRequest
     /// is one. Lets the iPop Notifier raise notifications from the reader's leaders and VIPs. Null = the system.
     public Guid? ActorUserId { get; set; }
 
+    /// Official mail tags the sender picked: 1 URGENT, 2 SIGN, 4 KPI, 8 INFO (NotificationTags). 0 = none.
+    public short TagMask { get; set; }
+
     /// Targeting snapshot, as submitted. May be pushed before expansion.
     /// "employeeId" (single NIK) | "departmentId" | "role" | "all"
     public string? TargetEmployeeNik { get; set; }

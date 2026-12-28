@@ -20,27 +20,27 @@
      @onclick="() => OnToggleMobileTools.InvokeAsync(Message.Id)"
      @oncontextmenu="e => OnCtx.InvokeAsync((Message.Id, e))"
      @oncontextmenu:preventDefault>
-    @if (Message.Type != "system" && Message.Type != "emergency" && !IsEditing && (IsToolsActive || IsMTools || IsKeepTools))
+    @if (Message.Type != "system" && Message.Type != "emergency" && (IsToolsActive || IsMTools || IsKeepTools))
     {
         <div class="msg-hover-actions v6-msg-tools @(IsKeepTools ? "keep" : "")">
-            <button type="button" class="act-btn" title="React" aria-label="React"
+            <button type="button" class="act-btn" data-mi-tip="React" aria-label="React"
                     @onclick="() => OnToggleReactPicker.InvokeAsync(Message.Id)" @onclick:stopPropagation>
                 <svg class="lucide lucide-smile-plus" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M22 11v1a10 10 0 1 1-9-10"/><path d="M8 14s1.5 2 4 2 4-2 4-2"/><line x1="9" x2="9.01" y1="9" y2="9"/><line x1="15" x2="15.01" y1="9" y2="9"/><path d="M16 5h6"/><path d="M19 2v6"/></svg>
             </button>
-            <button type="button" class="act-btn" title="Reply" aria-label="Reply"
+            <button type="button" class="act-btn" data-mi-tip="Reply" aria-label="Reply"
                     @onclick="() => OnStartReply.InvokeAsync(Message.Id)" @onclick:stopPropagation>
                 <svg class="lucide lucide-reply" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="9 17 4 12 9 7"/><path d="M20 18v-2a4 4 0 0 0-4-4H4"/></svg>
             </button>
             @if (CanPin)
             {
                 <button type="button" class="act-btn @(IsPinned ? "pinned" : "")"
-                        title="@(IsPinned ? "Unpin message" : "Pin message")"
+                        data-mi-tip="@(IsPinned ? "Unpin message" : "Pin message")"
                         aria-label="@(IsPinned ? "Unpin message" : "Pin message")"
                         @onclick="() => OnPin.InvokeAsync(Message.Id)" @onclick:stopPropagation>
                     <svg class="lucide lucide-pin" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 17v5"/><path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z"/></svg>
                 </button>
             }
-            <button type="button" class="act-btn" title="More" aria-label="More options"
+            <button type="button" class="act-btn" data-mi-tip="More" aria-label="More options"
                     @onclick="e => OnCtxFromButton.InvokeAsync((Message.Id, e))" @onclick:stopPropagation>
                 <svg class="lucide lucide-ellipsis" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/><circle cx="5" cy="12" r="1"/></svg>
             </button>
@@ -57,40 +57,34 @@
         </div>
     }
 
-    @if (IsEditing && EditContent is not null)
+    <MessageBubble Message="Message" Bare="true"
+                   ContinuesPrev="IsGrouped"
+                   IsPinned="IsPinned"
+                   IsGroup="@(RoomType == "group" && Message.Type != "system" && !Message.IsDeleted)"
+                   OnCtx="OnCtx"
+                   OnProfile="OnOpenProfile"
+                   OnReact="OnQuickReact"
+                   OnThread="OnOpenThread"
+                   OnForwardOpen="OnOpenForward"
+                   OnReplyOpen="OnOpenReply"
+                   OnAttachmentOpen="a => OnOpenAttachment.InvokeAsync((a, Message.Attachments))" />
+
+    @if (IsSent && !IsPending && !IsFailed && !Message.IsDeleted && Message.Type != "system" && RoomType == "group")
     {
-        @EditContent
+        <SeenIndicator @key="Message.Id" Message="Message" CurrentUserId="@CurrentUserId" RoomType="@RoomType" />
     }
-    else
+
+    @if (IsFailed)
     {
-        <MessageBubble Message="Message" Bare="true"
-                       IsPinned="IsPinned"
-                       IsGroup="@(RoomType == "group" && Message.Type != "system" && !Message.IsDeleted)"
-                       OnCtx="OnCtx"
-                       OnProfile="OnOpenProfile"
-                       OnReact="OnQuickReact"
-                       OnThread="OnOpenThread"
-                       OnForwardOpen="OnOpenForward"
-                       OnReplyOpen="OnOpenReply"
-                       OnAttachmentOpen="a => OnOpenAttachment.InvokeAsync((a, Message.Attachments))" />
-
-        @if (IsSent && !IsPending && !IsFailed && !Message.IsDeleted && Message.Type != "system" && RoomType == "group")
-        {
-            <SeenIndicator @key="Message.Id" Message="Message" CurrentUserNik="@CurrentUserNik" RoomType="@RoomType" />
-        }
-
-        @if (IsFailed)
-        {
-            <div class="msg-retry" role="alert">
-                <span>@(FailureText ?? "Not sent")</span>
-                <button type="button" @onclick="() => OnRetryFailed.InvokeAsync(Message.Id)" @onclick:stopPropagation>
-                    <i data-lucide="rotate-ccw"></i> Retry
-                </button>
-                <button type="button" @onclick="() => OnRestoreFailed.InvokeAsync(Message.Id)" @onclick:stopPropagation>
-                    <i data-lucide="pencil"></i> Edit
-                </button>
-            </div>
-        }
+        <div class="msg-retry" role="alert">
+            <span>@(FailureText ?? "Not sent")</span>
+            <button type="button" @onclick="() => OnRetryFailed.InvokeAsync(Message.Id)" @onclick:stopPropagation>
+                <i data-lucide="rotate-ccw"></i> Retry
+            </button>
+            <button type="button" @onclick="() => OnRestoreFailed.InvokeAsync(Message.Id)" @onclick:stopPropagation>
+                <i data-lucide="pencil"></i> Edit
+            </button>
+        </div>
     }
 
     @if (IsThreadOpen)
@@ -101,7 +95,7 @@
 
 @code {
     [Parameter, EditorRequired] public MessageDto Message { get; set; } = default!;
-    [Parameter] public string CurrentUserNik { get; set; } = "";
+    [Parameter] public Guid CurrentUserId { get; set; }
     [Parameter] public string RoomType { get; set; } = "dm";
     [Parameter] public bool IsGrouped { get; set; }
     [Parameter] public bool ContinuesNext { get; set; }
@@ -119,10 +113,10 @@
     [Parameter] public bool IsKeepTools { get; set; }
     [Parameter] public bool IsToolsActive { get; set; }
     [Parameter] public bool IsEditing { get; set; }
+    [Parameter] public bool IsFlash { get; set; }
     [Parameter] public bool IsThreadOpen { get; set; }
     [Parameter] public string A11yLabel { get; set; } = "";
     [Parameter] public string[] ReactEmojis { get; set; } = [];
-    [Parameter] public RenderFragment? EditContent { get; set; }
 
     [Parameter] public EventCallback<Guid> OnActivateTools { get; set; }
     [Parameter] public EventCallback<Guid> OnToggleMobileTools { get; set; }
@@ -132,7 +126,7 @@
     [Parameter] public EventCallback<(Guid, string)> OnQuickReact { get; set; }
     [Parameter] public EventCallback<Guid> OnStartReply { get; set; }
     [Parameter] public EventCallback<Guid> OnPin { get; set; }
-    [Parameter] public EventCallback<string> OnOpenProfile { get; set; }
+    [Parameter] public EventCallback<Guid?> OnOpenProfile { get; set; }
     [Parameter] public EventCallback<Guid> OnOpenThread { get; set; }
     [Parameter] public EventCallback<Guid> OnOpenForward { get; set; }
     [Parameter] public EventCallback<Guid> OnOpenReply { get; set; }
@@ -140,7 +134,7 @@
     [Parameter] public EventCallback<Guid> OnRetryFailed { get; set; }
     [Parameter] public EventCallback<Guid> OnRestoreFailed { get; set; }
 
-    private bool IsSent => Message.SenderNik == CurrentUserNik;
+    private bool IsSent => ChatIdentity.IsOwn(Message, CurrentUserId);
 
     private string RowCssClass
     {
@@ -155,26 +149,30 @@
             if (IsPending) cls += " pending";
             if (IsFailed) cls += " failed";
             if (IsGrouped) cls += " grouped";
+            if (RoomType == "group") cls += " in-group"; // continuation rows keep the photo column (message-runs.css)
             if (Message.Type is not ("system" or "emergency")) cls += " " + ChatFormatters.RunClass(IsGrouped, ContinuesNext);
             if (IsFresh) cls += " fresh";
             if (IsMTools) cls += " m-tools";
             if (IsKeepTools) cls += " keep-tools";
-            if (IsEditing) cls += " editing";
+            if (IsEditing) cls += " is-editing";
+            if (IsFlash) cls += " just-saved";
             return cls;
         }
     }
 
-    private (MessageDto, string, string, bool, bool, bool, bool, bool, bool, bool, bool, bool, string?, bool, bool, bool, bool)? _drawn;
+    private (MessageDto, Guid, string, bool, bool, bool, bool, bool, bool, bool, bool, bool, string?, bool, bool, bool, bool, bool, bool, int)? _drawn;
 
     protected override bool ShouldRender()
     {
-        if (IsEditing || IsThreadOpen)
+        if (IsThreadOpen)
         {
             _drawn = null;
             return true;
         }
-        var now = (Message, CurrentUserNik, RoomType, IsGrouped, ContinuesNext, StartsNewDay, StartsUnread,
-            IsFresh, IsPinned, CanPin, IsPending, IsFailed, FailureText, IsPhone, IsMTools, IsKeepTools, IsToolsActive);
+        var now = (Message, CurrentUserId, RoomType, IsGrouped, ContinuesNext, StartsNewDay, StartsUnread,
+            IsFresh, IsPinned, CanPin, IsPending, IsFailed, FailureText, IsPhone, IsMTools, IsKeepTools, IsToolsActive,
+            IsEditing, IsFlash,
+            IPop.Web.Models.AvatarPhotos.Version);   // a photo map that lands after the row was drawn (deep link) redraws the first bubble of a run
         if (_drawn is { } d && d.Equals(now)) return false;
         _drawn = now;
         return true;

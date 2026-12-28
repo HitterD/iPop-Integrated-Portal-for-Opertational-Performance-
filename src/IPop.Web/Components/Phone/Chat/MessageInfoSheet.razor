@@ -78,12 +78,11 @@
     };
 
     // SeenByDto has no NIK; the room's member list maps the id to one for the photo.
-    private string? NikOf(Guid userId) => ChatSvc.ActiveRoom?.Members.FirstOrDefault(x => x.UserId == userId)?.Nik;
 
     private RenderFragment Row(SeenByDto r, string? meta) => __builder =>
     {
         <div class="msi-row">
-            <PersonAvatar Nik="@NikOf(r.UserId)" Name="@r.UserName" Size="32" Decorative="true" />
+            <PersonAvatar UserId="@r.UserId" Name="@r.UserName" Size="32" Decorative="true" />
             <span class="n">@IPop.Application.PersonName.Display(r.UserName)</span>
             @if (meta is not null) { <time>@meta</time> }
         </div>

@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using IPop.Application.Files;
 
 namespace IPop.Infrastructure.Files;
 
@@ -8,8 +9,84 @@ namespace IPop.Infrastructure.Files;
 /// /api/files call logged in to the NAS again — the main cost of opening a folder, and a leaked
 /// DSM session per call. Registered as a singleton so a session outlives the request.
 /// </summary>
-public sealed class SynologySessionCache
+public sealed class SynologySessionCache(TimeProvider? clock = null, TimeSpan? maxLoginJitter = null, NasBrakeOptions? brake = null)
 {
+    private readonly TimeProvider _time = clock ?? TimeProvider.System;
+
+    /// <summary>Per-NAS brake against DSM Auto Block, shared by user and service-account sign-ins.</summary>
+    public NasLoginBrake Brake { get; } = new(clock, brake);
+
+    /// <summary>
+    /// Upper bound of the random pause before a stored-credential sign-in that arrives while another one to the
+    /// same NAS is under way (BIGIS #55 D). After a pod restart
+    /// every session is gone; the pause spreads the re-logins instead of firing them at the NAS together.
+    /// Zero by default (tests); the API sets it.
+    /// </summary>
+    public TimeSpan MaxLoginJitter { get; } = maxLoginJitter ?? TimeSpan.Zero;
+
+    public Task LoginJitterAsync(CancellationToken ct) => MaxLoginJitter <= TimeSpan.Zero
+        ? Task.CompletedTask
+        : Task.Delay(TimeSpan.FromMilliseconds(Random.Shared.NextDouble() * MaxLoginJitter.TotalMilliseconds), _time, ct);
+
+    private readonly ConcurrentDictionary<string, int> _storedSignIns = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// Counts stored-credential sign-ins under way per NAS. True when another one is already under way: only then
+    /// does this one pause, so a rush after a restart is spread and a single sign-in is not slowed down.
+    /// </summary>
+    public bool BeginStoredSignIn(string server) => _storedSignIns.AddOrUpdate(server, 1, (_, n) => n + 1) > 1;
+    public void EndStoredSignIn(string server) => _storedSignIns.AddOrUpdate(server, 0, (_, n) => n - 1);
+
+    // ── Service account negative cache (BIGIS #55 C) ──
+    /// <summary>How long a refused service-account sign-in is remembered before iPop tries again.</summary>
+    public static readonly TimeSpan ServiceFailureFor = TimeSpan.FromMinutes(10);
+    private sealed record ServiceFailureEntry(DateTimeOffset Until, NasFailure Failure);
+    private volatile ServiceFailureEntry? _serviceFailure;
+
+    /// <summary>Remembers a failed service sign-in: refusals for 10 min, no answer for the unreachable window.</summary>
+    public void RecordServiceFailure(NasFailure failure)
+    {
+        var span = failure == NasFailure.Unreachable ? UnreachableFor : ServiceFailureFor;
+        _serviceFailure = new ServiceFailureEntry(_time.GetUtcNow() + span, failure);
+    }
+
+    public void ClearServiceFailure() => _serviceFailure = null;
+
+    public bool TryGetServiceFailure(out NasFailure failure)
+    {
+        var f = _serviceFailure;
+        failure = f?.Failure ?? NasFailure.None;
+        return f is not null && f.Until > _time.GetUtcNow();
+    }
+
+    // ── Per-user stored-login negative cache (BIGIS #55 review) ──
+    /// <summary>
+    /// A stored login refused for a reason that does not invalidate the row (expired password, code asked,
+    /// other DSM error) is not retried on every request: the next requests answer from here until it expires,
+    /// the user signs in again, or the credential is cleared.
+    /// </summary>
+    public static readonly TimeSpan StoredFailureFor = TimeSpan.FromMinutes(10);
+    public static readonly TimeSpan StoredOtherFailureFor = TimeSpan.FromMinutes(2);
+    private readonly ConcurrentDictionary<(Guid, string), (DateTimeOffset Until, NasFailure Failure)> _storedFailures = new();
+
+    public void RecordStoredFailure(Guid userId, string server, NasFailure failure)
+    {
+        if (failure is not (NasFailure.PasswordExpired or NasFailure.OtpRequired or NasFailure.Other)) return;
+        var span = failure == NasFailure.Other ? StoredOtherFailureFor : StoredFailureFor;
+        _storedFailures[(userId, server)] = (_time.GetUtcNow() + span, failure);
+    }
+
+    public bool TryGetStoredFailure(Guid userId, string server, out NasFailure failure)
+    {
+        failure = NasFailure.None;
+        if (!_storedFailures.TryGetValue((userId, server), out var f)) return false;
+        if (f.Until <= _time.GetUtcNow()) { _storedFailures.TryRemove((userId, server), out _); return false; }
+        failure = f.Failure;
+        return true;
+    }
+
+    public void ClearStoredFailure(Guid userId, string server) => _storedFailures.TryRemove((userId, server), out _);
+
     private readonly ConcurrentDictionary<(Guid, string), string> _sids = new();
     private readonly ConcurrentDictionary<(Guid, string), SemaphoreSlim> _locks = new();
 
@@ -33,15 +110,57 @@ public sealed class SynologySessionCache
             _sids.TryRemove(k, out _);
     }
 
-    private readonly ConcurrentDictionary<string, DateTime> _unreachableUntil = new(StringComparer.OrdinalIgnoreCase);
+    private readonly ConcurrentDictionary<string, (DateTime Until, string? Cause, bool NoConnection)> _unreachableUntil = new(StringComparer.OrdinalIgnoreCase);
     public static readonly TimeSpan UnreachableFor = TimeSpan.FromSeconds(30);
 
     /// A NAS that just failed to answer (timeout, connection refused): requests in the next 30 s fail at once
     /// instead of each waiting for the connect timeout again behind the login lock (a Files page fires three).
-    public void MarkUnreachable(string server, DateTime nowUtc) => _unreachableUntil[server] = nowUtc + UnreachableFor;
+    /// <paramref name="noConnection"/>: the connection itself failed, so the NAS is down for people with a live session too.
+    /// A slow answer or an HTTP error is not that: it only holds back new sign-ins.
+    public void MarkUnreachable(string server, DateTime nowUtc, string? cause = null, bool noConnection = false) =>
+        _unreachableUntil[server] = (nowUtc + UnreachableFor, cause, noConnection);
     public void MarkReachable(string server) => _unreachableUntil.TryRemove(server, out _);
-    public bool IsUnreachable(string server, DateTime nowUtc) =>
-        _unreachableUntil.TryGetValue(server, out var until) && until > nowUtc;
+    public bool IsUnreachable(string server, DateTime nowUtc) => TryGetUnreachable(server, nowUtc, out _, out _);
+
+    public bool HasNoConnection(string server, DateTime nowUtc, out string? cause)
+    {
+        var found = _unreachableUntil.TryGetValue(server, out var m) && m.NoConnection && m.Until > nowUtc;
+        cause = found ? m.Cause : null;
+        return found;
+    }
+
+    /// A call on a live session got an answer: a "no connection" mark is out of date. Other marks stay (they are about signing in).
+    public void MarkConnected(string server)
+    {
+        if (_unreachableUntil.TryGetValue(server, out var m) && m.NoConnection)
+            _unreachableUntil.TryRemove(KeyValuePair.Create(server, m));
+    }
+
+    /// The mark's cause and when it was set (one user's failure, shown honestly to everyone else as "checked hh:mm by iPop").
+    public bool TryGetUnreachable(string server, DateTime nowUtc, out string? cause, out DateTime markedAtUtc)
+    {
+        var found = _unreachableUntil.TryGetValue(server, out var m) && m.Until > nowUtc;
+        (cause, markedAtUtc) = found ? (m.Cause, m.Until - UnreachableFor) : (null, default);
+        return found;
+    }
+
+    // ── Last sign-in outcome per (user, server): the honest per-site status (BIGIS #55) ──
+    private readonly ConcurrentDictionary<(Guid, string), (NasFailure Failure, DateTime AtUtc, string? Cause)> _outcomes = new();
+
+    public void RecordOutcome(Guid userId, string server, NasFailure failure, string? cause = null) =>
+        _outcomes[(userId, server)] = (failure, DateTime.UtcNow, cause);
+
+    public bool TryGetOutcome(Guid userId, string server, out NasFailure failure, out DateTime atUtc) =>
+        TryGetOutcome(userId, server, out failure, out atUtc, out _);
+
+    public bool TryGetOutcome(Guid userId, string server, out NasFailure failure, out DateTime atUtc, out string? cause)
+    {
+        var found = _outcomes.TryGetValue((userId, server), out var o);
+        (failure, atUtc, cause) = (o.Failure, o.AtUtc, o.Cause);
+        return found;
+    }
+
+    public void ForgetOutcome(Guid userId, string server) => _outcomes.TryRemove((userId, server), out _);
 
     /// <summary>One login per (user, server) at a time: the page fires list + storage together.</summary>
     public SemaphoreSlim LockFor(Guid userId, string server) => _locks.GetOrAdd((userId, server), _ => new SemaphoreSlim(1, 1));

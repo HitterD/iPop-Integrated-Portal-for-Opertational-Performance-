@@ -350,7 +350,7 @@ public class DirectoryReadEndpointsTests
         t.Db.SaveChanges();
 
         var result = await DirectoryEndpoints.EmployeesCore(null, null, null, null, null, boss.Nik, null, null,
-            null, null, null, t.Db, default);
+            null, null, null, t.Db, default, admin: true);   // a NIK key is an Admin's (item 230 C2)
 
         Assert.Equal(2, result.Total);
         Assert.All(result.Items, e => Assert.Equal(boss.Nik, e.ManagerNik));

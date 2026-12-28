@@ -23,10 +23,31 @@
     .m-tickets-detail .tk-grp .v { overflow-wrap: anywhere; min-width: 0; }
     .m-tickets-detail .tk-msg .bub { max-width: 100%; overflow-wrap: anywhere; }
     .m-tickets-detail button, .m-tickets-detail a { min-height: 44px; }
+    /* Reply box stays at the bottom of the screen, above the chat. */
+    .m-tickets-detail .tk-det-b { padding-bottom: 24px; }
+    .m-tickets-detail .tk2-foot { position: sticky; bottom: 0; z-index: 2; padding: 8px 10px calc(8px + var(--m-safe-b, 0px)); background: var(--surface); border-top: 1px solid var(--line); }
+    .m-tickets-detail .tk2-foot > * { max-width: none; }
+    .m-tickets-detail .tk2-done { border: 0; padding: 4px 4px 4px 8px; }
+    .m-tickets-detail .tk2-clip, .m-tickets-detail .tk2-send { width: 44px; height: 44px; }
+    .m-tickets-detail .tk2-cmp { border-radius: 27px; padding: 3px 4px; }
+    .m-tickets-detail .tk2-cmp textarea { font-size: 16px; line-height: 22px; min-height: 44px; padding: 11px 4px; }
+    .m-tickets-detail .tk2-fail button { min-height: 40px; }
+    .m-tickets-detail .tk2-lk { min-height: 0; }
+    .m-tickets-detail .tk2-conf { margin-top: 2px; }
+    .m-tickets-detail .tk-msg { max-width: 94%; }
+    .m-tickets-detail .tk-msg .file a { min-height: 0; padding: 10px 0; }
+    .m-tickets-detail .tk2-day { align-self: center; }
+    /* New ticket stays one column inside its sheet, with the submit bar in the flow. */
+    .m-tickets-new .tk2-new { display: block; overflow: visible; }
+    .m-tickets-new .tk2-fs { overflow: visible; }
+    .m-tickets-new .tk2-l { position: static; }
+    .m-tickets-new .tk2-t > .tk-callout { margin: 0 0 12px; }
+    .m-tickets-new .tk2-bar { border-top: 0; background: none; }
+    .m-tickets-new .tk2-bar .tk-submitbar { padding: 16px 0 0; }
     .m-tickets-new .ph-sheet-body { padding: 0; }
     .m-tickets-new .tk-formwrap { padding: 0 16px 30px; height: auto; overflow: visible; }
     .m-tickets-new .tk-form-h, .m-tickets-new .tk-form h1, .m-tickets-new .tk-form .lead { display: none; }
-    .m-tickets-new .tk-form { max-width: 100%; padding: 0; }
+    .m-tickets-new .tk2-new .tk-form { display: block; max-width: 100%; padding: 0; }
     .m-tickets-new .tk-modg { grid-template-columns: repeat(2, minmax(0, 1fr)); }
     .m-tickets-new .tk-mod { min-width: 0; min-height: 90px; }
     .m-tickets-new .tk-mod > span:not(.ic) { display: none; }

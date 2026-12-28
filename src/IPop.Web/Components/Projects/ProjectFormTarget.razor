@@ -1,0 +1,33 @@
+@using IPop.Application.Projects
+
+@* "New requests land in [group] With status [status]" at the top of the Form builder (theme D). Defaults stay Intake / the first
+   "Not started" status. A new group is not made here: Intake is created when the form is switched on. *@
+<div class="pv2fm-target" data-form-target>
+    <div class="pv2f"><label class="pv2f-l" for="pv2fm-group">New requests land in</label>
+        <select id="pv2fm-group" class="pv2-nm pv2f-in" @onchange="e => OnGroup.InvokeAsync(Guid.TryParse(e.Value?.ToString(), out var g) ? g : null)">
+            @if (!Groups.Any(g => g.Name == "Intake"))
+            {
+                <option value="" selected="@(GroupId is null)">Intake (new group)</option>
+            }
+            @foreach (var g in Groups) { <option value="@g.Id" selected="@(GroupId == g.Id || (GroupId is null && g.Name == "Intake"))">@g.Name</option> }
+        </select></div>
+    <div class="pv2f"><label class="pv2f-l" for="pv2fm-status">With status</label>
+        <select id="pv2fm-status" class="pv2-nm pv2f-in" @onchange="e => OnStatus.InvokeAsync(Guid.TryParse(e.Value?.ToString(), out var s) ? s : null)">
+            @foreach (var o in Starts) { <option value="@o.Id" selected="@(o.Id == Selected)">@o.Label</option> }
+        </select></div>
+</div>
+
+@code {
+    [Parameter] public Guid? GroupId { get; set; }
+    [Parameter] public Guid? StatusId { get; set; }
+    [Parameter] public IReadOnlyList<ProjectGroupDto> Groups { get; set; } = [];
+    [Parameter] public IReadOnlyList<ProjectStatusOptionDto> StatusOptions { get; set; } = [];
+    [Parameter] public EventCallback<Guid?> OnGroup { get; set; }
+    [Parameter] public EventCallback<Guid?> OnStatus { get; set; }
+
+    /// A request cannot start as Done.
+    private IEnumerable<ProjectStatusOptionDto> Starts => StatusOptions.Where(o => o.Stage != "done").OrderBy(o => o.SortOrder);
+
+    /// The chosen status while it still exists, else the first "Not started" (what the server uses too).
+    private Guid? Selected => StatusId is { } id && Starts.Any(o => o.Id == id) ? id : Starts.FirstOrDefault(o => o.Stage == "todo")?.Id;
+}

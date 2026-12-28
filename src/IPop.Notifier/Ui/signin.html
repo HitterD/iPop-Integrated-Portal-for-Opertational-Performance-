@@ -48,41 +48,119 @@ small{position:relative;margin-top:18px;opacity:.6;font-size:12px;text-align:cen
 .paste{display:none;flex-direction:column;gap:8px}
 .pasting .paste{display:flex}
 .paste input{text-transform:uppercase;letter-spacing:.12em;text-align:center;font-weight:650}
-.paste .row{display:flex;gap:8px}
-.paste .row input{flex:1;min-width:0}
-.paste .row button{flex:none;width:96px;height:48px;border-radius:12px;background:#fff;color:#123528;font-weight:700;font-size:14.5px}
-.paste .row button:disabled{opacity:.6}
+.paste .prow{display:flex;gap:8px}
+.paste .prow input{flex:1;min-width:0}
+.paste .prow button{flex:none;width:96px;height:48px;border-radius:12px;background:#fff;color:#123528;font-weight:700;font-size:14.5px}
+.paste .prow button:disabled{opacity:.6}
 .paste .phint{font-size:12.5px;opacity:.75;text-align:center;line-height:1.4}
 .paste .perr{min-height:16px;font-size:12.5px;color:#ffb4ab;text-align:center}
 .link{align-self:center;font-size:12.5px;opacity:.75;text-decoration:underline;cursor:pointer;background:none;color:#fff}
 .link[hidden]{display:none}
+/* v5: the window bar overlays the page so the form gets the full height; height tiers fit 125 % / 150 % */
+.bar{position:absolute;top:0;left:0;right:0;z-index:5}
+.box{justify-content:center;padding-top:34px}
+.brand,.tx{display:flex;flex-direction:column;align-items:center}
+.row{display:flex;align-items:center;justify-content:space-between;gap:10px;min-height:26px}
+.row .adv{margin:0;opacity:.72;font-size:12.5px;text-underline-offset:2px}
+.row .adv:hover{opacity:1}
+@media (max-height:719px){
+  .lg{width:72px;height:72px;border-radius:21px}.lg img{width:52px;height:52px}
+  h4{margin-top:12px} p{margin-bottom:14px} small{margin-top:14px}
+}
+@media (max-height:619px){
+  .box{padding:26px 30px 14px}
+  .lg{width:60px;height:60px;border-radius:18px}.lg img{width:44px;height:44px}
+  h4{font-size:22px;margin:10px 0 2px}
+  p{font-size:13.5px;margin-bottom:12px}
+  p .l2{display:none}
+  form{padding:16px;gap:10px}
+  input,.go{height:44px}
+  .alt{height:42px}
+  small{margin-top:12px}
+  .showsrv small{display:none}
+}
+@media (max-height:519px){
+  .box{padding:16px 24px 10px}
+  .brand{flex-direction:row;gap:12px;width:340px;margin-bottom:10px}
+  .tx{align-items:flex-start}
+  .lg{width:44px;height:44px;border-radius:13px;box-shadow:0 10px 24px -10px rgba(0,0,0,.6)}.lg img{width:32px;height:32px}
+  h4{font-size:19px;margin:0 0 1px}
+  p{font-size:12.5px;line-height:1.35;margin:0;text-align:left}
+  form{padding:14px;gap:8px;border-radius:16px}
+  input,.go,.paste .prow button{height:42px}
+  .alt{height:40px}
+  .err{min-height:17px}
+  small{margin-top:8px;font-size:11.5px;line-height:1.4}
+}
+/* show / hide password */
+.pwbox{position:relative;display:flex}
+.pwbox input{flex:1;min-width:0;padding-right:48px}
+.eye{position:absolute;right:5px;top:50%;transform:translateY(-50%);width:38px;height:38px;border-radius:9px;display:grid;place-items:center;color:rgba(255,255,255,.65);transition:background .15s,color .15s}
+.eye:hover{background:rgba(255,255,255,.1);color:#fff}
+.eye svg{width:17px;height:17px}
+/* Caps Lock notice takes the empty error line, so nothing jumps */
+.caps{display:none;align-items:center;justify-content:center;gap:6px;min-height:18px;font-size:12.5px;color:rgba(255,255,255,.82)}
+.caps svg{width:14px;height:14px}
+.capson .caps{display:flex;animation:drop .22s ease-out}
+.capson #err:empty,#f:has(#err:not(:empty)) .caps{display:none}
+#f:has(#err:not(:empty)) #pw{box-shadow:0 0 0 2px rgba(255,138,128,.85)}
+/* signing in: spinner in the button, the rest of the form rests */
+.go:disabled{display:flex;align-items:center;justify-content:center;gap:8px;opacity:.85}
+.go:disabled::before{content:"";width:16px;height:16px;border-radius:50%;border:2px solid currentColor;border-right-color:transparent;animation:spin .7s linear infinite}
+#f:has(#go:disabled) :is(input,.row,.alt,.or,.pwbox){opacity:.55;pointer-events:none;transition:opacity .2s}
+/* browser wait: the employee-ID part steps aside; "Use employee ID instead" cancels the wait */
+.wait #f > :is(#nik,.pwbox,#server,.row,.caps,#err,#go,.or){display:none}
+.wait #f{animation:swap .24s ease-out}
+body:not(.wait) :is(#again,.links){display:none !important}
+.links{display:flex;justify-content:center;gap:18px}
+.links .link{align-self:auto}
+.link:hover{opacity:1}
+.pasting .paste{animation:drop .24s ease-out}
+:is(.go,.alt,.link,.wc,.eye,.chk,.adv,.paste .prow button):focus-visible{outline:2px solid #fff;outline-offset:2px}
+.chk:focus-visible{border-radius:8px}
+.box :is(small,.adv){opacity:.72}
+@keyframes drop{from{opacity:0;transform:translateY(-4px)}to{opacity:1;transform:none}}
+@keyframes swap{from{opacity:.4;transform:translateY(6px)}to{opacity:1;transform:none}}
+/* sign-in runs before the app's settings exist, so Windows' "Animation effects" off counts too */
+html.reduce-motion .go:disabled::before{animation:spin 1.6s linear infinite !important}
+@media (prefers-reduced-motion:reduce){
+  *,*::before,*::after{animation-duration:.01ms !important;animation-iteration-count:1 !important;transition-duration:.01ms !important}
+  .go:disabled::before{animation:spin 1.6s linear infinite !important;animation-duration:1.6s !important;animation-iteration-count:infinite !important}
+}
 </style>
 </head>
 <body>
-<div class="bar" data-drag><button class="wc" data-min></button><button class="wc x" data-close></button></div>
+<div class="bar" data-drag><button class="wc" data-min aria-label="Minimize"></button><button class="wc x" data-close aria-label="Close"></button></div>
 <div class="box" data-drag>
-  <div class="lg"><img src="ipop-mark.png" alt=""></div>
-  <h4>iPop Notifier</h4>
-  <p>Sign in once with your employee ID.<br>Notifications from iPop and iDesk in one place.</p>
+  <div class="brand">
+    <div class="lg"><img src="ipop-mark.png" alt=""></div>
+    <div class="tx">
+      <h4>iPop Notifier</h4>
+      <p>Sign in once with your employee ID.<span class="l2"><br>Notifications from iPop and iDesk in one place.</span></p>
+    </div>
+  </div>
   <form id="f" autocomplete="off">
-    <input id="nik" placeholder="Employee ID (NIK)" inputmode="numeric" autofocus>
-    <input id="pw" type="password" placeholder="iPop password">
-    <input id="server" placeholder="Server address">
-    <label class="chk"><span class="sw on" id="auto"></span>Start with Windows</label>
-    <div class="err" id="err"></div>
-    <button class="go" id="go">Sign in</button>
+    <input id="nik" placeholder="Employee ID (NIK)" aria-label="Employee ID (NIK)" inputmode="numeric" autofocus>
+    <div class="pwbox"><input id="pw" type="password" placeholder="iPop password" aria-label="iPop password"><button type="button" class="eye" id="eye" aria-label="Show password"></button></div>
+    <input id="server" placeholder="Server address" aria-label="Server address">
+    <div class="row">
+      <label class="chk" id="chk" role="switch" tabindex="0" aria-checked="true"><span class="sw on" id="auto"></span>Start with Windows</label>
+      <span class="adv" id="adv" role="button" tabindex="0">Server…</span>
+    </div>
+    <div class="caps" id="caps" aria-live="polite"><span id="capsIc"></span><span>Caps Lock is on</span></div>
+    <div class="err" id="err" role="alert"></div>
+    <button class="go" id="go" aria-live="polite">Sign in</button>
     <div class="or"><span>or</span></div>
     <button type="button" class="alt" id="browser">Sign in with browser</button>
     <button type="button" class="alt" id="again" hidden>Open browser again</button>
-    <button type="button" class="link" id="pasteLink" hidden>Paste code from browser</button>
     <div class="paste" id="paste">
       <div class="phint">Browser says it can't connect? Go back to the iPop page there: under "Not connected?" it shows a code like ABCD-2345.</div>
-      <div class="row"><input id="pcode" placeholder="ABCD-2345" maxlength="12" autocomplete="off" spellcheck="false" aria-label="Code from the browser"><button type="button" id="pgo">Connect</button></div>
-      <div class="perr" id="perr"></div>
+      <div class="prow"><input id="pcode" placeholder="ABCD-2345" maxlength="12" autocomplete="off" spellcheck="false" aria-label="Code from the browser"><button type="button" id="pgo">Connect</button></div>
+      <div class="perr" id="perr" role="alert"></div>
     </div>
+    <div class="links"><button type="button" class="link" id="pasteLink" hidden>Paste code from browser</button><button type="button" class="link" id="back">Use employee ID instead</button></div>
   </form>
-  <small id="hint">Signed in to iPop in your browser? Choose Sign in with browser and click Authorize there.</small>
-  <span class="adv" id="adv">Server…</span>
+  <small id="hint" aria-live="polite">Signed in to iPop in your browser? Choose Sign in with browser and click Authorize there.</small>
 </div>
 <script src="lucide.min.js"></script>
 <script src="bridge.js"></script>

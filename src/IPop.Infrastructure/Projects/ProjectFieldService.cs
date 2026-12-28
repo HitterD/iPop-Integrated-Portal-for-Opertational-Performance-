@@ -9,7 +9,7 @@ namespace IPop.Infrastructure.Projects;
 
 public sealed class ProjectFieldService(IPopDbContext db) : IProjectFieldService
 {
-    private static readonly string[] Types = ["Text", "Number", "Date", "Dropdown", "Person", "Link"];
+    private static readonly string[] Types = ["Text", "Number", "Date", "Dropdown", "Label", "Person", "Checkbox", "Link"];
 
     public async Task<ProjectFieldResult<IReadOnlyList<ProjectFieldDto>>> ListAsync(Guid actorId, Guid projectId, CancellationToken ct)
     {
@@ -26,7 +26,7 @@ public sealed class ProjectFieldService(IPopDbContext db) : IProjectFieldService
         if (string.IsNullOrEmpty(name) || name.Length > 100) return Fail<ProjectFieldDto>("invalid_name");
         var type = Types.FirstOrDefault(t => string.Equals(t, request.Type, StringComparison.OrdinalIgnoreCase));
         if (type is null) return Fail<ProjectFieldDto>("invalid_type");
-        var options = ValidateOptions(type, request.Options);
+        var options = ProjectFieldOptions.Validate(type, request.Options, request.OptionColors);
         if (options is null) return Fail<ProjectFieldDto>("invalid_options");
         if (await db.Set<ProjectField>().CountAsync(f => f.ProjectId == projectId, ct) >= 10)
             return Fail<ProjectFieldDto>("field_limit");
@@ -37,7 +37,7 @@ public sealed class ProjectFieldService(IPopDbContext db) : IProjectFieldService
         var field = new ProjectField
         {
             Id = Guid.NewGuid(), ProjectId = projectId, Name = name, Type = type,
-            OptionsJson = type == "Dropdown" ? JsonSerializer.Serialize(options) : null,
+            OptionsJson = ProjectFieldOptions.Serialize(type, options),
             SortOrder = last + 100, CreatedAt = DateTime.UtcNow
         };
         db.Set<ProjectField>().Add(field);
@@ -58,15 +58,20 @@ public sealed class ProjectFieldService(IPopDbContext db) : IProjectFieldService
                 return Fail<ProjectFieldDto>("duplicate_name");
             field.Name = name;
         }
-        if (request.Options is not null)
+        if (request.Options is not null || request.OptionColors is not null)
         {
-            var options = ValidateOptions(field.Type, request.Options);
+            // Colours alone keep the names: recolouring a Label never touches the values.
+            var current = ProjectFieldOptions.Parse(field.OptionsJson);
+            var names = request.Options ?? current.Select(o => o.Name).ToList();
+            var colors = request.OptionColors ?? (request.Options is null ? current.Select(o => o.Color).ToList() : null);
+            var options = ProjectFieldOptions.Validate(field.Type, names, colors);
             if (options is null) return Fail<ProjectFieldDto>("invalid_options");
-            if (field.Type == "Dropdown")
+            if (ProjectFieldOptions.IsChoice(field.Type))
             {
-                var existing = await db.Set<ProjectTaskFieldValue>().AnyAsync(v => v.ProjectFieldId == fieldId && !options.Contains(v.Value), ct);
+                var valid = options.Select(o => o.Name).ToList();
+                var existing = await db.Set<ProjectTaskFieldValue>().AnyAsync(v => v.ProjectFieldId == fieldId && !valid.Contains(v.Value), ct);
                 if (existing) return Fail<ProjectFieldDto>("option_in_use");
-                field.OptionsJson = JsonSerializer.Serialize(options);
+                field.OptionsJson = ProjectFieldOptions.Serialize(field.Type, options);
             }
         }
         if (request.SortOrder.HasValue) field.SortOrder = request.SortOrder.Value;
@@ -116,6 +121,8 @@ public sealed class ProjectFieldService(IPopDbContext db) : IProjectFieldService
         var field = await db.Set<ProjectField>().AsNoTracking().FirstOrDefaultAsync(f => f.Id == fieldId && f.ProjectId == projectId, ct);
         if (field is null) return Fail<ProjectFieldValueDto?>("field_not_found");
         var row = await db.Set<ProjectTaskFieldValue>().FirstOrDefaultAsync(v => v.ProjectTaskId == taskId && v.ProjectFieldId == fieldId, ct);
+        // An unticked Checkbox is just an absent value, like any other cleared cell.
+        if (field.Type == "Checkbox" && value is not null && IsFalse(value)) value = null;
         if (string.IsNullOrWhiteSpace(value))
         {
             if (row is not null)
@@ -155,7 +162,9 @@ public sealed class ProjectFieldService(IPopDbContext db) : IProjectFieldService
             case "Date":
                 return DateOnly.TryParseExact(value, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var day)
                     ? day.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) : null;
-            case "Dropdown": return Options(field).Contains(value) ? value : null;
+            case "Dropdown" or "Label":
+                return ProjectFieldOptions.Parse(field.OptionsJson).FirstOrDefault(o => o.Name == value)?.Name;
+            case "Checkbox": return value is "true" or "1" ? "true" : null;
             case "Person":
                 return Guid.TryParse(value, out var userId) && userId != Guid.Empty ? userId.ToString() : null;
             case "Link":
@@ -165,20 +174,14 @@ public sealed class ProjectFieldService(IPopDbContext db) : IProjectFieldService
         }
     }
 
-    private static List<string>? ValidateOptions(string type, IReadOnlyList<string>? submitted)
+    private static bool IsFalse(string value) => value.Trim() is "false" or "0" or "";
+
+    private static ProjectFieldDto Map(ProjectField field)
     {
-        if (type != "Dropdown") return submitted is null or { Count: 0 } ? [] : null;
-        if (submitted is null || submitted.Count is < 1 or > 50) return null;
-        var options = submitted.Select(o => o?.Trim() ?? "").ToList();
-        return options.Any(o => o.Length is 0 or > 100) || options.Distinct(StringComparer.OrdinalIgnoreCase).Count() != options.Count
-            ? null : options;
+        var options = ProjectFieldOptions.Parse(field.OptionsJson);
+        return new(field.Id, field.ProjectId, field.Name, field.Type, options.Select(o => o.Name).ToList(), field.SortOrder,
+            field.Type == "Label" ? options.Select(o => o.Color).ToList() : null);
     }
-
-    private static IReadOnlyList<string> Options(ProjectField field) =>
-        field.OptionsJson is null ? [] : JsonSerializer.Deserialize<List<string>>(field.OptionsJson) ?? [];
-
-    private static ProjectFieldDto Map(ProjectField field) =>
-        new(field.Id, field.ProjectId, field.Name, field.Type, Options(field), field.SortOrder);
 
     private Task<bool> CanRead(Guid actorId, Guid projectId, CancellationToken ct) =>
         db.Projects.AnyAsync(p => p.Id == projectId && p.IsActive &&

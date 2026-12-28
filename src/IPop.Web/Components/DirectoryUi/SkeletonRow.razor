@@ -1,0 +1,12 @@
+@* A row-shaped placeholder, the same height as a person, so the list does not jump when data arrives. *@
+<tr class="dx-sk" style="--i:@Index" aria-hidden="true">
+    <td class="td-check"></td>
+    <td><div class="cell-person"><span class="skel dx-sk-av"></span><div class="cp-text"><span class="skel" style="width:@(120 + Index * 37 % 90)px"></span><span class="skel" style="width:@(80 + Index * 53 % 70)px"></span></div></div></td>
+    <td class="td-dept"><span class="skel" style="width:@(130 + Index * 41 % 80)px"></span></td>
+    <td class="td-status"></td>
+    <td class="td-acts"></td>
+</tr>
+
+@code {
+    [Parameter] public int Index { get; set; }
+}

@@ -1,0 +1,76 @@
+@using IPop.Application.Tickets
+
+@* The ticket's chat: day separators, grouped bubbles, then the replies iDesk has not shown back yet. *@
+@if (Error is not null)
+{
+    <div class="tk-msgs-off" role="alert"><i data-lucide="wifi-off"></i><div>@Error <button type="button" class="tk-btn ghost sm" @onclick="OnReload">Retry</button></div></div>
+}
+else if (Chat is null)
+{
+    <div class="skel l"></div><div class="skel r"></div>
+}
+else
+{
+    @if (Chat.Offline)
+    {
+        <div class="tk-msgs-off"><i data-lucide="wifi-off"></i><div><b>iDesk can't be reached right now.</b>
+            @if (Chat.Last is { } last) { <span> Latest reply — @(last.Sender ?? "ICT"): “@last.Content”</span> }
+            <button type="button" class="tk-btn ghost sm" @onclick="OnReload">Retry</button></div></div>
+    }
+    else if (Chat.Messages.Count == 0 && Pending.Count == 0)
+    {
+        <div class="tk-msgs-empty">No messages yet. ICT's replies show up here.</div>
+    }
+    var day = "";
+    var sender = "";
+    @for (var i = 0; i < Chat.Messages.Count; i++)
+    {
+        var m = Chat.Messages[i];
+        var who = m.Mine ? "You" : m.Sender ?? "ICT";
+        var label = TicketUi.DayLabel(m.CreatedAt);
+        var cont = label == day && who == sender;
+        if (label != day) { <div class="tk2-day" @key="@("day-" + m.Id)"><span>@label</span></div> }
+        day = label; sender = who;
+        var isNew = !m.Mine && i >= Chat.Messages.Count - NewCount;
+        <div class="tk-msg @(m.Mine ? "mine" : "") @(cont ? "cont" : "") @(isNew ? "new" : "")" @key="m.Id">
+            <span class="av" style="background:@(m.Mine ? "var(--accent)" : AvatarPalette.For(who))">@TicketUi.Initials(m.Mine ? MyName : who)</span>
+            <div class="tk2-bw">
+                <div class="bub">@if (!cont) { <span class="who">@who</span> }@m.Content<time>@TicketUi.Clock(m.CreatedAt)</time>
+                    @foreach (var f in m.Attachments)
+                    {
+                        <div class="file"><i data-lucide="@TicketUi.FileIcon(f)"></i><span>@f</span>
+                            @if (!string.IsNullOrEmpty(Url)) { <a href="@Url" target="_blank" rel="noopener noreferrer">Open in iDesk</a> }</div>
+                    }
+                </div>
+            </div>
+        </div>
+    }
+    @foreach (var r in Pending)
+    {
+        <div class="tk-msg mine @(r.Sending ? "wait" : "") @(r.Error is null ? "" : "fail")" @key="r">
+            <span class="av" style="background:var(--accent)">@TicketUi.Initials(MyName)</span>
+            <div class="tk2-bw">
+                <div class="bub"><span class="who">You</span>@r.Text<time>@(r.Sending ? "Sending…" : TicketUi.Clock(r.SentAt))</time></div>
+                @if (r.Error is not null)
+                {
+                    <div class="tk2-fail" role="alert"><i data-lucide="circle-alert"></i><span>@r.Error</span>
+                        <button type="button" @onclick="() => OnRetry.InvokeAsync(r)">Try again</button>
+                        <button type="button" @onclick="() => OnEdit.InvokeAsync(r)">Edit</button></div>
+                }
+            </div>
+        </div>
+    }
+}
+
+@code {
+    [Parameter] public TicketMessagesDto? Chat { get; set; }
+    [Parameter] public IReadOnlyList<TicketReplies.Reply> Pending { get; set; } = [];
+    [Parameter] public int NewCount { get; set; }
+    [Parameter] public string MyName { get; set; } = "You";
+    /// Where attachments open.
+    [Parameter] public string? Url { get; set; }
+    [Parameter] public string? Error { get; set; }
+    [Parameter] public EventCallback OnReload { get; set; }
+    [Parameter] public EventCallback<TicketReplies.Reply> OnRetry { get; set; }
+    [Parameter] public EventCallback<TicketReplies.Reply> OnEdit { get; set; }
+}

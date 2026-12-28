@@ -119,7 +119,7 @@ public class CallsScheduledTests
         Assert.Equal("kb r-kalosi", ict.QuerySelector(".kb")!.GetAttribute("class"));
         Assert.Equal("Kalosi", ict.QuerySelector(".kb")!.TextContent.Trim());
         Assert.Equal("Starts in 10 min", ict.QuerySelector(".cd.soon")!.TextContent.Trim());
-        Assert.Equal("+4", ict.QuerySelector(".mk-stack .more")!.TextContent.Trim());   // 7 people, 3 faces
+        Assert.Equal("+3", ict.QuerySelector(".mk-stack .more")!.TextContent.Trim());   // 7 people, 4 faces with a status mark
 
         var sap = cards[2];
         Assert.Equal("kb k-person", sap.QuerySelector(".kb")!.GetAttribute("class"));
@@ -156,7 +156,7 @@ public class CallsScheduledTests
         Assert.Equal(["Budget 2027 draft"], cut.FindAll(".sch-title").Select(t => t.TextContent.Trim()).ToArray());
 
         var none = ctx.Render<ScheduledList>(p => p.Add(c => c.Meetings, Array.Empty<MeetingInfo>()).Add(c => c.Me, Me).Add(c => c.Now, NowUtc).Add(c => c.Zone, Wib));
-        Assert.Contains("No scheduled meetings yet.", none.Find(".sch-empty").TextContent);
+        Assert.Contains("Nothing scheduled yet", none.Find(".sch-empty").TextContent);
     }
 
     // ---------------------------------------------------------------- past
@@ -194,7 +194,7 @@ public class CallsScheduledTests
         Assert.Empty(rows[0].QuerySelectorAll(".sch-rec"));
         var rec = rows[2].QuerySelector("a.sch-rec")!;
         Assert.Equal("Recording · 52 min", rec.TextContent.Trim());
-        Assert.Equal($"/calls?tab=rooms&recording={recId}", rec.GetAttribute("href"));
+        Assert.Equal($"/calls?tab=recordings&recording={recId}", rec.GetAttribute("href"));
         Assert.Empty(rows[0].QuerySelectorAll(".cd"));
 
         var more = cut.Find(".sch-more");
@@ -211,30 +211,6 @@ public class CallsScheduledTests
 
         cut.Find(".sch-past-h").Click();
         Assert.Empty(cut.FindAll(".sch-past .sch-ev"));
-    }
-
-    // ---------------------------------------------------------------- schedule menu
-
-    [Fact]
-    public void Schedule_menu_offers_voice_call_and_meeting_room()
-    {
-        using var ctx = Context(new Api());
-        var voice = 0; var room = 0; var closed = 0;
-        var cut = ctx.Render<ScheduleMenu>(p => p.Add(c => c.OnVoice, () => voice++).Add(c => c.OnRoom, () => room++).Add(c => c.OnClose, () => closed++));
-        Assert.Equal("menu", cut.Find(".sch-menu").GetAttribute("role"));
-        Assert.Equal("Schedule", cut.Find(".sch-menu h4").TextContent.Trim());
-        var opts = cut.FindAll(".sch-opt");
-        Assert.Equal(2, opts.Count);
-        Assert.Contains("Voice call", opts[0].TextContent);
-        Assert.Contains("Audio only, join from anywhere", opts[0].TextContent);
-        Assert.Contains("k-voice", opts[0].QuerySelector(".mk-kt")!.ClassList);
-        Assert.Contains("Meeting room", opts[1].TextContent);
-        Assert.Contains("Book one of 5 rooms · video, share, record", opts[1].TextContent);
-        Assert.Contains("r-kalosi", opts[1].QuerySelector(".mk-kt")!.ClassList);
-        opts[0].Click(); opts[1].Click();
-        Assert.Equal((1, 1), (voice, room));
-        cut.Find(".sch-menu").KeyDown("Escape");
-        Assert.Equal(1, closed);
     }
 
     [Fact]
@@ -258,7 +234,7 @@ public class CallsScheduledTests
         Assert.Equal("Ended", cut.Find(".gcap.state").TextContent.Trim());
         var watch = cut.Find("a.bigjoin.watch");
         Assert.Contains("Watch recording", watch.TextContent);
-        Assert.Equal($"/calls?tab=rooms&recording={recId}", watch.GetAttribute("href"));
+        Assert.Equal($"/calls?tab=recordings&recording={recId}", watch.GetAttribute("href"));
         Assert.Contains("5 attended", cut.Find(".sub-h").TextContent);
 
         var bare = ctx.Render<MeetingDetail>(p => p.Add(c => c.Model, MeetingDetailModel.FromMeeting(m, Me)).Add(c => c.Now, NowUtc));

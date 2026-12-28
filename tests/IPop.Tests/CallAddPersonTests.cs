@@ -259,7 +259,8 @@ public class CallAddPersonTests
         using var _ = t;
         await Svc(t).SignalAsync(a.Id, new CallSignalRequest(id, "end"), default);
         var h = (await Svc(t).GetHistoryAsync(a.Id, 1, 50, default)).Items.Single();
-        Assert.Equal((b.Name, "B"), (h.PeerName, h.PeerNik));
+        // NIK is admin-only (a is not an admin): the peer is identified by user id for call back / chat / profile.
+        Assert.Equal((b.Name, (string?)null, (Guid?)b.Id), (h.PeerName, h.PeerNik, h.PeerUserId));
     }
 
     [Theory]

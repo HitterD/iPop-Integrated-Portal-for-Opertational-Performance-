@@ -2,6 +2,7 @@ using IPop.Application.Notifications;
 using IPop.Core.Entities;
 using IPop.Infrastructure.Persistence;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Logging;
 
 namespace IPop.Infrastructure.Notifications;
 
@@ -22,13 +23,14 @@ public static class ChatHistoryNotifications
     /// Writes/refreshes the rows for the people who should get this message in their history. Returns the users whose
     /// row changed. People who already read the room (count of unread from others = 0) are skipped.
     public static async Task<List<Guid>> UpsertAsync(IPopDbContext db, Guid roomId, Guid senderId, string name, string preview,
-        IReadOnlyCollection<Guid> recipients, DateTime at, CancellationToken ct)
+        IReadOnlyCollection<Guid> recipients, DateTime at, CancellationToken ct,
+        IReadOnlyDictionary<Guid, string>? quiet = null, ILogger? log = null)
     {
         var changed = new List<Guid>();
         if (recipients.Count == 0) return changed;
         var client = await EnsureClientAsync(db, ct);
         var url = $"/chat/{roomId}";
-        var title200 = name.Length > 150 ? name[..150] : name;
+        var shortName = NotificationText.Cut(name, 150);   // room for the "new messages" count
         var body = preview.Length > 500 ? preview[..500] : preview;
 
         // How far each recipient has read: unread = messages from others after that point.
@@ -54,14 +56,14 @@ public static class ChatHistoryNotifications
                         req = new NotificationRequest
                         {
                             Id = Guid.NewGuid(), ClientId = client.Id, IdempotencyKey = key, Priority = "normal", EventType = EventType,
-                            Title = TitleOf(title200, count), Body = body, TargetUrl = url, ActorUserId = senderId,
+                            Title = TitleOf(shortName, count), Body = body, TargetUrl = url, ActorUserId = senderId,
                             Status = NotificationStatus.Delivered, AcceptedAt = now, DeliveredAt = now, CreatedAt = now, UpdatedAt = now,
                         };
                         db.NotificationRequests.Add(req);
                     }
                     else
                     {
-                        req.Title = TitleOf(title200, count);
+                        req.Title = TitleOf(shortName, count);
                         req.Body = body;
                         req.ActorUserId = senderId;
                         req.DeliveredAt = now;
@@ -70,11 +72,13 @@ public static class ChatHistoryNotifications
                     var d = await db.NotificationDeliveries.FirstOrDefaultAsync(x => x.RequestId == req.Id && x.UserId == uid, ct);
                     if (d is null)
                     {
-                        db.NotificationDeliveries.Add(new NotificationDelivery
+                        d = new NotificationDelivery
                         {
                             Id = Guid.NewGuid(), RequestId = req.Id, UserId = uid, Status = NotificationStatus.Delivered, Channel = "signalr",
                             AttemptCount = 1, DeliveredAt = at, CreatedAt = now, UpdatedAt = now,
-                        });
+                        };
+                        NotificationFocus.Stamp(req, d, now);
+                        db.NotificationDeliveries.Add(d);
                     }
                     else
                     {
@@ -82,10 +86,14 @@ public static class ChatHistoryNotifications
                         d.Status = NotificationStatus.Delivered;
                         d.ReadAt = null;
                         d.AcknowledgedAt = null;
+                        d.DoneAt = null;
                         d.DeliveredAt = at;
+                        d.TargetKey ??= NotificationTargetKey.Of(url);   // a row from before grouping
                         d.UpdatedAt = now;
                     }
+                    d.QuietReason = quiet?.GetValueOrDefault(uid);   // of the newest message
                     await db.SaveChangesAsync(ct);
+                    await NotificationGroupActions.BringBackAsync(db, [uid], d.TargetKey, req.Id, log, ct);   // its mentions, when all was Done
                     changed.Add(uid);
                     break;
                 }
@@ -139,7 +147,7 @@ public static class ChatHistoryNotifications
         if (client is not null) return client;
         client = new NotificationGatewayClient
         {
-            Id = Guid.NewGuid(), ClientId = ClientSlug, SecretHash = "internal-no-secret", AllowedEventTypes = "chat.mention,chat.emergency",
+            Id = Guid.NewGuid(), ClientId = ClientSlug, SecretHash = IPop.Application.Notifications.GatewayModules.InternalSecret, AllowedEventTypes = "chat.mention,chat.emergency",
             RateLimitPerSecond = 0, MaxRecipients = 10000, IsActive = true, CreatedAt = DateTime.UtcNow,
         };
         db.NotificationGatewayClients.Add(client);

@@ -7,7 +7,7 @@ namespace IPop.Web.Services;
 
 /// The meeting room the user is in (one at a time). Lives for the session so the meeting keeps running while
 /// the user moves between modules; MeetingRoomOverlay draws it, js/meeting-rooms.js owns the media.
-public sealed class MeetingRoomState : IAsyncDisposable
+public sealed partial class MeetingRoomState : IAsyncDisposable
 {
     private readonly AuthState auth;
     private readonly IJSRuntime js;
@@ -20,6 +20,9 @@ public sealed class MeetingRoomState : IAsyncDisposable
         this.auth = auth; this.js = js; this.calls = calls; this.toasts = toasts;
         // A 1:1/group call or scheduled meeting is about to use the microphone: one at a time, so leave the room.
         calls.MediaStarting += OnCallMediaStartingAsync;
+        // The host changed the passcode, or an edit removed or invited me: what Invite shares must follow while I am inside.
+        meetingSub = auth.On<Guid>(IPop.Application.Realtime.RealtimeEvents.MeetingChanged, OnMeetingChanged);
+        auth.HubReconnected += RefreshRoomPassword;      // a change while the connection was down
     }
 
     private async Task OnCallMediaStartingAsync()
@@ -70,8 +73,13 @@ public sealed class MeetingRoomState : IAsyncDisposable
     /// Never throws: HTTP/JSON failures return "media_unavailable"; a media failure after the room was set returns
     /// "connect_failed" and leaves no half-joined room behind, so a retry of the same key really connects.
     /// <paramref name="password"/>: the booking's 6 digits for someone who is not invited (v2 §1.3); invited people send none.
-    /// Booking errors: "no_booking", "password_required", "wrong_password", "too_many_attempts".
-    public async Task<(string? Error, IReadOnlyList<string> Suggestions)> JoinAsync(string key, string? password = null)
+    /// Booking errors: "no_booking", "password_required", "wrong_password", "not_invited", "too_many_attempts".
+    public Task<(string? Error, IReadOnlyList<string> Suggestions)> JoinAsync(string key, string? password = null) =>
+        JoinCoreAsync(key, () => auth.SendAsync(HttpMethod.Post, $"/api/meeting-rooms/{key}/join",
+            string.IsNullOrEmpty(password) ? null : new { password }));
+
+    /// <paramref name="post"/> asks the API for the room token (room key + passcode, or a meeting link).
+    private async Task<(string? Error, IReadOnlyList<string> Suggestions)> JoinCoreAsync(string key, Func<Task<HttpResponseMessage>> post)
     {
         if (Room?.Key == key) { Minimized = false; Raise(); return (null, []); }
         if (calls.HasLiveCall) return ("in_call", []);
@@ -83,8 +91,7 @@ public sealed class MeetingRoomState : IAsyncDisposable
             MeetingRoomJoinDto? dto;
             try
             {
-                var res = await auth.SendAsync(HttpMethod.Post, $"/api/meeting-rooms/{key}/join",
-                    string.IsNullOrEmpty(password) ? null : new { password });
+                var res = await post();
                 if (!res.IsSuccessStatusCode) return await ReadJoinErrorAsync(res);
                 dto = await res.Content.ReadFromJsonAsync<MeetingRoomJoinDto>();
             }
@@ -100,11 +107,12 @@ public sealed class MeetingRoomState : IAsyncDisposable
             MicOn = CamOn = Sharing = RecordingPc = false; RecordingServer = null; People = []; ConnectionState = "connecting";
             MeetingTitle = null;
             Raise();
+            await NativeCallAsync(dto.Name);   // the Android app's call mode: without it the Audio menu cannot move the sound
             bool ok;
             try
             {
                 ok = await js.InvokeAsync<bool>("ipopRooms.join", dto.Url, dto.Token, selfRef,
-                    new { stageId = "mr-stage", stripId = "mr-strip", inputDeviceId = calls.InputDeviceId });
+                    new { stageId = "mr-stage", stripId = "mr-strip" });
             }
             catch (Exception e) when (e is JSException or TaskCanceledException or InvalidOperationException)
             {
@@ -116,6 +124,7 @@ public sealed class MeetingRoomState : IAsyncDisposable
                 try { await js.InvokeVoidAsync("ipopRooms.leave"); }
                 catch (Exception e) when (e is JSException or TaskCanceledException or InvalidOperationException) { }
                 finally { leaving = false; }
+                await NativeCallAsync(null);
                 Clear();
                 Raise();
                 return ("connect_failed", []);
@@ -169,10 +178,25 @@ public sealed class MeetingRoomState : IAsyncDisposable
         finally
         {
             leaving = false;
+            await NativeCallAsync(null);   // after the media is closed, like CallState
             // Whatever the browser did, the old room must not linger (JoinAsync's room switch relies on it).
             Clear();
             Raise();
         }
+    }
+
+    /// Native Android app (no-op in a browser: ipopNative is missing or does nothing): a Meeting Room is a call to the phone,
+    /// so audio routing (earpiece / speaker / Bluetooth) and the "on a call" notification follow it. name = null ends it.
+    /// A live 1:1 / group call owns that state: it ends the room first (MediaStarting), so a room never ends someone else's call.
+    private async Task NativeCallAsync(string? name)
+    {
+        if (name is null && calls.HasLiveCall) return;
+        try
+        {
+            if (name is not null) await js.InvokeVoidAsync("ipopNative.callStarted", name);
+            else await js.InvokeVoidAsync("ipopNative.callEnded");
+        }
+        catch (Exception e) when (e is JSException or JSDisconnectedException or TaskCanceledException or InvalidOperationException) { }
     }
 
     private void Clear()
@@ -180,7 +204,7 @@ public sealed class MeetingRoomState : IAsyncDisposable
         Room = null; People = []; MicOn = CamOn = Sharing = RecordingPc = false; RecordingServer = null;
         Minimized = false; MeetingTitle = null; ConnectionState = "";
         chat.Clear(); chatIds.Clear(); Unread = 0; ChatOpen = false;
-        Booking = null; leavingWarnedFor = null; CameraCount = 0; RoomPassword = null; passwordFor = null;
+        Booking = null; leavingWarnedFor = null; CameraCount = 0; RoomPassword = null; passwordFor = null; MeetingCode = null;
     }
 
     public async Task ToggleMicAsync()
@@ -218,6 +242,15 @@ public sealed class MeetingRoomState : IAsyncDisposable
     public async Task StopPcRecordingAsync() { await js.InvokeVoidAsync("ipopRooms.stopPcRecording"); RecordingPc = false; Raise(); }
 
     /// null = started; else error code from the API ("already_recording", "egress_unavailable", …)
+    /// Other meetings use every server recorder. A failed question is "no": the click itself then gives the real answer.
+    public async Task<bool> ServerRecordersFullAsync()
+    {
+        try { return (await auth.GetResultAsync<RecordersAnswer>("/api/meeting-rooms/recorders")) is { Status: GetStatus.Ok, Value.Full: true }; }
+        catch (Exception e) when (e is HttpRequestException or TaskCanceledException or System.Text.Json.JsonException) { return false; }
+    }
+
+    private sealed record RecordersAnswer(bool Full);
+
     public async Task<string?> StartServerRecordingAsync()
     {
         if (Room is null) return "not_in_room";
@@ -309,7 +342,9 @@ public sealed class MeetingRoomState : IAsyncDisposable
             catch (Exception e) when (e is FormatException or KeyNotFoundException or InvalidOperationException) { RecordingServer = null; }
             // Booking writes can race and briefly revert: the UI just follows (no toasts), except the 1-minute
             // "next booking" notice, which fires once per takeover moment.
+            var was = Booking;
             Booking = ParseBooking(doc);
+            NoticeLockChange(was, Booking);
         }
         if (Booking is { MeetingId: var bookingMeeting } && bookingMeeting != Guid.Empty && bookingMeeting != passwordFor)
         {
@@ -317,7 +352,7 @@ public sealed class MeetingRoomState : IAsyncDisposable
             RoomPassword = null;
             _ = LoadRoomPasswordAsync(bookingMeeting);
         }
-        else if (Booking is null) { passwordFor = null; RoomPassword = null; }
+        else if (Booking is null) { passwordFor = null; RoomPassword = null; MeetingCode = null; }
         if (Booking is { Leaving: true, TakeoverAt: { } takeover, NextStartAt: var next } && leavingWarnedFor != takeover)
         {
             leavingWarnedFor = takeover;
@@ -434,7 +469,8 @@ public sealed class MeetingRoomState : IAsyncDisposable
 
     /// The current booking from the room metadata. Leaving = this user is not allowed in the next booking and will be
     /// moved out at TakeoverAt (the API fills the list only from one minute before).
-    public record BookingInfo(Guid OrganizerId, DateTime EndAt, DateTime? NextStartAt, DateTime? TakeoverAt, bool Leaving, Guid MeetingId = default);
+    public record BookingInfo(Guid OrganizerId, DateTime EndAt, DateTime? NextStartAt, DateTime? TakeoverAt, bool Leaving, Guid MeetingId = default,
+        DateTime? LockedAt = null, string? LockedBy = null);
 
     public BookingInfo? Booking { get; private set; }
     public bool IsOrganizer => Booking is { } b && MyId != Guid.Empty && b.OrganizerId == MyId;
@@ -515,7 +551,10 @@ public sealed class MeetingRoomState : IAsyncDisposable
             var leaving = me is not null && b.TryGetProperty("leaving", out var l) && l.ValueKind == JsonValueKind.Array
                 && l.EnumerateArray().Any(x => x.ValueKind == JsonValueKind.String && x.GetString() == me);
             var meetingId = b.TryGetProperty("meetingId", out var mid) && mid.ValueKind == JsonValueKind.String && mid.TryGetGuid(out var g) ? g : Guid.Empty;
-            return new BookingInfo(organizer, end, Time(b, "nextStartAt"), Time(b, "takeoverAt"), leaving, meetingId);
+            var (lockedAt, lockedBy) = b.TryGetProperty("locked", out var lk) && lk.ValueKind == JsonValueKind.Object && Time(lk, "at") is { } at
+                ? (at, lk.TryGetProperty("by", out var by) && by.ValueKind == JsonValueKind.String ? by.GetString() : null)
+                : ((DateTime?)null, (string?)null);
+            return new BookingInfo(organizer, end, Time(b, "nextStartAt"), Time(b, "takeoverAt"), leaving, meetingId, lockedAt, lockedBy);
         }
         catch (Exception e) when (e is InvalidOperationException or FormatException) { return null; }
     }
@@ -526,18 +565,29 @@ public sealed class MeetingRoomState : IAsyncDisposable
     /// to them (a password guest or anyone else gets null or 404). Never taken from room metadata.
     public string? RoomPassword { get; private set; }
     private Guid? passwordFor;
+    private int passwordLoad;
+    private readonly IDisposable meetingSub;
 
-    private sealed record MeetingPasswordDto(Guid Id, string? RoomPassword);
+    internal void OnMeetingChanged(Guid meetingId) { if (meetingId == passwordFor) RefreshRoomPassword(); }
+
+    /// Reads the passcode and Meeting ID again for the booking I am in; the server decides whether I still get them.
+    private void RefreshRoomPassword() { if (Room is not null && passwordFor is { } id) _ = LoadRoomPasswordAsync(id); }
+
+    private sealed record MeetingPasswordDto(Guid Id, string? RoomPassword, string? MeetingCode = null);
 
     private async Task LoadRoomPasswordAsync(Guid meetingId)
     {
+        var load = ++passwordLoad;      // answers can cross: only the newest counts
         try
         {
-            var res = await auth.SendAsync(HttpMethod.Get, $"/api/meetings/{meetingId}");
-            if (!res.IsSuccessStatusCode) return;
-            var dto = await res.Content.ReadFromJsonAsync<MeetingPasswordDto>(ChatJson);
-            if (passwordFor != meetingId || Room is null) return;
+            using var res = await auth.SendAsync(HttpMethod.Get, $"/api/meetings/{meetingId}");
+            // 403/404: not (or no longer) invited, so nothing to share. Other failures keep what is known.
+            var refused = res.StatusCode is System.Net.HttpStatusCode.Forbidden or System.Net.HttpStatusCode.NotFound;
+            if (!res.IsSuccessStatusCode && !refused) return;
+            var dto = refused ? null : await res.Content.ReadFromJsonAsync<MeetingPasswordDto>(ChatJson);
+            if (load != passwordLoad || passwordFor != meetingId || Room is null) return;
             RoomPassword = dto?.RoomPassword is { Length: 6 } pw ? pw : null;
+            MeetingCode = dto?.MeetingCode is { Length: 9 } code ? code : null;
             Raise();
         }
         catch (Exception e) when (e is HttpRequestException or JsonException or TaskCanceledException or NotSupportedException) { }
@@ -579,6 +629,8 @@ public sealed class MeetingRoomState : IAsyncDisposable
     public async ValueTask DisposeAsync()
     {
         calls.MediaStarting -= OnCallMediaStartingAsync;
+        auth.HubReconnected -= RefreshRoomPassword;
+        meetingSub.Dispose();
         try { await LeaveAsync(); } catch (JSDisconnectedException) { } catch (TaskCanceledException) { }
         selfRef?.Dispose();
     }

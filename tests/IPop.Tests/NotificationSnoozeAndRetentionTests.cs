@@ -84,7 +84,8 @@ public class NotificationSnoozeAndRetentionTests
 
         AddDelivery(t, c, me.Id, "chat.mention", NotificationStatus.Read, "Old Read", "k1", old);
         AddDelivery(t, c, me.Id, "mail.new", NotificationStatus.Delivered, "Old Unread", "k2", old); // in-app unread kept
-        AddDelivery(t, c, me.Id, "news.broadcast", NotificationStatus.Delivered, "Old Push", "k4", old, channel: NotificationChannel.Push); // purged
+        AddDelivery(t, c, me.Id, "news.broadcast", NotificationStatus.Delivered, "Old Push", "k4", old, channel: NotificationChannel.Push); // unread: 180 days, like the in-app ones
+        AddDelivery(t, c, me.Id, "news.broadcast", NotificationStatus.Delivered, "Very Old Push", "k6", DateTime.UtcNow.AddDays(-185), channel: NotificationChannel.Push); // purged
         AddDelivery(t, c, me.Id, "news.broadcast", NotificationStatus.Delivered, "Fresh Push", "k5", fresh, channel: NotificationChannel.Push);
         AddDelivery(t, c, me.Id, "task.assigned", NotificationStatus.Read, "Fresh Read", "k3", fresh);
 
@@ -101,7 +102,8 @@ public class NotificationSnoozeAndRetentionTests
         var remaining = await v.NotificationDeliveries.Include(d => d.Request).ToListAsync();
         Assert.DoesNotContain(remaining, d => d.Request.Title == "Old Read");
         Assert.Contains(remaining, d => d.Request.Title == "Old Unread");
-        Assert.DoesNotContain(remaining, d => d.Request.Title == "Old Push");
+        Assert.Contains(remaining, d => d.Request.Title == "Old Push");
+        Assert.DoesNotContain(remaining, d => d.Request.Title == "Very Old Push");
         Assert.Contains(remaining, d => d.Request.Title == "Fresh Push");
         Assert.Contains(remaining, d => d.Request.Title == "Fresh Read");
     }

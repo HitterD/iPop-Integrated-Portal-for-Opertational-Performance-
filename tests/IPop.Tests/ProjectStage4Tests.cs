@@ -313,14 +313,14 @@ public sealed class ProjectStage4Tests
         using var e = new Env();
         var task = await e.TaskAsync("mapping");
         var db = e.T.Verify();
-        var n = await ProjectCommentMentions.NotifyAsync(db, e.Gw, task, e.Member.Id,
+        var n = await ProjectCommentMentions.NotifyAsync(db, e.Gw, task, Guid.NewGuid(), e.Member.Id,
             $"Thanks @{e.Owner.Name}, also @{e.Viewer.Name} and @{e.Owner.Name} again; @{e.Member.Name} @{e.Outsider.Name} @nobody", default);
         Assert.Equal(2, n);
         Assert.Equal(2, e.Gw.Sent.Count(s => s.Event == "project.task_mention"));
         Assert.Contains(e.Gw.Sent, s => s.Event == "project.task_mention" && s.User == e.Owner.Id);
         Assert.Contains(e.Gw.Sent, s => s.Event == "project.task_mention" && s.User == e.Viewer.Id);
         Assert.DoesNotContain(e.Gw.Sent, s => s.User == e.Member.Id || s.User == e.Outsider.Id);
-        Assert.Equal(0, await ProjectCommentMentions.NotifyAsync(db, e.Gw, task, e.Member.Id, "no mentions here, mail me at a@b.c", default));
+        Assert.Equal(0, await ProjectCommentMentions.NotifyAsync(db, e.Gw, task, Guid.NewGuid(), e.Member.Id, "no mentions here, mail me at a@b.c", default));
     }
 
     private sealed class FailingTemplates(Func<TemplateResult<ProjectTemplateDto>> create) : IProjectTemplateService
@@ -330,6 +330,7 @@ public sealed class ProjectStage4Tests
         public Task<IReadOnlyList<ProjectTemplateCategoryDto>> CategoriesAsync(Guid actorId, CancellationToken ct) => throw new NotImplementedException();
         public Task<TemplateResult<ProjectTemplateDetailDto>> GetAsync(Guid actorId, Guid templateId, CancellationToken ct) => throw new NotImplementedException();
         public Task<ProjectTemplateScopeDto> ScopeAsync(Guid actorId, CancellationToken ct) => throw new NotImplementedException();
+        public Task<TemplateResult<TemplateSourcePreviewDto>> PreviewAsync(Guid actorId, Guid projectId, CancellationToken ct) => throw new NotImplementedException();
         public Task<TemplateResult<ProjectDto>> CreateProjectAsync(Guid actorId, CreateProjectFromTemplateRequest req, CancellationToken ct) => throw new NotImplementedException();
         public Task<TemplateResult<bool>> DeleteAsync(Guid actorId, Guid templateId, bool isAdmin, CancellationToken ct) => throw new NotImplementedException();
     }

@@ -1,5 +1,6 @@
 using IPop.Application.Chat;
 using IPop.Application.Notifications;
+using IPop.Infrastructure.Notifications;
 using IPop.Core.Entities;
 using IPop.Infrastructure.Persistence;
 using Microsoft.EntityFrameworkCore;
@@ -17,13 +18,16 @@ public sealed class NotificationGateway(
     ILogger<NotificationGateway> logger,
     IPopDbContext db,
     INotificationRealtimeBroadcaster broadcaster,
-    IPop.Infrastructure.Notifications.Push.PushQueue? push = null) : INotificationGateway
+    IPop.Infrastructure.Notifications.Push.PushQueue? push = null,
+    NotificationOptions? options = null) : INotificationGateway
 {
     private const string ChatClientId = "chat"; // well-known internal client for chat-originated notifications
 
     public async Task SendMentionNotificationAsync(Guid recipientId, string senderName, string roomName, string preview, bool isHighPriority, CancellationToken ct, Guid? messageId = null, Guid? roomId = null, Guid? senderId = null)
     {
-        logger.LogInformation("Notification: Mention for {RecipientId} from {Sender} in {Room}: {Preview}", recipientId, senderName, roomName, preview);
+        preview = MeetingLinkMask.Hide(preview);   // the row, the hub and the push job all use it
+        // Ids only: the server log is readable outside iPop and outlives a deleted message.
+        logger.LogInformation("Mention notification: message {MessageId}, room {RoomId}, recipient {RecipientId}", messageId, roomId, recipientId);
 
         var now = DateTime.UtcNow;
 
@@ -35,7 +39,7 @@ public sealed class NotificationGateway(
             {
                 Id = Guid.NewGuid(),
                 ClientId = ChatClientId,
-                SecretHash = "internal-no-secret", // not used for auth; internal path
+                SecretHash = GatewayModules.InternalSecret, // not used for auth; internal path
                 AllowedIps = null,
                 AllowedEventTypes = "chat.mention,chat.emergency",
                 RateLimitPerSecond = 0,
@@ -65,7 +69,7 @@ public sealed class NotificationGateway(
             IdempotencyKey = idempotencyKey,
             Priority = isHighPriority ? "high" : "normal",
             EventType = "chat.mention",
-            Title = $"Mention in {roomName}",
+            Title = NotificationText.Title($"Mention in {roomName}"),   // a DM's is the sender's name
             Body = preview,
             TargetUrl = targetUrl,
             ActorUserId = senderId,
@@ -91,6 +95,7 @@ public sealed class NotificationGateway(
             UpdatedAt = now
         };
 
+        NotificationFocus.Stamp(request, delivery, now);
         db.NotificationDeliveries.Add(delivery);
 
         // Windows toast intent, saved atomically with the notification. Room mute/archive was checked
@@ -100,6 +105,7 @@ public sealed class NotificationGateway(
                 $"{senderName} mentioned you · {roomName}");
 
         await db.SaveChangesAsync(ct);
+        await NotificationGroupActions.BringBackAsync(db, [recipientId], delivery.TargetKey, request.Id, logger, ct);
         push?.Notify();
 
         // Push to the recipient's live connections so badge + inbox react immediately.
@@ -119,7 +125,8 @@ public sealed class NotificationGateway(
                 request.EventType,
                 request.Priority,
                 targetUrl,
-                senderId);
+                senderId).WithFocus(delivery, request);
+            if ((await NotificationQuiet.HidesContentAsync(db, [recipientId], isChat: false, options ?? NotificationOptions.Default, ct)).Count > 0) state = state with { HideContent = true };
 
             await broadcaster.BroadcastAsync(new[] { state }, ct);
         }
@@ -129,9 +136,11 @@ public sealed class NotificationGateway(
         }
     }
 
-    public async Task SendEmergencyNotificationAsync(IReadOnlyList<Guid> recipientIds, string senderName, string roomName, string content, CancellationToken ct, Guid? roomId = null, Guid? senderId = null)
+    public async Task SendEmergencyNotificationAsync(IReadOnlyList<Guid> recipientIds, string senderName, string roomName, string content, CancellationToken ct, Guid? roomId = null, Guid? senderId = null, Guid? messageId = null)
     {
-        logger.LogWarning("EMERGENCY Notification: {Sender} in {Room} to {Count} recipients: {Content}", senderName, roomName, recipientIds.Count, content);
+        content = MeetingLinkMask.Hide(content);
+        // Ids only, as above. A count, not a list: an emergency can go to thousands (the delivery rows say who).
+        logger.LogWarning("Emergency notification: message {MessageId}, room {RoomId}, {Count} recipient(s)", messageId, roomId, recipientIds.Count);
 
         var now = DateTime.UtcNow;
 
@@ -142,7 +151,7 @@ public sealed class NotificationGateway(
             {
                 Id = Guid.NewGuid(),
                 ClientId = ChatClientId,
-                SecretHash = "internal-no-secret",
+                SecretHash = GatewayModules.InternalSecret,
                 AllowedIps = null,
                 AllowedEventTypes = "chat.mention,chat.emergency",
                 RateLimitPerSecond = 0,
@@ -161,10 +170,10 @@ public sealed class NotificationGateway(
         {
             Id = Guid.NewGuid(),
             ClientId = client.Id,
-            IdempotencyKey = $"chat-emergency-{Guid.NewGuid():N}",
+            IdempotencyKey = $"chat-emergency-{messageId ?? Guid.NewGuid():N}",
             Priority = "high",
             EventType = "chat.emergency",
-            Title = $"EMERGENCY in {roomName}",
+            Title = NotificationText.Title($"EMERGENCY in {roomName}"),
             Body = content,
             TargetUrl = targetUrl,
             ActorUserId = senderId,
@@ -190,17 +199,19 @@ public sealed class NotificationGateway(
             UpdatedAt = now
         }).ToList();
 
+        foreach (var d in deliveries) NotificationFocus.Stamp(request, d, now);
         db.NotificationDeliveries.AddRange(deliveries);
         // This is the in-app alert (bell row + banner). The Windows toast comes from the chat
         // message's own push job, which already ignores mutes for emergencies; queueing one here
         // too would toast every recipient twice.
         await db.SaveChangesAsync(ct);
+        await NotificationGroupActions.BringBackAsync(db, recipientIds, NotificationTargetKey.Of(targetUrl), request.Id, logger, ct);
 
         try
         {
             var states = deliveries.Select(d => new NotificationDeliveryState(
                 request.Id, d.UserId, d.Status, d.Channel, d.AttemptCount, d.DeliveredAt, d.ReadAt, d.AcknowledgedAt,
-                request.Title, request.Body, request.EventType, request.Priority, targetUrl, senderId)).ToList();
+                request.Title, request.Body, request.EventType, request.Priority, targetUrl, senderId).WithFocus(d, request)).ToList();
 
             await broadcaster.BroadcastAsync(states, ct);
         }

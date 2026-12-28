@@ -8,7 +8,7 @@ namespace IPop.Tests;
 /// room opened before the hub was up (fresh tab from a push notification) still ends up "read".
 public class ChatMarkReadTests
 {
-    private static MessageDto Msg(string senderNik) => new(Guid.NewGuid(), Guid.Empty, Guid.NewGuid(), senderNik, senderNik,
+    private static MessageDto Msg(string senderNik) => new(Guid.NewGuid(), Guid.Empty, ChatTestIds.Of(senderNik), senderNik, senderNik,
         "text", "hi", DateTime.UtcNow, null, false, null, null, null, null, 0, null, [], [], [], false, Guid.NewGuid());
 
     [Fact]
@@ -18,7 +18,7 @@ public class ChatMarkReadTests
         var newest = Msg("B");
         var list = new List<MessageDto> { older, newest, Msg("A") };
 
-        Assert.Same(newest, ChatState.LatestReadable(list, "a", _ => false));
+        Assert.Same(newest, ChatState.LatestReadable(list, ChatTestIds.Of("A"), _ => false));
     }
 
     [Fact]
@@ -27,7 +27,7 @@ public class ChatMarkReadTests
         var mine = Msg("A");
         var list = new List<MessageDto> { Msg("A"), mine };
 
-        Assert.Same(mine, ChatState.LatestReadable(list, "A", _ => false));
+        Assert.Same(mine, ChatState.LatestReadable(list, ChatTestIds.Of("A"), _ => false));
     }
 
     [Fact]
@@ -37,8 +37,8 @@ public class ChatMarkReadTests
         var pending = Msg("A");
         var list = new List<MessageDto> { confirmed, pending };
 
-        Assert.Same(confirmed, ChatState.LatestReadable(list, "A", id => id == pending.Id));
-        Assert.Null(ChatState.LatestReadable([], "A", _ => false));
+        Assert.Same(confirmed, ChatState.LatestReadable(list, ChatTestIds.Of("A"), id => id == pending.Id));
+        Assert.Null(ChatState.LatestReadable([], ChatTestIds.Of("A"), _ => false));
     }
     // ── Only an attended Chat page marks read; your own receipt never flips your bubbles ──
 
@@ -158,7 +158,7 @@ public class ChatMarkReadTests
         var room = Guid.NewGuid();
         var (ctx, chat) = await OpenAsync(room);
         using var _ = ctx;
-        var mine = In(room, "A") with { DeliveryStatus = "sent" };
+        var mine = In(room, "A") with { DeliveryStatus = "sent", SenderId = MyId };
         chat.ActiveMessages.Add(mine);
 
         chat.OnSeenUpdate(new SeenUpdateDto(mine.Id, new SeenByDto(MyId, "Me", null, null, DateTime.UtcNow), 1, 2));

@@ -70,6 +70,8 @@ public static class NativePush
         if (p.DeliveryId is { } deliveryId) d["deliveryId"] = deliveryId;
         if (p.RequireInteraction) d["urgent"] = "1";
         if (p.Sender is { Length: > 0 } sender) d["sender"] = sender;
+        // "none" = shown without sound (a KPI mail). FCM data takes no null values: absent = the channel decides.
+        if (p.Sound is { } sound) d["sound"] = sound;
         if (PushDispatcher.ChatRoomOf(p.Url) is { } roomId) d["roomId"] = roomId.ToString();
         return d;
     }

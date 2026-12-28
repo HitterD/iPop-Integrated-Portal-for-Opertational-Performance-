@@ -72,6 +72,23 @@ public class SpreadsheetService(IDevExpressDocumentFactory factory) : ISpreadshe
         }, ct);
     }
 
+    public Task<byte[]> ConvertToXlsxAsync(Stream excelStream, string fileName, CancellationToken ct = default)
+    {
+        var format = Path.GetExtension(fileName).ToLowerInvariant() switch
+        {
+            ".xls" => DocumentFormat.Xls, ".xlsm" => DocumentFormat.Xlsm, _ => DocumentFormat.Xlsx,
+        };
+        return Task.Run(() =>
+        {
+            using var workbook = factory.CreateWorkbook();
+            if (excelStream.CanSeek) excelStream.Position = 0;
+            workbook.LoadDocument(excelStream, format);
+            using var xlsx = new MemoryStream();
+            workbook.SaveDocument(xlsx, DocumentFormat.Xlsx);
+            return xlsx.ToArray();
+        }, ct);
+    }
+
     public Task<List<string[]>> ReadSheetDataAsync(Stream excelStream, string? sheetName = null, CancellationToken ct = default)
     {
         return Task.Run(() =>

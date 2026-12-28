@@ -436,7 +436,7 @@ public class GlobalSearchTests
     // ── Directory ────────────────────────────────────────────────────────────
 
     [Fact]
-    public async Task Directory_ranks_exact_name_first_and_keeps_the_nik_for_calendar_actions()
+    public async Task Directory_ranks_exact_name_first_and_keeps_a_link_key_for_calendar_actions()
     {
         using var t = new TestDb();
         var me = t.AddUser("D_ME");
@@ -447,9 +447,14 @@ public class GlobalSearchTests
         var r = await new DirectorySearchProvider(t.Verify()).SearchAsync(Q(me.Id, "rina"), Ct);
         Assert.Equal(2, r.Total);
         Assert.Equal(SearchMatch.TitleExact, r.Items[0].Match);
-        Assert.Equal("D_1", r.Items[0].Nik);
+        // Office rule: a non-admin never gets a NIK; the calendar/invite actions get the user id as their key.
+        Assert.Equal(exact.Id.ToString(), r.Items[0].Nik);
         Assert.Equal("free", r.Items[0].Status);
         Assert.Equal($"/directory/person/{exact.Id}", r.Items[0].Url);
+
+        var admin = t.AddAdmin("D_ADM");
+        var asAdmin = await new DirectorySearchProvider(t.Verify()).SearchAsync(Q(admin.Id, "rina"), Ct);
+        Assert.Equal("D_1", asAdmin.Items[0].Nik);   // an admin keeps the NIK
     }
 
     // ── Files (NAS) ──────────────────────────────────────────────────────────

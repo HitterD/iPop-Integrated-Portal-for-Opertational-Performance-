@@ -33,7 +33,7 @@
 }
 <article class="mk-detail" aria-label="@m.Title">
     <div class="band @cls">
-        <svg class="bean" viewBox="0 0 100 100" aria-hidden="true"><path fill="#fff" d="M50 4c22 0 40 20 40 46S72 96 50 96 10 76 10 50 28 4 50 4Zm-6 10c-8 10-6 22 0 34s8 24-2 36c14-2 22-14 18-30-3-12-12-22-10-34 0-2-2-6-6-6Z"/></svg>
+        @if (m.Kind == MeetingKinds.Room && MeetingKinds.RoomName(m.RoomKey) is not null) { <RoomArt Key="@(m.RoomKey ?? "")" Bare="true" /> }
         <div class="band-top">
             <span class="gcap"><i data-lucide="@MeetingKinds.Icon(m.Kind)" aria-hidden="true"></i>@MeetingKinds.Caption(m.Kind, m.RoomKey)</span>
             @if (stateText is not null) { <span class="gcap state @stateCls">@stateText</span> }
@@ -47,15 +47,15 @@
         @if (ended && !m.Cancelled && m.Recordings.Count > 0)
         {
             <div class="joinbar">
-                <a class="bigjoin watch" href="@($"/calls?tab=rooms&recording={m.Recordings[0].Id}")"><i data-lucide="play" aria-hidden="true"></i>Watch recording</a>
+                <a class="bigjoin watch" href="@($"/calls?tab=recordings&recording={m.Recordings[0].Id}")"><i data-lucide="play" aria-hidden="true"></i>Watch recording</a>
             </div>
         }
-        else if (joinable || (OnRespond.HasDelegate && m.Kind == MeetingKinds.InPerson && !m.OrganizerIsMe && m.MyResponse is not null && !m.Cancelled && !ended))
+        else if (joinable || (OnRespond.HasDelegate && m.NoCall && !m.OrganizerIsMe && m.MyResponse is not null && !m.Cancelled && !ended))
         {
             <div class="joinbar">
                 @if (joinable && !canJoin)
                 {
-                    <button type="button" class="bigjoin" disabled>@verb<small>Join opens 10 min before</small></button>
+                    <button type="button" class="bigjoin" disabled>@verb<small>@m.JoinOpensText</small></button>
                 }
                 else if (joinable && OnJoin.HasDelegate)
                 {
@@ -81,13 +81,22 @@
     </div>
 
     <div class="acts">
-        @if (m.JoinHref is not null && !m.Cancelled)
+        @if (m.ShowsPassword && !ended)
         {
-            <button type="button" class="act copy" @onclick="CopyLinkAsync"><i><i data-lucide="link"></i></i>Copy link</button>
+            @* A room booking is shared with its own link: the Invite panel below (Meeting rooms 10). *@
+            <button type="button" class="act invite" @ref="inviteRef" @onclick="ShowInviteAsync"><i><i data-lucide="user-plus"></i></i>Invite</button>
         }
-        @if (!m.OrganizerIsMe && !string.IsNullOrEmpty(m.OrganizerKey))
+        else if (m.JoinHref is not null && !m.Cancelled)
         {
-            <a class="act host" href="@PLinks.Chat(m.OrganizerKey)"><i><i data-lucide="message-circle"></i></i>Message host</a>
+            <button type="button" class="act copy" @onclick="() => CopyAsync(m.JoinHref!, true)"><i><i data-lucide="link"></i></i>Copy link</button>
+        }
+        else if (m.ExternalLink is { } ext && !m.Cancelled)
+        {
+            <a class="act open" href="@ext" target="_blank" rel="noopener noreferrer"><i><i data-lucide="external-link"></i></i>Open link</a>
+        }
+        @if (!m.OrganizerIsMe && m.OrganizerId is { } hostId)
+        {
+            <a class="act host" href="@PLinks.Chat(hostId)"><i><i data-lucide="message-circle"></i></i>Message host</a>
         }
         @if (OnOpenCalendar.HasDelegate)
         {
@@ -105,6 +114,10 @@
             }
         }
     </div>
+    @if (m.ShowsRoleNote)
+    {
+        <div class="note-s"><i data-lucide="info" aria-hidden="true"></i><span>Only <b>@m.OrganizerFirstName</b> can change or cancel this. @if (m.OrganizerId is { } noteHostId) { <a href="@PLinks.Chat(noteHostId)">Message host</a><text> to ask.</text> }</span></div>
+    }
 
     <div class="d-body">
         <div class="ig">
@@ -127,7 +140,14 @@
             {
                 <div class="ir where">
                     <span class="tile k-voice"><i data-lucide="headphones" aria-hidden="true"></i></span>
-                    <span class="t"><b>Voice call</b><span>Audio only · join from anywhere, PC or phone</span></span>
+                    <span class="t"><b>Group call</b><span>Audio only · join from anywhere, PC or phone</span></span>
+                </div>
+            }
+            else if (m.Kind == MeetingKinds.Event)
+            {
+                <div class="ir where">
+                    <span class="tile k-event"><i data-lucide="calendar" aria-hidden="true"></i></span>
+                    <span class="t"><b>Event</b><span>Meeting with RSVP · no iPop call</span></span>
                 </div>
             }
             else if (!string.IsNullOrWhiteSpace(m.Location))
@@ -137,10 +157,39 @@
                     <span class="t"><b>@m.Location</b><span>In person · no call link</span></span>
                 </div>
             }
+            @if (m.Kind == MeetingKinds.Event && !string.IsNullOrWhiteSpace(m.Location))
+            {
+                <div class="ir location">
+                    <span class="tile k-person"><i data-lucide="map-pin" aria-hidden="true"></i></span>
+                    <span class="t"><b>@m.Location</b><span>Location</span></span>
+                </div>
+            }
+            @if (m.ExternalLink is { } link)
+            {
+                <div class="ir link">
+                    <span class="tile t-blue"><i data-lucide="video" aria-hidden="true"></i></span>
+                    <span class="t"><b>Link</b><a href="@link" target="_blank" rel="noopener noreferrer">@m.Link!.Trim()</a></span>
+                    <button type="button" class="v copy" title="Copy link" aria-label="Copy link" @onclick="() => CopyAsync(link, false)"><i data-lucide="copy" aria-hidden="true"></i></button>
+                </div>
+            }
             <div class="ir organizer">
-                <PersonAvatar Nik="@m.OrganizerKey" Name="@m.OrganizerName" Size="30" Decorative="true" />
+                <PersonAvatar UserId="@m.OrganizerId" Name="@m.OrganizerName" Size="30" Decorative="true" />
                 <span class="t"><b>@m.OrganizerName@(m.OrganizerIsMe ? " (you)" : "")</b><span>Organizer</span></span>
             </div>
+            @if (!string.IsNullOrWhiteSpace(m.ChatGroupName))
+            {
+                <div class="ir chatgroup">
+                    <span class="tile t-teal"><i data-lucide="message-circle" aria-hidden="true"></i></span>
+                    <span class="t"><b>@m.ChatGroupName</b><span>Chat group · the meeting is posted there</span></span>
+                </div>
+            }
+            @if (m.Visibility is { } vis)
+            {
+                <div class="ir visibility">
+                    <span class="tile t-grey"><i data-lucide="@(vis == "Private" ? "lock" : "eye")" aria-hidden="true"></i></span>
+                    <span class="t"><b>@vis</b><span>Visibility · @(vis == "Private" ? "always Busy to others" : "others see Busy")</span></span>
+                </div>
+            }
             @if (!string.IsNullOrWhiteSpace(m.Agenda))
             {
                 <div class="ir agenda">
@@ -148,11 +197,11 @@
                     <span class="t"><span>Agenda</span><p>@m.Agenda</p></span>
                 </div>
             }
-            @if (OnRespond.HasDelegate && m.Kind != MeetingKinds.InPerson && !m.OrganizerIsMe && m.MyResponse is not null && !m.Cancelled && !ended)
+            @if (OnRespond.HasDelegate && !m.NoCall && !m.OrganizerIsMe && m.MyResponse is not null && !m.Cancelled && !ended)
             {
                 <div class="ir reply">
                     <span class="tile t-green"><i data-lucide="circle-check" aria-hidden="true"></i></span>
-                    <span class="t"><b>Your answer</b><span>@IPop.Web.Pages.CallsSchedule.RsvpLabel(m.MyResponse)</span></span>
+                    <span class="t"><b>Your answer</b>@if (m.MyResponse is null or "pending") { <span>Let @m.OrganizerFirstName know</span> }</span>
                     <span class="mk-seg" role="group" aria-label="Your answer">
                         @foreach (var (value, label, _) in Answers)
                         {
@@ -162,12 +211,12 @@
                     </span>
                 </div>
             }
-            @if (m.ReminderMinutes is { } rem && rem > 0 && !ended)
+            @if (m.ShowsReminder(now) && m.ReminderMinutes is { } rem)
             {
+                @* A notification only (the gateway sends no email for meeting reminders); the lead is the organizer's choice. *@
                 <div class="ir reminder">
                     <span class="tile t-purple"><i data-lucide="bell" aria-hidden="true"></i></span>
-                    <span class="t"><b>Reminder</b><span>Notification and email</span></span>
-                    <span class="selv">@MeetingKinds.ReminderLabel(rem)</span>
+                    <span class="t"><b>Reminder</b><span>@(m.CanManage ? "Notification" : "Set by organizer") · @MeetingKinds.ReminderLabel(rem)</span></span>
                 </div>
             }
         </div>
@@ -194,6 +243,8 @@
 </article>
 
 @code {
+    // "Message host" goes by the organizer's user id; without one (a Calendar row with no owner id) there is no link.
+
     [Parameter, EditorRequired] public MeetingDetailModel Model { get; set; } = default!;
     /// UTC now (defaults to DateTime.UtcNow); the host re-renders on its own clock.
     [Parameter] public DateTime? Now { get; set; }
@@ -208,6 +259,14 @@
     /// In-person meetings: Going / Maybe / Can't go in the header (accept | maybe | decline).
     [Parameter] public EventCallback<string> OnRespond { get; set; }
 
+    private ElementReference inviteRef;
+
+    private async Task ShowInviteAsync()
+    {
+        try { await JS.InvokeVoidAsync("ipopInvite.reveal", inviteRef); }
+        catch (Exception e) when (e is JSException or InvalidOperationException or TaskCanceledException or JSDisconnectedException) { }
+    }
+
     private static readonly (string Value, string Label, string? Icon)[] Answers =
         [("accept", "Going", "check"), ("maybe", "Maybe", null), ("decline", "Can't go", null)];
 
@@ -219,7 +278,7 @@
             @foreach (var p in people)
             {
                 <div class="@(state == "no" ? "prow dim" : "prow")">
-                    <PersonAvatar Nik="@p.Key" Name="@p.Name" Size="30" Decorative="true" />
+                    <PersonAvatar UserId="@p.UserId" Name="@p.Name" Size="30" Decorative="true" />
                     <span class="n"><b>@p.Name@(p.IsMe ? " (you)" : "")</b><span>@PersonNote(p)</span></span>
                     <span class="st @state" aria-hidden="true"><i data-lucide="@(state switch { "yes" => "check", "no" => "x", _ => "ellipsis" })"></i></span>
                 </div>
@@ -236,10 +295,10 @@
         catch (Exception e) when (e is JSException or InvalidOperationException or TaskCanceledException or JSDisconnectedException) { }
     }
 
-    private async Task CopyLinkAsync()
+    /// Copies the iPop meeting link (<paramref name="address"/> relative to the site) or the typed external link (absolute).
+    private async Task CopyAsync(string address, bool inApp)
     {
-        if (Model.JoinHref is not { } href) return;
-        var url = Nav.ToAbsoluteUri(href).ToString();
+        var url = inApp ? Nav.ToAbsoluteUri(address).ToString() : address;
         bool ok;
         try { ok = await JS.InvokeAsync<bool>("ipopLinks.copy", url); }
         catch (Exception e) when (e is JSException or InvalidOperationException or TaskCanceledException or JSDisconnectedException) { ok = false; }
