@@ -327,20 +327,6 @@ const RATNA_NAME = 'Ratna Wulandari', BUDI_NAME = 'Budi Santoso', GROUP = 'Line 
     assert.equal(s.asked.filter(a => a.includes(`/rooms/${budiDm}/messages?before=`)).length, 0, 'the other chat was searched for it');
   });
 
-  await run('A block answered late marks the person it was for, not the one on screen', async () => {
-    const s = await open(); await openChat(s);
-    await click(s, RATNA_NAME); await shown(s, DM, RATNA_NAME, 'start'); await dismissTour(s, 300);
-    const block = hold(s, `/api/chat/users/${RATNA.id}/block`, { method: 'POST', reply: {} });   // never reaches the server
-    await openInfo(s, RATNA_NAME);
-    await s.page.locator('.inset-action-row', { hasText: 'Block contact' }).click();
-    await confirmIt(s); await block.wanted();
-    await s.page.mouse.click(300, 500);                                  // closes the panel, as a click outside it does
-    await click(s, BUDI_NAME); await shown(s, budiDm, BUDI_NAME, 'the next chat');
-    await block.release();
-    if (!await s.page.locator('.inset-action-row', { hasText: /lock contact/ }).count()) await openInfo(s, BUDI_NAME);
-    assert.equal(await s.page.locator('.inset-action-row', { hasText: 'Unblock contact' }).count(), 0, 'Budi shows as blocked');
-  });
-
   // ── Messages go where they were sent from ──
 
   await run('A voice message still uploading is sent to the chat it was recorded in', async () => {

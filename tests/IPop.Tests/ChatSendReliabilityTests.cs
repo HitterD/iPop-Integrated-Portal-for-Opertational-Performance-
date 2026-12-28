@@ -61,16 +61,16 @@ public class ChatSendReliabilityTests
         var c = (await rig.Chat.SendMessageAsync("third"))!;
 
         rig.Chat.ApplySendResult(rig.Room, b.IdempotencyKey,
-            new SendMessageResultDto(false, rig.Room, b.IdempotencyKey, Error: "blocked"));
+            new SendMessageResultDto(false, rig.Room, b.IdempotencyKey, Error: "not_project_member"));
 
         Assert.True(rig.Chat.IsFailed(b.TempId));
         Assert.False(rig.Chat.IsFailed(a.TempId));
         Assert.False(rig.Chat.IsFailed(c.TempId));
-        Assert.Equal(ChatState.SendErrorText("blocked"), rig.Chat.SendFailureText(b.TempId));
+        Assert.Equal(ChatState.SendErrorText("not_project_member"), rig.Chat.SendFailureText(b.TempId));
         // Content stays on the failed bubble.
         Assert.Equal("second", rig.Chat.ActiveMessages.Single(m => m.Id == b.TempId).Content);
         var settled = Assert.Single(rig.Settled);
-        Assert.Equal((b.IdempotencyKey, SendState.Failed, "blocked"), (settled.IdempotencyKey, settled.State, settled.Error));
+        Assert.Equal((b.IdempotencyKey, SendState.Failed, "not_project_member"), (settled.IdempotencyKey, settled.State, settled.Error));
     }
 
     [Fact]

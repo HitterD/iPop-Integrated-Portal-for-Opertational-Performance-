@@ -87,7 +87,6 @@ public partial class ChatState
         "forbidden" => "You don't have permission to send messages.",
         "unauthorized" => "Your session expired. Sign in again, then retry.",
         "room_not_found" => "You're no longer a member of this conversation.",
-        "blocked" => "You can't message this person.",
         "message_not_found" => "The message you replied to was deleted.",
         "not_project_member" => "You mentioned a project or task you're not a member of.",
         "idempotency_conflict" => "This message conflicts with one already sent. Copy it and send again.",

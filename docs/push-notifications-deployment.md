@@ -112,7 +112,7 @@ Toasts follow Windows settings. If a user sees nothing:
 - Calls: sticky toast with **Jawab/Tolak**, closed on every device once the call is answered,
   declined, or missed. "Tolak" uses a 2-minute signed token (no sign-in needed from the service
   worker). The ring push TTL equals the ring timeout, so a late ring never arrives.
-- Respected: quiet hours, muted types, muted/archived rooms, blocked senders. Emergencies and
+- Respected: quiet hours, muted types, muted/archived rooms. Emergencies and
   calls bypass them.
 - Each browser is one subscription (Settings lists them). Sign-out removes this browser's
   subscription. The push service reporting 404/410 deletes it automatically.

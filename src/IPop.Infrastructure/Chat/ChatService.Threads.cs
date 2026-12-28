@@ -30,8 +30,6 @@ public sealed partial class ChatService
 
         if (!isMember)
             return new MessageResultDto(false, null, "room_not_found");
-        if (await IsBlockedInDmAsync(parent.RoomId, senderId, ct))
-            return new MessageResultDto(false, null, "blocked");
         if (!ChatLimits.SenderTypes.Contains(req.Type ?? "text"))
             return new MessageResultDto(false, null, "invalid_type");
         if (!PollVotes.IsValidNew(req.Content))

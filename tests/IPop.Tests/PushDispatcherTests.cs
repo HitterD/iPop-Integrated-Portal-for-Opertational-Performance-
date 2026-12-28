@@ -106,27 +106,27 @@ public class PushDispatcherTests
     }
 
     [Fact]
-    public async Task ChatMessage_SkipsMutedArchivedLeftAndBlockers()
+    public async Task ChatMessage_SkipsMutedArchivedAndLeft_ButNotAnOldBlock()
     {
         using var t = new TestDb();
         var sender = t.AddUser("S");
         var muted = t.AddUser("M"); var archived = t.AddUser("R"); var left = t.AddUser("L");
-        var blocker = t.AddUser("B"); var muteExpired = t.AddUser("E"); var ok = t.AddUser("O");
+        var oldBlock = t.AddUser("B"); var muteExpired = t.AddUser("E"); var ok = t.AddUser("O");
         var room = t.AddRoom("group", "G");
         t.AddMember(room.Id, sender.Id);
-        foreach (var u in new[] { muted, archived, blocker, muteExpired, ok }) t.AddMember(room.Id, u.Id);
+        foreach (var u in new[] { muted, archived, oldBlock, muteExpired, ok }) t.AddMember(room.Id, u.Id);
         t.AddMember(room.Id, left.Id, leftAt: DateTime.UtcNow.AddDays(-1));
-        foreach (var u in new[] { muted, archived, left, blocker, muteExpired, ok }) Subscribe(t, u.Id);
+        foreach (var u in new[] { muted, archived, left, oldBlock, muteExpired, ok }) Subscribe(t, u.Id);
         t.AddSettings(muted.Id, room.Id, s => s.IsMuted = true);
         t.AddSettings(archived.Id, room.Id, s => s.IsArchived = true);
         t.AddSettings(muteExpired.Id, room.Id, s => { s.IsMuted = true; s.MuteExpiresAt = DateTime.UtcNow.AddMinutes(-1); });
-        t.Db.UserBlocks.Add(new UserBlock { UserId = blocker.Id, BlockedUserId = sender.Id, CreatedAt = DateTime.UtcNow });
+        t.Db.UserBlocks.Add(new UserBlock { UserId = oldBlock.Id, BlockedUserId = sender.Id, CreatedAt = DateTime.UtcNow });   // "Block contact" is gone; old rows hold nothing back
         t.Db.SaveChanges();
         var msg = t.AddMessage(room.Id, sender.Id, "x");
 
         var tr = await Push(t, "chat", msg.Id);
 
-        Assert.Equal(new[] { muteExpired.Id, ok.Id }.OrderBy(x => x), tr.Recipients.OrderBy(x => x));
+        Assert.Equal(new[] { oldBlock.Id, muteExpired.Id, ok.Id }.OrderBy(x => x), tr.Recipients.OrderBy(x => x));
     }
 
     [Fact]
@@ -194,6 +194,33 @@ public class PushDispatcherTests
         var only = Assert.Single(tr.Sent);
         Assert.True(only.Payload.RequireInteraction);
         Assert.True(only.Urgent);
+    }
+
+    /// "Block contact" was removed (owner, 2026-12-28): a row left in UserBlocks no longer holds back a push, sent the way the app sends it.
+    [Theory]
+    [InlineData("dm", "text")]
+    [InlineData("group", "text")]
+    [InlineData("group", "emergency")]
+    public async Task AnOldBlockRow_StillGetsTheMessage_ThePush_AndTheBellRow(string roomType, string type)
+    {
+        using var t = new TestDb();
+        var sender = t.AddUser("S"); var oldBlock = t.AddUser("B");
+        var room = t.AddRoom(roomType, roomType == "group" ? "Gedung" : null);
+        t.AddMember(room.Id, sender.Id, "owner"); t.AddMember(room.Id, oldBlock.Id); Subscribe(t, oldBlock.Id);
+        t.Db.UserBlocks.Add(new UserBlock { UserId = oldBlock.Id, BlockedUserId = sender.Id, CreatedAt = DateTime.UtcNow });
+        t.Db.SaveChanges();
+        var tr = new RecordingTransport();
+
+        var svc = new IPop.Infrastructure.Chat.ChatService(t.Verify());
+        var sent = type == "emergency" ? await svc.SendEmergencyBroadcastAsync(sender.Id, room.Id, "Evakuasi sekarang", default)
+            : await svc.SendMessageAsync(sender.Id, new(room.Id, "Evakuasi sekarang", Guid.NewGuid(), null, null), default);
+        Assert.True(sent.Success, sent.Error);
+        if (type == "emergency") await Enqueue(t, "chat", sent.Message!.Id);   // its endpoint queues the push; SendMessage does it itself
+        await Run(t, tr);
+
+        var only = Assert.Single(tr.Sent);
+        Assert.Equal((oldBlock.Id, "Evakuasi sekarang", type == "emergency"), (only.Sub.UserId, only.Payload.Body, only.Urgent));
+        if (type != "emergency") Assert.Contains(t.Verify().NotificationDeliveries, d => d.UserId == oldBlock.Id);
     }
 
     [Theory]

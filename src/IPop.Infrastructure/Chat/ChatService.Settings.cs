@@ -228,33 +228,4 @@ public sealed partial class ChatService
 
         return new DeleteRoomResultDto(true, null, memberIds, orphans);
     }
-
-    public async Task<bool> BlockUserAsync(Guid userId, Guid blockedUserId, CancellationToken ct)
-    {
-        if (userId == blockedUserId || !await db.Users.AnyAsync(u => u.Id == blockedUserId && u.IsActive, ct)) return false;
-        var existing = await db.UserBlocks.AnyAsync(b => b.UserId == userId && b.BlockedUserId == blockedUserId, ct);
-        if (existing) return true;
-
-        db.UserBlocks.Add(new UserBlock { UserId = userId, BlockedUserId = blockedUserId, CreatedAt = DateTime.UtcNow });
-        await db.SaveChangesAsync(ct);
-        return true;
-    }
-
-    public async Task<bool> UnblockUserAsync(Guid userId, Guid blockedUserId, CancellationToken ct)
-    {
-        var existing = await db.UserBlocks.FirstOrDefaultAsync(b => b.UserId == userId && b.BlockedUserId == blockedUserId, ct);
-        if (existing is null) return true;
-
-        db.UserBlocks.Remove(existing);
-        await db.SaveChangesAsync(ct);
-        return true;
-    }
-
-    public async Task<IReadOnlyList<Guid>> GetBlockedUserIdsAsync(Guid userId, CancellationToken ct)
-    {
-        return await db.UserBlocks.AsNoTracking()
-            .Where(b => b.UserId == userId)
-            .Select(b => b.BlockedUserId)
-            .ToListAsync(ct);
-    }
 }

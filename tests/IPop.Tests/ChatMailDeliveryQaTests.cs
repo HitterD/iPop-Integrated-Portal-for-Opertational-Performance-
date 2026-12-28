@@ -8,7 +8,7 @@ using Xunit;
 
 namespace IPop.Tests;
 
-/// Chat / mail QA 2026-10-06: nobody is notified twice, blocks hold on every path, thread
+/// Chat / mail QA 2026-10-06: nobody is notified twice, an old block holds nothing back, thread
 /// mentions count, a late-added member starts with nothing unread, and a mail that reached the
 /// inbox is never reported as failed.
 public class ChatMailDeliveryQaTests
@@ -27,7 +27,7 @@ public class ChatMailDeliveryQaTests
     private static SendMessageRequest Msg(Guid room, string text, Guid? key = null) => new(room, text, key ?? Guid.NewGuid(), null, null);
 
     [Fact]
-    public async Task Blocked_user_cannot_forward_or_thread_reply_into_the_dm()
+    public async Task An_old_block_row_stops_neither_a_send_nor_a_forward_nor_a_thread_reply_into_the_dm()
     {
         using var t = new TestDb();
         var a = t.AddUser("BLK_A"); var b = t.AddUser("BLK_B");
@@ -38,13 +38,15 @@ public class ChatMailDeliveryQaTests
         t.Db.UserBlocks.Add(new UserBlock { UserId = a.Id, BlockedUserId = b.Id, CreatedAt = DateTime.UtcNow });
         t.Db.SaveChanges();
 
+        var sent = await new ChatService(t.Verify()).SendMessageAsync(b.Id, Msg(dm, "after block"), default);
         var fwd = await new ChatService(t.Verify()).ForwardMessageAsync(b.Id, inGroup.Message!.Id, dm, default);
-        var thread = await new ChatService(t.Verify()).SendThreadReplyAsync(b.Id, inDm.Message!.Id, Msg(dm, "sneaky"), default);
+        var thread = await new ChatService(t.Verify()).SendThreadReplyAsync(b.Id, inDm.Message!.Id, Msg(dm, "reply after block"), default);
 
-        Assert.Equal("blocked", fwd.Error);
-        Assert.Equal("blocked", thread.Error);
+        Assert.True(sent.Success, sent.Error);
+        Assert.True(fwd.Success, fwd.Error);
+        Assert.True(thread.Success, thread.Error);
         await using var v = t.Verify();
-        Assert.False(await v.ChatMessages.AnyAsync(m => m.RoomId == dm && m.Content == "sneaky"));
+        Assert.Equal(4, await v.ChatMessages.CountAsync(m => m.RoomId == dm && m.SenderId == b.Id));
     }
 
     [Fact]
