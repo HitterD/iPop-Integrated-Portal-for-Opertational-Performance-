@@ -965,14 +965,9 @@ public sealed partial class ProjectService(IPopDbContext db, INotificationGatewa
         var newStatus = resolved.Stage;
 
         // DETAIL MAX: dependency guard — cannot move to "done" unless all listed dependencies are "done"
-        if (newStatus == "done" && task.Status != "done")
-        {
-            var (canComplete, unmet) = await ValidateTaskDependenciesAsync(taskId, actorId, ct);
-            if (!canComplete)
-            {
-                return new TaskResultDto(false, null, "unmet_dependencies");
-            }
-        }
+        if (newStatus == "done" && task.Status != "done"
+            && (await UnmetDependenciesAsync([taskId], ct)).Count > 0)
+            return new TaskResultDto(false, null, "unmet_dependencies");
 
         Guid? nextRecurringId = null;
         var moveOldStage = task.Status;
@@ -1333,28 +1328,19 @@ public sealed partial class ProjectService(IPopDbContext db, INotificationGatewa
 
     public async Task<int> RecalculateProgressAsync(Guid projectId, CancellationToken ct)
     {
-        var project = await db.Projects.FirstOrDefaultAsync(p => p.Id == projectId, ct);
-        if (project is null) return 0;
-
-        var tasks = await db.ProjectTasks
+        // Top-level tasks only. Counted in SQL: this runs on every move and save, so no task is loaded.
+        var count = await db.ProjectTasks
             .Where(t => t.ProjectId == projectId && t.ParentTaskId == null)
-            .ToListAsync(ct);
+            .GroupBy(t => t.ProjectId)
+            .Select(g => new { Total = g.Count(), Done = g.Count(t => t.Status == "done") })
+            .FirstOrDefaultAsync(ct);
+        var progress = count is null ? 0 : Math.Clamp((int)Math.Round(count.Done * 100.0 / count.Total), 0, 100);
 
-        if (tasks.Count == 0)
-        {
-            project.Progress = 0;
-            project.UpdatedAt = DateTime.UtcNow;
-            await db.SaveChangesAsync(ct);
-            return 0;
-        }
-
-        var done = tasks.Count(t => t.Status == "done");
-        var progress = (int)Math.Round(done * 100.0 / tasks.Count);
-
-        project.Progress = Math.Clamp(progress, 0, 100);
-        project.UpdatedAt = DateTime.UtcNow;
-        await db.SaveChangesAsync(ct);
-        return project.Progress;
+        // UpdatedAt moves with it: the project list is ordered by that.
+        var now = DateTime.UtcNow;
+        var found = await db.Projects.Where(p => p.Id == projectId)
+            .ExecuteUpdateAsync(s => s.SetProperty(p => p.Progress, progress).SetProperty(p => p.UpdatedAt, now), ct);
+        return found == 0 ? 0 : progress;
     }
 
     // ──────────────────────────────────────────────────────────────────────────
@@ -1437,9 +1423,12 @@ public sealed partial class ProjectService(IPopDbContext db, INotificationGatewa
         var subDone = t.Subtasks.Count(s => s.Status == "done");
 
         // Fase 2 — Diskusi Tugas: penanda jumlah komentar, lampiran, pengingat aktif.
-        var commentCount = await db.ProjectTaskComments.CountAsync(c => c.TaskId == taskId && !c.IsDeleted, ct);
-        var attachmentCount = await db.ProjectTaskAttachments.CountAsync(a => a.TaskId == taskId && !a.IsDeleted, ct);
-        var hasReminder = await db.ProjectTaskReminders.AnyAsync(r => r.TaskId == taskId && r.SentAt == null, ct);
+        var marks = await db.ProjectTasks.Where(x => x.Id == taskId).Select(x => new
+        {
+            Comments = db.ProjectTaskComments.Count(c => c.TaskId == x.Id && !c.IsDeleted),
+            Attachments = db.ProjectTaskAttachments.Count(a => a.TaskId == x.Id && !a.IsDeleted),
+            Reminder = db.ProjectTaskReminders.Any(r => r.TaskId == x.Id && r.SentAt == null),
+        }).FirstAsync(ct);
 
         var deps = (await DependencyRefsAsync([taskId], ct)).GetValueOrDefault(taskId) ?? [];
 
@@ -1450,7 +1439,7 @@ public sealed partial class ProjectService(IPopDbContext db, INotificationGatewa
             t.Tags,
             t.CreatedById, t.CreatedBy?.Name ?? "Unknown",
             ass, subCount, subDone, t.CreatedAt, t.UpdatedAt,
-            commentCount, attachmentCount, hasReminder, t.GroupId,
+            marks.Comments, marks.Attachments, marks.Reminder, t.GroupId,
             deps, t.Status != "done" && deps.Any(d => d.Status != "done"), CompletedAt: t.CompletedAt, StatusOptionId: t.StatusOptionId,
                 DeadlineDate: t.DeadlineDate, ConstraintType: t.ConstraintType, ConstraintDate: t.ConstraintDate);
     }
