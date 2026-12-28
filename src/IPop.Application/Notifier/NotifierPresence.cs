@@ -11,6 +11,13 @@ public readonly record struct NotifierPc(string? RemoteIp, string? LocalIps);
 /// reports the PC's. Anything unknown counts as "same PC", so the rule can only err towards no double.
 public static class NotifierPresence
 {
+    /// First Notifier that shows the 08:00/13:00 summary itself (agreed with the Notifier, 2026-12-28). Older ones ignore it, so
+    /// their PCs keep getting it from the browser.
+    public static readonly Version ShowsDigestFrom = new(1, 10, 0);
+
+    /// The version is the one the app reports with its heartbeat; missing or unreadable = an old one.
+    public static bool ShowsDigest(string? appVersion) => Version.TryParse(appVersion, out var v) && v >= ShowsDigestFrom;
+
     /// Browser labels end with the OS ("Chrome · Windows"), see PushEndpoints.DeviceLabel.
     public static bool IsWindowsBrowser(string? label) => label is not null && label.EndsWith("· Windows", StringComparison.Ordinal);
 

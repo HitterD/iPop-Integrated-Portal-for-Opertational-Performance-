@@ -161,15 +161,17 @@ public sealed partial class PushDispatcher(IPopDbContext db, IWebPushTransport t
     /// <see cref="IDesktopToastSink"/>; for gateway notifications the app already receives them over the notification hub.
     /// Web Push skips only the browsers on those same PCs (<see cref="NotifierPresence"/>); a Notifier that stopped
     /// heartbeating (<see cref="NotifierDevice.OnlineWindow"/>) or was never installed leaves the normal push untouched.
+    /// The summary counts only PCs whose app shows it (<see cref="NotifierPresence.ShowsDigestFrom"/>).
     private async Task<Dictionary<Guid, List<NotifierPc>>> DesktopUsersAsync(PushJob job, DateTime now, CancellationToken ct)
     {
-        if (job.Kind is not ("chat" or "notif")) return [];
+        if (job.Kind is not ("chat" or "notif" or DigestKind)) return [];
         var audience = await AudienceAsync(job, null, now, ct);
         if (audience is null || audience.Users.Count == 0 || audience.ExpiresAt <= now) return [];
         var since = now - NotifierDevice.OnlineWindow;
         var users = audience.Users;
         var online = (await db.NotifierDevices.AsNoTracking().Where(d => users.Contains(d.UserId) && d.LastSeenAt >= since)
-            .Select(d => new { d.UserId, d.RemoteIp, d.LocalIps }).ToListAsync(ct))
+            .Select(d => new { d.UserId, d.RemoteIp, d.LocalIps, d.AppVersion }).ToListAsync(ct))
+            .Where(d => job.Kind != DigestKind || NotifierPresence.ShowsDigest(d.AppVersion))
             .GroupBy(d => d.UserId).ToDictionary(g => g.Key, g => g.Select(d => new NotifierPc(d.RemoteIp, d.LocalIps)).ToList());
         if (job.Kind == "chat" && desktop is not null)
             foreach (var uid in online.Keys)

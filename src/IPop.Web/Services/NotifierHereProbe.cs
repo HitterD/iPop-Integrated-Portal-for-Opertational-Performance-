@@ -10,6 +10,7 @@ public sealed class NotifierHereProbe(AuthState auth, TimeProvider? time = null)
     public static readonly TimeSpan MaxAge = TimeSpan.FromSeconds(30);
 
     public bool IsHere { get; private set; }
+    private bool showsSummary;
     /// The first answer (or failure) of this sign-in has arrived: until then <see cref="IsHere"/> is only a guess.
     public bool Settled => firstAnswer.Task.IsCompleted;
     private TaskCompletionSource firstAnswer = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -28,6 +29,18 @@ public sealed class NotifierHereProbe(AuthState auth, TimeProvider? time = null)
         return IsHere;
     }
 
+    /// Does the Notifier on this PC show the 08:00/13:00 summary itself? Asks again when the answer is older than
+    /// <see cref="MaxAge"/>. No answer within <paramref name="max"/> = no: twice is better than not at all.
+    public async Task<bool> ShowsSummaryAsync(TimeSpan max)
+    {
+        if (clock.GetUtcNow() - checkedAt > MaxAge)
+        {
+            var asked = Task.WhenAll(RefreshAsync(), firstAnswer.Task);
+            if (await Task.WhenAny(asked, Task.Delay(max, clock)) != asked) return false;
+        }
+        return showsSummary;
+    }
+
     /// Called when a notification arrives: re-reads in the background when the answer is older than <see cref="MaxAge"/>.
     public void RefreshIfStale()
     {
@@ -41,18 +54,19 @@ public sealed class NotifierHereProbe(AuthState auth, TimeProvider? time = null)
         {
             var me = await auth.GetAsync<NotifierMeDto>("/api/notifier/me");
             IsHere = me?.ThisPcOnline == true;
+            showsSummary = me?.ThisPcShowsSummary == true;
             checkedAt = clock.GetUtcNow();
         }
-        catch { IsHere = false; }
+        catch { IsHere = showsSummary = false; }
         finally { Interlocked.Exchange(ref running, 0); firstAnswer.TrySetResult(); }
     }
 
     public void Reset()
     {
-        IsHere = false;
+        IsHere = showsSummary = false;
         checkedAt = DateTimeOffset.MinValue;
         if (firstAnswer.Task.IsCompleted) firstAnswer = new(TaskCreationOptions.RunContinuationsAsynchronously);
     }
 
-    private sealed record NotifierMeDto(bool ThisPcOnline = false);
+    private sealed record NotifierMeDto(bool ThisPcOnline = false, bool ThisPcShowsSummary = false);
 }
