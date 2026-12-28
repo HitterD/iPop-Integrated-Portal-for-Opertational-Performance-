@@ -38,8 +38,10 @@ public interface ITicketService
     /// Null when iDesk is unreachable or not configured and nothing is cached.
     Task<IReadOnlyList<TicketModuleDto>?> GetModulesAsync(CancellationToken ct = default);
     Task<TicketListDto> ListAsync(Guid userId, bool openOnly, CancellationToken ct = default);
-    /// Pulls ?nik=&state=all from iDesk into the mirror, then lists like ListAsync.
-    Task<TicketListDto> SyncAsync(Guid userId, bool openOnly, CancellationToken ct = default);
+    /// Pulls ?nik=&state=all from iDesk into the mirror, then lists like ListAsync. Open tickets the list leaves out
+    /// are read one by one: by <paramref name="refreshLater"/> after the answer when given, else before it.
+    Task<TicketListDto> SyncAsync(Guid userId, bool openOnly, CancellationToken ct = default,
+        Action<IReadOnlyList<Guid>>? refreshLater = null);
     Task<TicketDetailDto?> GetAsync(Guid userId, Guid id, CancellationToken ct = default);
     /// The ticket's public chat (read from iDesk); clears its unread reply count. Null = not my ticket.
     /// peek = a preview (Notifier popup): nothing is marked read until the person acts on it.
