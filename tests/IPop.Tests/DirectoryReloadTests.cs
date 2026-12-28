@@ -39,7 +39,7 @@ public sealed class DirectoryReloadTests
     {
         var ctx = new BunitContext();
         ctx.JSInterop.Mode = JSRuntimeMode.Loose;
-        var desk = ctx.JSInterop.SetupModule("./js/directory-desk.js?v=20261222-desk");
+        var desk = ctx.JSInterop.SetupModule("./js/directory-desk.js?v=20261228-idle");
         desk.Mode = JSRuntimeMode.Loose;
         ctx.JSInterop.SetupModule(i => i.Identifier == "import" && !i.Arguments[0]!.ToString()!.Contains("directory-desk")).Mode = JSRuntimeMode.Loose;
         var api = new Api();
