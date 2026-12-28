@@ -38,11 +38,13 @@ public static partial class NewsHtml
         if (string.Equals(bodyFormat, BodyFormatHtml, StringComparison.OrdinalIgnoreCase)) return (body, BodyFormatHtml);
         if (!Markup.IsMatch(body)) return (body, BodyFormatPlain);
 
-        var html = Sanitize(body);
+        var prepared = KeepWords(body);
+        var html = Sanitize(prepared);
         // Typed text with a <b> or a link in it: its line breaks are real ones.
         if (!LineTag.IsMatch(html)) html = html.Replace("\r\n", "\n").Replace("\n", "<br>");
-        // Nothing left to read (a lone image or script), or too long to store or edit: show what was typed.
-        return html.Length > MaxBodyChars || string.IsNullOrWhiteSpace(Words(html)) ? (body, BodyFormatPlain) : (html, BodyFormatHtml);
+        // Nothing left to read (a lone image or script), a word lost on the way, or too long to store or edit: show what was typed.
+        var words = Solid(Words(html));
+        return html.Length > MaxBodyChars || words.Length == 0 || words != Solid(Words(prepared)) ? (body, BodyFormatPlain) : (html, BodyFormatHtml);
     }
 
     /// The text of an html body, with a blank at every line or cell. Read from the DOM, so attributes, comments and entities are

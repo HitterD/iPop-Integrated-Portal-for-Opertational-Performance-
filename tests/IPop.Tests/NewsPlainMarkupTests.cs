@@ -141,8 +141,40 @@ public sealed class NewsPlainMarkupTests
     public void Plain_bodies_with_markup_become_sanitized_html(string body, string html) =>
         Assert.Equal((html, "html"), NewsHtml.Normalize(body, "plain"));
 
+    /// The sanitizer drops a tag it does not know with everything in it; the author's words must survive that.
+    [Theory]
+    [InlineData("<p>Dear <nama>, the office closes on Friday. Bring your badge.</p>", "<p>Dear &lt;nama&gt;, the office closes on Friday. Bring your badge.</p>")]
+    [InlineData("<p>Hello</p><p><font color=\"red\">Gate B is closed.</font> Use gate A.</p>", "<p>Hello</p><p>Gate B is closed. Use gate A.</p>")]
+    [InlineData("Use <br> for a new line, fill in <Kode> and send it to HR.", "Use <br> for a new line, fill in &lt;Kode&gt; and send it to HR.")]
+    [InlineData("<p>Mail <budi@santos.co.id> for help today.</p>", "<p>Mail &lt;budi@santos.co.id&gt; for help today.</p>")]
+    [InlineData("<p>See <https://x.test/a> now.</p>", "<p>See &lt;https://x.test/a&gt; now.</p>")]
+    [InlineData("<p>One</p><center>Two</center><section><p>Three</p></section>", "<p>One</p><div>Two</div><div><p>Three</p></div>")]
+    [InlineData("<p>One</p><dl><dt>Two</dt><dd>Three</dd></dl><label>Four</label>", "<p>One</p><div><div>Two</div><div>Three</div></div>Four")]
+    [InlineData("<p class=\"MsoNormal\">One<o:p>Two</o:p></p>", "<p class=\"MsoNormal\">OneTwo</p>")]
+    [InlineData("<p>Stock <b and c> left</p>", "<p>Stock &lt;b and c&gt; left</p>")]
+    [InlineData("<p>One</p> 3 <5 and a <b", "<p>One</p> 3 &lt;5 and a &lt;b")]
+    [InlineData("<p>One</p><iframe src=\"https://x.test\">Two</iframe><textarea>Three</textarea>", "<p>One</p>TwoThree")]
+    [InlineData("<style>p{}</style><p>One</p><svg><path d=\"M0\"/></svg><!-- no -->", "<p>One</p>")]
+    [InlineData("<p>One</p><scr<script></script>ipt>alert(1)</script>", "<p>One</p>&lt;script&gt;alert(1)&lt;/script&gt;")]   // put together again: text, never a tag
+    public void No_word_is_lost(string body, string html)
+    {
+        Assert.Equal((html, "html"), NewsHtml.Normalize(body, "plain"));
+        Assert.Equal(html, NewsHtml.Sanitize(html));   // safe as it stands
+    }
+
+    [Fact]
+    public async Task Summary_of_a_long_body_equals_the_one_of_the_whole_text()
+    {
+        using var t = new TestDb();
+        var (_, _, reader) = await PublishAsync(t, string.Concat(Enumerable.Range(0, 500).Select(i => $"<p>Line <b>{i}</b></p>")));
+        var item = Assert.Single((await News(t).ListAsync(reader.Id, new NewsListFilter(), default)).Items);
+        Assert.StartsWith("Line 0 Line 1 Line 2 ", item.Summary);
+        Assert.InRange(item.Summary.Length, 150, 161);
+    }
+
     [Theory]
     [InlineData("pass<b>code</b>", "passcode")]
+    [InlineData("<label>p</label>ass<font color=\"red\">code</font>", "passcode")]
     [InlineData("p<span style=\"color:red\">ass</span><i>co</i>de", "passcode")]
     [InlineData("pass<wbr>code pass<!-- x -->word", "passcode password")]
     [InlineData("pass&shy;code pass\u200Bword", "passcode password")]

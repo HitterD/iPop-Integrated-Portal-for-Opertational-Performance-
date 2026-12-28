@@ -108,7 +108,7 @@ public sealed partial class NewsService
             p.PublishAt, p.PublishedAt, p.IsPinned, p.PinnedAt, p.RequiresAcknowledgement,
             p.Targets.Select(t => NewsUserTargets.ToDto(t.Kind, t.Value, people)).ToList(),
             ackedIds.Contains(p.Id), p.CreatedAt, p.UpdatedAt,
-            Summary: Excerpt(bodies[p.Id] is (var html, "html") ? NewsHtml.ToPlainText(html, "html") : p.Body, 160),
+            Summary: bodies[p.Id] is (var html, "html") ? HtmlExcerpt(html, 160) : Excerpt(p.Body, 160),
             IsRead: readIds.Contains(p.Id),
             IsSaved: savedIds.Contains(p.Id),
             ViewCount: views.GetValueOrDefault(p.Id),

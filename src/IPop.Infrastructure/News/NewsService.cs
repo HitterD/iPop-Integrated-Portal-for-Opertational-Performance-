@@ -601,6 +601,14 @@ public sealed partial class NewsService(IPopDbContext db, INotificationGatewaySe
     /// Legacy approval states surface as drafts; the direct-publish flow has no review step.
     private static string NormalizeStatus(string status) => status is "pending" or "rejected" ? "draft" : status;
 
+    /// The start of an html body is nearly always enough; a tag cut at the end is dropped by the parser.
+    private static string HtmlExcerpt(string html, int max)
+    {
+        const int head = 4000;
+        if (html.Length > head && NewsHtml.ToPlainText(html[..head], "html") is var start && start.Length > max + 40) return Excerpt(start, max);
+        return Excerpt(NewsHtml.ToPlainText(html, "html"), max);
+    }
+
     private static string Excerpt(string body, int max)
     {
         var flat = System.Text.RegularExpressions.Regex.Replace(body ?? "", @"\s+", " ").Trim();
