@@ -7,7 +7,7 @@ public interface IChatService
     Task<ChatRoomDto> CreateDirectRoomAsync(Guid creatorId, Guid recipientId, CancellationToken ct, bool includePosition = false);
     Task<ChatRoomDto> CreateGroupRoomAsync(Guid creatorId, CreateGroupRequest req, CancellationToken ct, bool includePosition = false);
     Task<ChatRoomDto?> GetRoomAsync(Guid roomId, Guid userId, CancellationToken ct, bool includePosition = false);
-    Task<PagedResult<RoomListDto>> GetRoomsAsync(Guid userId, RoomTab tab, int page, int pageSize, CancellationToken ct);
+    Task<PagedResult<RoomListDto>> GetRoomsAsync(Guid userId, RoomTab tab, int page, int pageSize, CancellationToken ct, IReadOnlyCollection<Guid>? only = null);
     Task<ChatRoomDto?> FindExistingDmAsync(Guid userId1, Guid userId2, CancellationToken ct, bool includePosition = false);
 
     // Messages

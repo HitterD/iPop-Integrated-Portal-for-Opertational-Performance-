@@ -26,8 +26,8 @@ public static partial class ChatEndpoints
         // Rooms
         // ──────────────────────────────────────────────────────────────────────
 
-        // GET /api/chat/rooms?tab=direct|groups&page=1&pageSize=20
-        g.MapGet("/rooms", async (string? tab, int? page, int? pageSize,
+        // GET /api/chat/rooms?tab=direct|groups&page=1&pageSize=20, or ?ids=&ids=: only these of the caller's rooms, both kinds
+        g.MapGet("/rooms", async (string? tab, int? page, int? pageSize, Guid[]? ids,
             HttpContext http, IChatService svc, IPopDbContext db, CancellationToken ct) =>
         {
             var userId = await GetUserIdAsync(http, db);
@@ -41,7 +41,7 @@ public static partial class ChatEndpoints
             var p = Math.Max(1, page ?? 1);
             var size = Math.Clamp(pageSize ?? 20, 1, 100);
 
-            var result = await svc.GetRoomsAsync(userId.Value, roomTab, p, size, ct);
+            var result = await svc.GetRoomsAsync(userId.Value, roomTab, p, size, ct, ids is { Length: > 0 } ? ids : null);
             return Results.Ok(result);
         }).AddEndpointFilter<IPop.Api.Notifications.OutsidePasscodeFilter>();
 

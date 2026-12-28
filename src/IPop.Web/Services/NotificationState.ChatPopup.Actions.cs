@@ -127,7 +127,7 @@ public partial class NotificationState
     {
         // The mute endpoint overwrites the expiry. When the current one can't be read (list unavailable,
         // archived room), leave it alone rather than risk turning "forever" into an hour.
-        var room = (await FetchChatRoomsAsync()).FirstOrDefault(r => r.Id == roomId);
+        var room = (await FetchChatRoomsAsync(roomId)).FirstOrDefault(r => r.Id == roomId);
         if (room is null) return ChatPopupSnooze.MuteFailed;
         if (room.IsMuted && (room.MuteExpiresAt is not { } end || end.ToUniversalTime() >= untilUtc.UtcDateTime))
         {
@@ -186,6 +186,11 @@ public partial class NotificationState
 
     private void OnChatRoomsChangedSignal() => ScheduleChatReconcile(checkInbox: false);
 
+    internal void OnChatRoomReadSignal(Guid roomId, DateTime readAt)
+    {
+        if (_chatPopups.Any(p => p.RoomId == roomId)) ScheduleChatReconcile(checkInbox: false);
+    }
+
     private void ScheduleChatReconcile(bool checkInbox)
     {
         if (_chatPopups.Count == 0 || !_auth.IsAuthenticated) return;
@@ -212,7 +217,7 @@ public partial class NotificationState
     {
         if (_chatPopups.Count == 0 || !_auth.IsAuthenticated) return;
 
-        var rooms = await FetchChatRoomsAsync();
+        var rooms = await FetchChatRoomsAsync([.. _chatPopups.Select(p => p.RoomId)]);
         if (rooms.Count > 0) SyncRoomsSnapshot(rooms);
 
         if (!checkInbox || _chatPopups.Count == 0) return;
@@ -241,17 +246,11 @@ public partial class NotificationState
         }
     }
 
-    /// The first page of both room tabs, straight from the server.
-    private async Task<List<RoomListDto>> FetchChatRoomsAsync()
+    /// These rooms as the room list shows them, straight from the server. One that is archived or gone is not in the answer.
+    private async Task<IReadOnlyList<RoomListDto>> FetchChatRoomsAsync(params Guid[] ids)
     {
-        var directTask = _auth.GetResultAsync<PagedResult<RoomListDto>>("/api/chat/rooms?tab=direct&page=1&pageSize=50");
-        var groupTask = _auth.GetResultAsync<PagedResult<RoomListDto>>("/api/chat/rooms?tab=groups&page=1&pageSize=50");
-        await Task.WhenAll(directTask, groupTask);
-
-        var rooms = new List<RoomListDto>();
-        if (directTask.Result is { IsOk: true, Value.Items: { } dItems }) rooms.AddRange(dItems);
-        if (groupTask.Result is { IsOk: true, Value.Items: { } gItems }) rooms.AddRange(gItems);
-        return rooms;
+        var res = await _auth.GetResultAsync<PagedResult<RoomListDto>>("/api/chat/rooms?pageSize=50&ids=" + string.Join("&ids=", ids));
+        return res is { IsOk: true, Value.Items: { } items } ? items : [];
     }
 
     private void DismissCurrentlyViewedRooms(string? currentPath)

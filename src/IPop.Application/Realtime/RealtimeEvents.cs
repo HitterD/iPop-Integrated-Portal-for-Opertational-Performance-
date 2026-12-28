@@ -26,7 +26,8 @@ public static class RealtimeEvents
     public const string MeetingChanged = "meetingChanged";             // (meetingId) — to organizer + attendees
     public const string FilesChanged = "filesChanged";                 // (scope) — to users who can see that scope
     public const string NotificationsChanged = "notificationsChanged"; // () — to the user: read/cleared in another tab
-    public const string ChatRoomsChanged = "chatRoomsChanged";         // () — to the user: per-user mute/archive/pin/read state
+    public const string ChatRoomsChanged = "chatRoomsChanged";         // () — to the user: per-user mute/archive/pin state: re-read the list
+    public const string ChatRoomRead = "chatRoomRead";                 // (roomId, readAt) — to the user: they read this room up to readAt
     public const string NotesChanged = "notesChanged";                 // () — to everyone who can see a page: sidebar/sharing changed
 
     public static string UserGroup(string nik) => $"user:{nik}";

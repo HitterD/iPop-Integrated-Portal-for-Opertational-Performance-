@@ -195,16 +195,12 @@ public sealed partial class ChatService
         return new ChatRoomDto(room.Id, room.Type, room.Name, room.Description, members.Count, onlineCount, members, currentRole, mentionDir, readReceiptsEnabled, room.AvatarColor, room.AvatarUrl, room.AllowMemberMentionAll);
     }
 
-    public async Task<PagedResult<RoomListDto>> GetRoomsAsync(Guid userId, RoomTab tab, int page, int pageSize, CancellationToken ct)
+    public async Task<PagedResult<RoomListDto>> GetRoomsAsync(Guid userId, RoomTab tab, int page, int pageSize, CancellationToken ct, IReadOnlyCollection<Guid>? only = null)
     {
         var now = DateTime.UtcNow;
         var roomType = tab == RoomTab.Direct ? "dm" : "group";
 
-        // Auto-unmute rooms whose mute period has expired. One conditional UPDATE (the WHERE is checked by the database when it
-        // writes), not read-then-save: a snooze that lands in between used to be wiped by the stale IsMuted=false.
-        await db.ChatRoomUserSettings
-            .Where(s => s.UserId == userId && s.IsMuted && s.MuteExpiresAt != null && s.MuteExpiresAt < now)
-            .ExecuteUpdateAsync(u => u.SetProperty(x => x.IsMuted, false).SetProperty(x => x.MuteExpiresAt, (DateTime?)null), ct);
+        // A mute that has ended stays in the row: every reader of IsMuted checks MuteExpiresAt, so reading the list writes nothing.
 
         // Get room IDs the user is a member of (active)
         var memberRoomIds = db.ChatRoomMembers
@@ -219,7 +215,8 @@ public sealed partial class ChatService
 
         var baseQuery = db.ChatRooms
             .AsNoTracking()
-            .Where(r => memberRoomIds.Contains(r.Id) && r.Type == roomType && r.IsActive && !archivedIds.Contains(r.Id) && !hiddenIds.Contains(r.Id));
+            .Where(r => memberRoomIds.Contains(r.Id) && r.IsActive && !archivedIds.Contains(r.Id) && !hiddenIds.Contains(r.Id));
+        baseQuery = only is null ? baseQuery.Where(r => r.Type == roomType) : baseQuery.Where(r => only.Contains(r.Id));
 
         var totalCount = await baseQuery.CountAsync(ct);
 
@@ -298,10 +295,11 @@ public sealed partial class ChatService
         // and the rest) for each room. On a slow link that bloated the result enough to blow
         // the Npgsql read timeout and fail the whole list.
         Dictionary<Guid, (string? Name, string? Nik, DateTime? LastSeen, string? ManualStatus, bool Idle, Guid UserId)> otherByRoom = new();
-        if (roomType == "dm")
+        var dmIds = rooms.Where(x => x.Room.Type == "dm").Select(x => x.Room.Id).ToList();
+        if (dmIds.Count > 0)
         {
             var allOthers = await db.ChatRoomMembers.AsNoTracking()
-                .Where(m => roomIds.Contains(m.RoomId) && m.UserId != userId && m.LeftAt == null)
+                .Where(m => dmIds.Contains(m.RoomId) && m.UserId != userId && m.LeftAt == null)
                 .Select(m => new
                 {
                     m.RoomId,
@@ -381,7 +379,7 @@ public sealed partial class ChatService
             var isPinned = s?.IsPinned ?? false;
             var isArchived = s?.IsArchived ?? false;
             var hasUnreadMention = mentionRoomIds.Contains(r.Id);
-            var muteExpires = s?.IsMuted == true ? s.MuteExpiresAt : null;
+            var muteExpires = isMuted ? s!.MuteExpiresAt : null;
             var readReceiptsEnabled = s?.ReadReceiptsEnabled ?? true;
 
             roomDtos.Add(new RoomListDto(

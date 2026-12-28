@@ -243,6 +243,9 @@ jobs:
       - name: Chat after every hub dropped (messages, unread and status missed meanwhile show; list read once; same API)
         run: |
           NODE_PATH="$RUNNER_TEMP/shell-browser/node_modules" BASE=http://127.0.0.1:5173 CHAT_API=http://127.0.0.1:5295 node tests/chat-reconnect.browser.cjs
+      - name: The room list is not read again for every message read, sub-page or pop-up (two browsers of one person; same API)
+        run: |
+          NODE_PATH="$RUNNER_TEMP/shell-browser/node_modules" BASE=http://127.0.0.1:5173 CHAT_API=http://127.0.0.1:5295 node tests/chat-room-list-reads.browser.cjs
       - name: Web host log
         if: failure()
         run: tail -n 80 "$RUNNER_TEMP/webhost.log" "$RUNNER_TEMP/chatapi.log" || true

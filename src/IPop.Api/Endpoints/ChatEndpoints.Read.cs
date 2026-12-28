@@ -23,14 +23,18 @@ public static partial class ChatEndpoints
         var latest = await db.ChatMessages.AsNoTracking()
             .Where(m => m.RoomId == roomId && m.ThreadParentId == null && !m.IsDeleted)
             .OrderByDescending(m => m.CreatedAt)
-            .Select(m => new { m.Id })
+            .Select(m => new { m.Id, m.CreatedAt })
             .FirstOrDefaultAsync(ct);
         if (latest is null) return Results.NoContent();
         if (!await svc.RecordReadAsync(userId.Value, latest.Id, ct)) return Results.Forbid();
-        if (svc is IPop.Infrastructure.Chat.ChatService { LastReadAdvanced: true })
+        var advanced = svc is IPop.Infrastructure.Chat.ChatService { LastReadAdvanced: true };
+        if (advanced)
             _ = ChatReadSignal.Send(desktop, log, userId.Value, roomId);
         await IPop.Infrastructure.Chat.ChatMentionNeeds.ResolveIfReadAsync(db, needs, userId.Value, roomId, log);
-        await RoomsChangedAsync(http, realtime, ct);
+        // Asked for outside the page, so an open tab may still show a count the server no longer has: then it re-reads the list.
+        if (advanced && http.User.FindFirst("nik")?.Value is { Length: > 0 } nik)
+            await realtime.ToUserAsync(nik, RealtimeEvents.ChatRoomRead, new RealtimeArgs(roomId, latest.CreatedAt), ct);
+        else await RoomsChangedAsync(http, realtime, ct);
         if (await IPop.Infrastructure.Notifications.ChatHistoryNotifications.SyncAfterReadAsync(db, userId.Value, roomId, ct)
             && http.User.FindFirst("nik")?.Value is { } rn)
             await realtime.ToUserAsync(rn, RealtimeEvents.NotificationsChanged, ct: ct);

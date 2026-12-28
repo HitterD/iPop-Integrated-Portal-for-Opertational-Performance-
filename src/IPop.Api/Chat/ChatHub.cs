@@ -210,14 +210,15 @@ public class ChatHub(IChatService chatService, IChatNotifier notifier, IPopDbCon
         // The reader's own Notifier closes this room's popup/toast. Only when the read position really moved, and sent
         // regardless of the reader's read-receipt setting (it goes to the reader alone, not to the room). Fire-and-forget.
         // Not the connection's token: the read is saved, and a tab closing now must not leave the mention waiting.
-        var readRoom = await db.ChatMessages.AsNoTracking().Where(m => m.Id == messageId).Select(m => m.RoomId).FirstOrDefaultAsync(CancellationToken.None);
+        var read = await db.ChatMessages.AsNoTracking().Where(m => m.Id == messageId).Select(m => new { m.RoomId, m.CreatedAt }).FirstOrDefaultAsync(CancellationToken.None);
+        var readRoom = read?.RoomId ?? Guid.Empty;
         if (readAdvanced) _ = ChatReadSignal.Send(desktop, log, userId.Value, readRoom);
         // Mentions the reader has now passed no longer wait for a reply (also with read receipts off, and on a re-read).
         await IPop.Infrastructure.Chat.ChatMentionNeeds.ResolveIfReadAsync(db, needs, userId.Value, readRoom, log);
 
-        // The reader's other tabs clear this room's unread badge (debounced reload client-side).
-        if (GetNik() is { } nik)
-            await realtime.ToUserAsync(nik, RealtimeEvents.ChatRoomsChanged, ct: Context.ConnectionAborted);
+        // The reader's tabs clear this room's unread badge. Nothing moved = nothing to clear.
+        if (readAdvanced && read is not null && GetNik() is { } nik)
+            await realtime.ToUserAsync(nik, RealtimeEvents.ChatRoomRead, new RealtimeArgs(read.RoomId, read.CreatedAt), Context.ConnectionAborted);
 
         // The room's history row on /notifications and in the Notifier follows the chat: read here = read there.
         if (readRoom != Guid.Empty && await IPop.Infrastructure.Notifications.ChatHistoryNotifications.SyncAfterReadAsync(db, userId.Value, readRoom, Context.ConnectionAborted)

@@ -56,7 +56,7 @@ public partial class NotificationState : IDisposable
     private readonly TimeProvider _time;
     private HubConnection? _hub;
     private IDisposable? _changedSub;
-    private IDisposable? _chatRoomsChangedSub;
+    private IDisposable? _chatRoomsChangedSub, _chatRoomReadSub;
     private readonly NotifierHereProbe _notifier;
     private readonly SoundPrefsSync _sounds;
     private CancellationTokenSource? _resyncCts;
@@ -135,6 +135,7 @@ public partial class NotificationState : IDisposable
         // Read/cleared in another tab of this user (app hub) → re-fetch the bell and reconcile popups.
         _changedSub ??= _auth.On(RealtimeEvents.NotificationsChanged, OnNotificationsChangedSignal);
         _chatRoomsChangedSub ??= _auth.On(RealtimeEvents.ChatRoomsChanged, OnChatRoomsChangedSignal);
+        _chatRoomReadSub ??= _auth.On<Guid, DateTime>(RealtimeEvents.ChatRoomRead, OnChatRoomReadSignal);
 
         var hub = _hub;
         _hub.Reconnecting += _ => Task.CompletedTask;
@@ -423,6 +424,7 @@ public partial class NotificationState : IDisposable
         _resyncCts?.Cancel();
         _changedSub?.Dispose(); _changedSub = null;
         _chatRoomsChangedSub?.Dispose(); _chatRoomsChangedSub = null;
+        _chatRoomReadSub?.Dispose(); _chatRoomReadSub = null;
         if (_hub is null) return;
         try { await _hub.DisposeAsync(); } catch { }
         _hub = null;

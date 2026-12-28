@@ -138,7 +138,7 @@ public partial class NotificationState
     /// "Unread 0" can be the answer of a reload sent before the message was stored: ask once more.
     private async Task RecheckMutedArrivalAsync(IncomingChatMessage m, int sessionGen)
     {
-        var room = (await FetchChatRoomsAsync()).FirstOrDefault(r => r.Id == m.Message.RoomId);
+        var room = (await FetchChatRoomsAsync(m.Message.RoomId)).FirstOrDefault(r => r.Id == m.Message.RoomId);
         if (sessionGen == _chatSessionGen && room is { IsMuted: false, UnreadCount: > 0 }) ReplayMutedArrival(m, room);
     }
 
@@ -415,7 +415,7 @@ public partial class NotificationState
     {
         if (!_auth.IsAuthenticated) return;
         var clearVer = GetRoomClearVersion(roomId);
-        var serverUnread = (await FetchChatRoomsAsync()).FirstOrDefault(r => r.Id == roomId)?.UnreadCount;
+        var serverUnread = (await FetchChatRoomsAsync(roomId)).FirstOrDefault(r => r.Id == roomId)?.UnreadCount;
         // Nothing unread at top level (a thread mention): keep the notification's own text.
         if (serverUnread is 0 || clearVer != GetRoomClearVersion(roomId)) return;
         var res = await _auth.GetResultAsync<PagedResult<MessageDto>>($"/api/chat/rooms/{roomId:D}/messages?page=1&pageSize=15");
