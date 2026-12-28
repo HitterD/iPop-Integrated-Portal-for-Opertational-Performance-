@@ -46,7 +46,7 @@ const NAME = 'Ratna Wulandari';
       if (req.method() === 'GET' && /^\/api\/chat\/rooms\/[0-9a-f-]+$/.test(p)) s.roomGets.push(p);
       if (s.bellUnread && p === '/api/notifications/v1/inbox') return json({ items: [], unreadCount: s.bellUnread, total: 0, page: 1, pageSize: 6 });
       if (p === '/api/notifications/v1/read-by-target') { s.bellReads.push(JSON.parse(req.postData()).id); return json({ updated: 0 }); }
-      const held = req.method() === 'GET' && s.holds.find(h => !(h.once && h.hits) && h.paths.includes(p));
+      const held = req.method() === 'GET' && s.holds.find(h => h.paths.includes(p));
       if (held) { held.hits++; await held.until; if (held.reply !== undefined) return json(held.reply); }
       if (p.startsWith('/hubs/') || p.startsWith('/api/chat') || p.startsWith('/api/presence/') || p.startsWith('/api/photos')) return r.continue();
       if (/^\/api\/(notifications|badges|calls|mail|calendar|directory|news|tickets|hub|search|projects|notes)/.test(p)) return json(p.includes('badge') || p.endsWith('/unread') ? { count: 0 } : []);
@@ -167,8 +167,8 @@ const NAME = 'Ratna Wulandari';
   const GROUP = 'Line 2 Daily';
   const room = id => [`/api/chat/rooms/${id}`, `/api/chat/rooms/${id}/messages`];   // details + history: what "loading" waits for
   /// Holds the GETs of `paths` until release(); `reply` answers them with that body instead of the server's.
-  const hold = (s, paths, { reply, once = false } = {}) => {
-    let done; const h = { paths, reply, once, hits: 0, until: new Promise(r => done = r) };
+  const hold = (s, paths, { reply } = {}) => {
+    let done; const h = { paths, reply, hits: 0, until: new Promise(r => done = r) };
     s.holds.push(h);
     h.asked = () => eventually(() => h.hits > 0, `never asked for ${paths[0]}`);
     h.release = async () => { s.holds.splice(s.holds.indexOf(h), 1); done(); await s.page.waitForTimeout(1500); };   // time to land
@@ -278,7 +278,7 @@ const NAME = 'Ratna Wulandari';
     } finally { await api('DELETE', `/api/chat/rooms/${seed.dmRoomId}/pins/${message.id}`); }
   });
 
-  await run('Desktop: Escape while a chat loads, then another: it opens, keeps the draft, ignores the late block answer', async () => {
+  await run('Desktop: Escape while a chat loads, then another: it opens and keeps the draft', async () => {
     const budi = await budiDm();
     const s = await open({ phone: false }); await openChat(s);
     const row = name => s.page.locator(`.room-item:has(.room-name:text-is("${name}"))`);
@@ -292,16 +292,10 @@ const NAME = 'Ratna Wulandari';
     await s.page.locator('.chat-empty').waitFor();
     await row(BUDI.name).click(); await roomShown(s, budi, BUDI.name, 'the next chat');
     await slow.release(); await roomShown(s, budi, BUDI.name, 'after the slow one landed');
-    const blocked = hold(s, ['/api/chat/blocked-users'], { reply: [RATNA.id], once: true });
-    await row(NAME).click(); await blocked.asked();
-    assert.equal(await box(s).inputValue(), 'desktop draft', 'the draft survived Escape while loading');
+    await row(NAME).click(); await isOpen(s, 'opened again');
+    await eventually(async () => await box(s).inputValue() === 'desktop draft', 'the draft did not survive Escape while loading');
     await s.page.waitForTimeout(300); await s.page.keyboard.press('Escape'); await s.page.locator('.chat-empty').waitFor();
     await row(BUDI.name).click(); await roomShown(s, budi, BUDI.name, 'the next chat again');
-    await blocked.release();
-    await header(s, BUDI.name).click();
-    await s.page.locator('.inset-action-row', { hasText: 'Block contact' }).or(s.page.locator('.inset-action-row', { hasText: 'Unblock contact' })).first().waitFor();
-    assert.equal(await s.page.locator('.inset-action-row', { hasText: 'Unblock contact' }).count(), 0, "Ratna's block answer landed on Budi");
-    await s.page.waitForTimeout(300); await s.page.keyboard.press('Escape');          // closes the info panel
     await row(NAME).click(); await isOpen(s, 'tidy'); await box(s).fill('');
   });
 

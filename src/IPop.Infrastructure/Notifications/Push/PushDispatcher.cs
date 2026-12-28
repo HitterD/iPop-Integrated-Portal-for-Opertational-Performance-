@@ -125,7 +125,7 @@ public sealed partial class PushDispatcher(IPopDbContext db, IWebPushTransport t
     internal async Task ExpandAsync(PushJob job, DateTime now, CancellationToken ct)
     {
         // iPop Notifier (desktop app): chat messages have no gateway notification, so their toast goes to the app here,
-        // with the same mute/block/quiet-hours audience as the browser toast. Independent of Web Push being configured.
+        // with the same mute/quiet-hours audience as the browser toast. Independent of Web Push being configured.
         var desktopPcs = await DesktopUsersAsync(job, now, ct);
         if (job.Kind == "chat") await ChatHistoryAsync(job, ct);
         if (job.Kind == "call") await MissedCallHistoryAsync(job, ct);
@@ -439,7 +439,7 @@ public sealed partial class PushDispatcher(IPopDbContext db, IWebPushTransport t
     }
 
     /// A new chat message → a toast for every other member of the room, except where the
-    /// room is muted/archived, the sender is blocked, chat is a muted type or quiet hours
+    /// room is muted/archived, chat is a muted type or quiet hours
     /// apply, or the member is @-mentioned (the mention notification toasts instead).
     private async Task<Audience?> ChatAudienceAsync(PushJob job, IReadOnlyCollection<Guid>? only, DateTime now, CancellationToken ct)
     {
@@ -461,9 +461,6 @@ public sealed partial class PushDispatcher(IPopDbContext db, IWebPushTransport t
             .Where(s => s.RoomId == msg.RoomId && members.Contains(s.UserId)
                 && (s.IsArchived || (s.IsMuted && (s.MuteExpiresAt == null || s.MuteExpiresAt > now))))
             .Select(s => s.UserId).ToListAsync(ct);
-        var blockers = await db.UserBlocks.AsNoTracking()
-            .Where(b => b.BlockedUserId == msg.SenderId && members.Contains(b.UserId))
-            .Select(b => b.UserId).ToListAsync(ct);
         var mentioned = await db.ChatMentions.AsNoTracking()
             .Where(m => m.MessageId == msg.Id && !m.SuppressNotification)
             .Select(m => m.UserId).ToListAsync(ct);
@@ -471,8 +468,8 @@ public sealed partial class PushDispatcher(IPopDbContext db, IWebPushTransport t
 
         // Emergency broadcasts ignore room mutes, quiet hours and muted types.
         var recipients = (emergency
-            ? members.Except(blockers)
-            : members.Except(silencedRoom).Except(blockers).Except(mentioned).Except(silenced)).ToHashSet();
+            ? members
+            : members.Except(silencedRoom).Except(mentioned).Except(silenced)).ToHashSet();
 
         var previewOff = emergency ? [] : await NotificationQuiet.HidesContentAsync(db, recipients, isChat: true, opts, ct);
         var title = emergency ? $"🚨 EMERGENCY · {msg.RoomName ?? msg.SenderName}"
@@ -512,7 +509,7 @@ public sealed partial class PushDispatcher(IPopDbContext db, IWebPushTransport t
     }
 
     /// Chat history row ("Ursula · 3 new messages") for every other member who would see this message: not for a muted
-    /// or archived room, a blocked sender, or the person @-mentioned in it (the mention row covers it). Quiet hours and
+    /// or archived room, or the person @-mentioned in it (the mention row covers it). Quiet hours and
     /// Busy still keep history (they only silence the toast). Failure never blocks the toast.
     private async Task ChatHistoryAsync(PushJob job, CancellationToken ct)
     {
@@ -532,11 +529,9 @@ public sealed partial class PushDispatcher(IPopDbContext db, IWebPushTransport t
                 .Where(s => s.RoomId == msg.RoomId && members.Contains(s.UserId)
                     && (s.IsArchived || (s.IsMuted && (s.MuteExpiresAt == null || s.MuteExpiresAt > now))))
                 .Select(s => s.UserId).ToListAsync(ct);
-            var blockers = await db.UserBlocks.AsNoTracking().Where(b => b.BlockedUserId == msg.SenderId && members.Contains(b.UserId))
-                .Select(b => b.UserId).ToListAsync(ct);
             var mentioned = await db.ChatMentions.AsNoTracking().Where(m => m.MessageId == msg.Id && !m.SuppressNotification)
                 .Select(m => m.UserId).ToListAsync(ct);
-            var recipients = members.Except(quietRoom).Except(blockers).Except(mentioned).ToList();
+            var recipients = members.Except(quietRoom).Except(mentioned).ToList();
             var isGroup = msg.RoomType == "group";
             var preview = msg.Type == "sticker" ? "🎨 Sticker" : ChatPreview(msg.Content, msg.Files);
             var name = isGroup ? (string.IsNullOrWhiteSpace(msg.RoomName) ? "Group" : msg.RoomName!) : msg.SenderName;

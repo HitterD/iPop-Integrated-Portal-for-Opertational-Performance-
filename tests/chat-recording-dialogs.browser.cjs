@@ -180,12 +180,12 @@ const RATNA_NAME = 'Ratna Wulandari', GROUP = 'Line 2 Daily', CREW = 'Voice ' + 
   const openInfo = async (s, name) => { await press(s, header(s, name)); await s.page.locator('.chat-detail-panel.on').waitFor(); await s.page.waitForTimeout(400); };
   const sent = async (s, request, what) => { await eventually(() => s.asked.includes(request), `${what}: the first click did not answer the dialog`, 4000); };
 
-  await run('Desktop: "Block contact" is confirmed with one click', async () => {
+  await run('Desktop: a private chat\'s info has no "Block contact", and opening it asks for no block list', async () => {
     const s = await openRoom(RATNA_NAME, DM);
-    s.stubs[`POST /api/chat/users/${RATNA.id}/block`] = { body: {}, status: 200 };
     await openInfo(s, RATNA_NAME);
-    await s.page.locator('.inset-action-row', { hasText: 'Block contact' }).click();
-    await answer(s); await sent(s, `POST /api/chat/users/${RATNA.id}/block`, 'block');
+    await s.page.locator('.inset-action-row', { hasText: 'Clear my history' }).waitFor();
+    assert.equal(await s.page.locator('.inset-action-row', { hasText: /block/i }).count(), 0);
+    assert.deepEqual(s.asked.filter(a => /block/i.test(a)), []);
   });
 
   await run('Desktop: "Clear my history" is confirmed with one click', async () => {

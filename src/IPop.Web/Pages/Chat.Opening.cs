@@ -49,7 +49,6 @@ public partial class Chat
         roomEvents = [];
         roomEventsLoading = false;
         dmPerson = null;
-        dmUserBlocked = false;
         mentionAllQuota = null;
         mentionAllQuotaRoom = null;
         activeMention = null;

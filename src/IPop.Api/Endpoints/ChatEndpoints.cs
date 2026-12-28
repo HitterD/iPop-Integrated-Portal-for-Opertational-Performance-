@@ -766,28 +766,11 @@ public static partial class ChatEndpoints
             return Results.Ok(new { success = true });
         });
 
-        g.MapGet("/blocked-users", async (HttpContext http, IChatService svc, IPopDbContext db, CancellationToken ct) =>
-        {
-            var userId = await GetUserIdAsync(http, db);
-            return userId is null ? Results.Unauthorized() : Results.Ok(await svc.GetBlockedUserIdsAsync(userId.Value, ct));
-        });
-
-        g.MapPost("/users/{targetUserId:guid}/block", async (Guid targetUserId,
-            HttpContext http, IChatService svc, IPopDbContext db, CancellationToken ct) =>
-        {
-            var userId = await GetUserIdAsync(http, db);
-            if (userId is null) return Results.Unauthorized();
-            return await svc.BlockUserAsync(userId.Value, targetUserId, ct) ? Results.Ok() : Results.BadRequest();
-        });
-
-        g.MapDelete("/users/{targetUserId:guid}/block", async (Guid targetUserId,
-            HttpContext http, IChatService svc, IPopDbContext db, CancellationToken ct) =>
-        {
-            var userId = await GetUserIdAsync(http, db);
-            if (userId is null) return Results.Unauthorized();
-            await svc.UnblockUserAsync(userId.Value, targetUserId, ct);
-            return Results.Ok();
-        });
+        // "Block contact" was removed (owner, 2026-12-28); the UserBlocks table stays but nothing reads or writes it. Web tabs opened before
+        // that still call these: nobody is blocked, unblocking is already true, and a new block is refused (their "Could not update" toast).
+        g.MapGet("/blocked-users", () => Results.Ok(Array.Empty<Guid>()));
+        g.MapDelete("/users/{targetUserId:guid}/block", (Guid targetUserId) => Results.Ok());
+        g.MapPost("/users/{targetUserId:guid}/block", (Guid targetUserId) => Results.StatusCode(StatusCodes.Status410Gone));
 
         // PUT /api/chat/rooms/{roomId}/read-receipts — { "enabled": bool }
         // Per-user setting for this room. For DMs this is reciprocal: the other party only sees "read" receipts if you enable it.

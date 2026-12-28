@@ -2,7 +2,7 @@ namespace IPop.Core.Entities;
 
 /// <summary>
 /// Composite PK: (UserId, BlockedUserId).
-/// Represents user UserId blocking BlockedUserId from direct communication.
+/// Left over from "Block contact", removed 2026-12-28: only the table is kept, no code reads or writes it.
 /// </summary>
 public class UserBlock
 {

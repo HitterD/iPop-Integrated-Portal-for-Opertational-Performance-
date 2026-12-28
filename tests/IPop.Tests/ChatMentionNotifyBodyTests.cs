@@ -116,6 +116,15 @@ public class ChatMentionNotifyBodyTests
         Assert.Equal(120, cut.Length);                                   // the same hard cut MentionPlainText.Project(…, 120) always made
     }
 
+    /// "Block contact" was removed: a row left in UserBlocks does not swallow the "@you" either.
+    [Fact]
+    public async Task A_mention_from_somebody_blocked_long_ago_still_notifies() =>
+        Assert.Equal("@Bea please check", await BodyFor("@[Bea](u:{BEA}) please check", (t, bea) =>
+        {
+            t.Db.UserBlocks.Add(new UserBlock { UserId = bea.Id, BlockedUserId = t.Db.Users.Single(u => u.Nik == "SENDER-1").Id, CreatedAt = DateTime.UtcNow });
+            t.Db.SaveChanges();
+        }));
+
     [Fact]
     public void The_same_helper_gives_the_other_places_the_same_line_and_pins_never_show_a_note_card_raw()
     {

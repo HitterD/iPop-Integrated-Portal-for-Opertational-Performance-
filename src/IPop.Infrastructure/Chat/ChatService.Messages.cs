@@ -37,10 +37,6 @@ public sealed partial class ChatService
         if (projErr != null)
             return new MessageResultDto(false, null, projErr);
 
-        // Check if recipient in direct chat room has blocked the sender
-        if (await IsBlockedInDmAsync(req.RoomId, senderId, ct))
-            return new MessageResultDto(false, null, "blocked");
-
         // Validate ReplyToId belongs to same room + exists + not deleted (H2)
         if (req.ReplyToId is not null)
         {
@@ -292,20 +288,6 @@ public sealed partial class ChatService
         ).Take(limit).ToListAsync(ct);
     }
 
-    /// A DM whose other member blocked the sender takes nothing from them: plain sends,
-    /// forwards and thread replies all go through this.
-    private async Task<bool> IsBlockedInDmAsync(Guid roomId, Guid senderId, CancellationToken ct)
-    {
-        var roomType = await db.ChatRooms.AsNoTracking().Where(r => r.Id == roomId).Select(r => r.Type).FirstOrDefaultAsync(ct);
-        if (roomType is not ("direct" or "dm")) return false;
-        var otherMemberId = await db.ChatRoomMembers.AsNoTracking()
-            .Where(m => m.RoomId == roomId && m.UserId != senderId && m.LeftAt == null)
-            .Select(m => m.UserId)
-            .FirstOrDefaultAsync(ct);
-        return otherMemberId != Guid.Empty && await db.UserBlocks.AsNoTracking()
-            .AnyAsync(b => b.UserId == otherMemberId && b.BlockedUserId == senderId, ct);
-    }
-
     public async Task<ForwardOriginDto?> GetForwardOriginAsync(Guid userId, Guid messageId, CancellationToken ct)
     {
         // The viewer must be able to see the forwarded copy itself.
@@ -368,8 +350,6 @@ public sealed partial class ChatService
         var isMemberOfSource = await db.ChatRoomMembers.AnyAsync(m => m.RoomId == original.RoomId && m.UserId == userId && m.LeftAt == null, ct);
         if (!isMemberOfSource)
             return new MessageResultDto(false, null, "forbidden");
-        if (await IsBlockedInDmAsync(targetRoomId, userId, ct))
-            return new MessageResultDto(false, null, "blocked");
 
         // A stored idempotent response is still private room content: recheck BOTH memberships before returning it.
         var replay = await db.ChatMessages.AsNoTracking()

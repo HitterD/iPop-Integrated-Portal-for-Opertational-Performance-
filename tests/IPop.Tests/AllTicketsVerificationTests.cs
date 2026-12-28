@@ -376,12 +376,6 @@ public class AllTicketsVerificationTests
         // 6. Voice note message
         var voiceMsg = await chatSvc.SendMessageAsync(u1.Id, new SendMessageRequest(dmId, "[Voice note]", Guid.NewGuid(), null, "voice"), default);
         Assert.True(voiceMsg.Success);
-
-        // 7. Block user
-        var blockOk = await chatSvc.BlockUserAsync(u1.Id, u2.Id, default);
-        Assert.True(blockOk);
-        var blockedList = await chatSvc.GetBlockedUserIdsAsync(u1.Id, default);
-        Assert.Contains(u2.Id, blockedList);
     }
 
     [Fact]

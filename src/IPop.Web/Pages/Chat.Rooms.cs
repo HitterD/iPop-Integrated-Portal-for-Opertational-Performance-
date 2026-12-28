@@ -316,17 +316,6 @@ public partial class Chat
             _ = LoadRoomAttachmentsAsync();
             _ = LoadGroupCallAsync(roomId);
             _ = EnsureDmPersonLoadedAsync();
-            dmUserBlocked = false;
-            if (ChatSvc.ActiveRoom?.Type == "dm")
-            {
-                var other = ChatSvc.ActiveRoom.Members.FirstOrDefault(m => m.UserId != GetCurrentUserId());
-                if (other is not null)
-                {
-                    var blocked = await Auth.GetAsync<List<Guid>>("/api/chat/blocked-users");
-                    if (ticket != openTicket) return;
-                    dmUserBlocked = blocked?.Contains(other.UserId) == true;
-                }
-            }
             // The bell too only now: a chat left before it loaded, or that failed to load, was not read.
             if (ChatSvc.RoomError == IPop.Web.Services.ChatLoadError.None) _ = Notifs.MarkReadByTargetAsync("chat", roomId);
             // No-ops if the hub is still connecting (fresh tab); ChatState re-runs it on connect.

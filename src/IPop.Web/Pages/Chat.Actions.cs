@@ -414,8 +414,6 @@ public partial class Chat
         await ChatSvc.LoadRoomsAsync();
     }
 
-    private bool dmUserBlocked;
-
     private async Task ClearRoomHistory()
     {
         if (ChatSvc.ActiveRoomId is not { } roomId) return;
@@ -425,20 +423,6 @@ public partial class Chat
         await ChatSvc.LoadActiveRoomAsync();
         if (ChatSvc.ActiveRoomId == roomId) CloseDetail();
         Toasts.Show("Conversation history cleared for you.", ToastKind.Success);
-    }
-
-    private async Task ToggleBlockDmUser()
-    {
-        var other = ChatSvc.ActiveRoom?.Members.FirstOrDefault(m => m.UserId != GetCurrentUserId());
-        if (other is null) return;
-        var roomId = ChatSvc.ActiveRoomId;
-        var block = !dmUserBlocked;
-        var method = block ? HttpMethod.Post : HttpMethod.Delete;
-        if (block && !await Confirm.AskAsync("Block contact?", $"{other.Name} will no longer be able to send you direct messages.", "Block")) return;
-        using var res = await Auth.SendAsync(method, $"/api/chat/users/{other.UserId}/block");
-        if (!res.IsSuccessStatusCode) { Toasts.Show("Could not update blocked contact.", ToastKind.Error); return; }
-        if (ChatSvc.ActiveRoomId == roomId) dmUserBlocked = block;
-        Toasts.Show(block ? "Contact blocked." : "Contact unblocked.", ToastKind.Success);
     }
 
     // ---- Read receipts toggle (reciprocal for DMs) ----

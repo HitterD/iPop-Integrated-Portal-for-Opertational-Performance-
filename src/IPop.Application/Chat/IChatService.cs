@@ -88,9 +88,6 @@ public interface IChatService
     /// Group owner/admin only: removes the group and all its messages for every member.
     /// <paramref name="confirmName"/> must match the group name.
     Task<DeleteRoomResultDto> DeleteGroupForEveryoneAsync(Guid userId, Guid roomId, string? confirmName, CancellationToken ct);
-    Task<bool> BlockUserAsync(Guid userId, Guid blockedUserId, CancellationToken ct);
-    Task<bool> UnblockUserAsync(Guid userId, Guid blockedUserId, CancellationToken ct);
-    Task<IReadOnlyList<Guid>> GetBlockedUserIdsAsync(Guid userId, CancellationToken ct);
 
     /// Toggle whether read receipts are sent for messages in this room (per-user setting).
     /// For DMs this is the reciprocal control: the other party only sees "read" if you have this enabled.
