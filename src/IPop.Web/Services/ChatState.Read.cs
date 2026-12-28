@@ -21,7 +21,7 @@ public partial class ChatState
     {
         if (!_readUpTo.TryGetValue(roomId, out var before) || readAt > before) _readUpTo[roomId] = readAt;
         // The same room can be in the list, the archive and the search results. An answer already on its way may be older than this read.
-        bool found = false, cleared = true, changed = false;
+        bool found = false, cleared = true, changed = ClearEndedMutes();
         var hits = RoomSearchResults?.ToList();
         foreach (var list in new[] { DirectRooms, GroupRooms, ArchivedRooms, hits ?? [] })
         {
@@ -41,6 +41,24 @@ public partial class ChatState
         StateChanged?.Invoke();
     }
 
+    /// A mute that ran out while the page is open: the pages show the row's IsMuted, and only the server used to clear it, on the
+    /// next read of the list. True when a row changed.
+    private bool ClearEndedMutes()
+    {
+        var now = DateTime.UtcNow;
+        var changed = false;
+        var hits = RoomSearchResults?.ToList();
+        foreach (var list in new[] { DirectRooms, GroupRooms, ArchivedRooms, hits ?? [] })
+            for (var i = 0; i < list.Count; i++)
+                if (list[i] is { IsMuted: true, MuteExpiresAt: { } end } && end <= now)
+                {
+                    list[i] = list[i] with { IsMuted = false, MuteExpiresAt = null };
+                    changed = true;
+                }
+        if (changed) RoomSearchResults = hits;
+        return changed;
+    }
+
     private RoomsRead BeginRoomsRead() { _roomsBeingRead++; return new RoomsRead(this); }
 
     private sealed class RoomsRead(ChatState chat) : IDisposable
@@ -50,6 +68,11 @@ public partial class ChatState
 
     /// For a page that only needs the names: the hub keeps a loaded list current, so it is read only when there is none
     /// or the hub is down.
-    public Task EnsureRoomsAsync() =>
-        RoomsLoaded && RoomsError == ChatLoadError.None && _hub?.State == HubConnectionState.Connected ? Task.CompletedTask : LoadRoomsAsync();
+    public async Task EnsureRoomsAsync()
+    {
+        if (!RoomsLoaded || RoomsError != ChatLoadError.None || _hub?.State != HubConnectionState.Connected) { await LoadRoomsAsync(); return; }
+        if (!ClearEndedMutes()) return;
+        RoomListChanged?.Invoke();
+        StateChanged?.Invoke();
+    }
 }

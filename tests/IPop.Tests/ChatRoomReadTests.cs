@@ -85,6 +85,31 @@ public sealed class ChatRoomReadTests : IDisposable
         Assert.False(await ReReadAsync());
     }
 
+    /// The pages show IsMuted as the row has it. Any read, also of another chat, ends the mutes that ran out in every list
+    /// and tells the page, without reading the list; a mute still running or for ever stays.
+    [Theory]
+    [InlineData(-5, false)]
+    [InlineData(5, true)]
+    [InlineData(null, true)]
+    public async Task A_mute_that_ran_out_while_the_page_is_open_ends_with_the_next_read(int? endsInMinutes, bool stillMuted)
+    {
+        await LoadedAsync(Base with { UnreadCount = 0 });
+        var muted = Base with { Id = Guid.NewGuid(), IsMuted = true, MuteExpiresAt = endsInMinutes is { } m ? DateTime.UtcNow.AddMinutes(m) : null };
+        _chat.DirectRooms.Add(muted);
+        _chat.GroupRooms.Add(muted with { Id = Guid.NewGuid() });
+        typeof(ChatState).GetProperty(nameof(ChatState.ArchivedRooms))!.SetValue(_chat, new List<RoomListDto> { muted with { Id = Guid.NewGuid() } });
+        typeof(ChatState).GetProperty(nameof(ChatState.RoomSearchResults))!.SetValue(_chat, new List<RoomListDto> { muted });
+        var told = 0;
+        _chat.RoomListChanged += () => told++;
+
+        _chat.OnRoomRead(Room, T0);
+
+        Assert.All([_chat.DirectRooms[1], _chat.GroupRooms[0], _chat.ArchivedRooms[0], _chat.RoomSearchResults![0]],
+            r => Assert.Equal((stillMuted, stillMuted ? muted.MuteExpiresAt : null), (r.IsMuted, r.MuteExpiresAt)));
+        Assert.Equal(stillMuted ? 0 : 1, told);
+        Assert.False(await ReReadAsync());
+    }
+
     public static TheoryData<string> NeedsTheServer => new() { "newer message", "mention", "unknown room" };
 
     [Theory, MemberData(nameof(NeedsTheServer))]
