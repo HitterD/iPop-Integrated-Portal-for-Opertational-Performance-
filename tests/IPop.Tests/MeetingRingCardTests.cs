@@ -20,17 +20,24 @@ public class MeetingRingCardTests
     private sealed class Api : HttpMessageHandler
     {
         public List<string> Sent { get; } = [];
+        /// What /meetings/{id}/open says; null = the server does not answer properly.
+        public Func<Guid, (HttpStatusCode, MeetingLinkDto?)>? Open { get; set; }
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage r, CancellationToken ct)
         {
             var line = $"{r.RequestUri!.AbsolutePath} {(r.Content is null ? "" : await r.Content.ReadAsStringAsync(ct))}";
             lock (Sent) Sent.Add(line);
+            if (r.RequestUri.AbsolutePath.EndsWith("/open") && Open is { } open)
+            {
+                var (code, link) = open(Guid.Parse(r.RequestUri.AbsolutePath.Split('/')[^2]));
+                return new HttpResponseMessage(code) { Content = System.Net.Http.Json.JsonContent.Create(link) };
+            }
             return new HttpResponseMessage(HttpStatusCode.NoContent);
         }
     }
 
     private sealed record Kit(BunitContext Ctx, CallState Calls, NotificationState Notifs, Api Api) : IDisposable { public void Dispose() => Ctx.Dispose(); }
 
-    private static Kit Make()
+    private static Kit Make(TimeProvider? time = null)
     {
         var ctx = new BunitContext();
         ctx.JSInterop.Mode = JSRuntimeMode.Loose;
@@ -45,7 +52,7 @@ public class MeetingRingCardTests
         var toasts = new ToastService();
         ctx.Services.AddSingleton(toasts);
         ctx.Services.AddScoped<PhotoViewerState>();
-        var notifs = new NotificationState(auth, http, toasts, js);
+        var notifs = new NotificationState(auth, http, toasts, js, time);
         ctx.Services.AddSingleton(notifs);
         return new Kit(ctx, calls, notifs, api);
     }
@@ -142,6 +149,97 @@ public class MeetingRingCardTests
         Assert.Equal([(Meeting, "missed")], closed);
         cut.WaitForAssertion(() => Assert.Equal(Meeting, k.Notifs.ActiveBanners.Single().JoinMeeting));
         Assert.Equal(2, k.Ctx.JSInterop.Invocations["ipopAudio.playRingtone"].Count);
+    }
+
+    private static MeetingLinkDto Link(string state, DateTime endAt) => new(Meeting, "123456789", "kalosi", "Kalosi", "Weekly sync", endAt.AddHours(-1), endAt,
+        Guid.NewGuid(), "Yudi Arta", state, endAt.AddMinutes(-70), [], 2, 20, false);
+
+    /// A missed ring's banner on screen; the meeting is running until <paramref name="endAt"/>.
+    private static async Task<IRenderedComponent<MeetingRingCard>> MissedAsync(Kit k, DateTime endAt)
+    {
+        k.Api.Open ??= _ => (HttpStatusCode.OK, Link(MeetingLinkState.Ready, endAt));
+        var cut = k.Ctx.Render<MeetingRingCard>();
+        await MissAsync(k, cut);
+        return cut;
+    }
+
+    private static async Task MissAsync(Kit k, IRenderedComponent<MeetingRingCard> cut, Guid? meeting = null)
+    {
+        var before = Opens(k);
+        await cut.InvokeAsync(() => k.Calls.ShowMeetingRingAsync(Ring(0.2) with { MeetingId = meeting ?? Meeting }));
+        await cut.InvokeAsync(() => k.Notifs.OnNotificationReceived(Invited()));
+        cut.WaitForAssertion(() => Assert.True(Opens(k) > before), TimeSpan.FromSeconds(5));
+    }
+
+    private static int Opens(Kit k) { lock (k.Api.Sent) return k.Api.Sent.Count(s => s.Contains("/open ")); }
+
+    [Theory]
+    [InlineData(HttpStatusCode.OK, MeetingLinkState.Cancelled, false)]
+    [InlineData(HttpStatusCode.OK, MeetingLinkState.Ended, false)]
+    [InlineData(HttpStatusCode.OK, MeetingLinkState.Early, false)]      // moved to later: nothing to join now
+    [InlineData(HttpStatusCode.Forbidden, null, false)]                 // taken off it
+    [InlineData(HttpStatusCode.NotFound, null, false)]
+    [InlineData(HttpStatusCode.OK, MeetingLinkState.Ready, true)]       // only its title changed
+    [InlineData(HttpStatusCode.InternalServerError, null, true)]
+    public async Task A_changed_meeting_closes_the_missed_banner_when_it_cannot_be_joined_any_more(HttpStatusCode code, string? state, bool stays)
+    {
+        using var k = Make();
+        var end = DateTime.UtcNow.AddHours(1);
+        var cut = await MissedAsync(k, end);
+        Assert.Single(k.Notifs.ActiveBanners);
+        k.Api.Open = _ => (code, state is null ? null : Link(state, end));
+        var asked = Opens(k);
+        await cut.InvokeAsync(() => k.Notifs.RecheckMissedRings(Guid.NewGuid()));   // another meeting
+        Assert.Equal(asked, Opens(k));
+        await cut.InvokeAsync(() => k.Notifs.RecheckMissedRings(Meeting));
+        cut.WaitForAssertion(() => Assert.Equal(asked + 1, Opens(k)));
+        if (!stays) { cut.WaitForAssertion(() => Assert.Empty(k.Notifs.ActiveBanners)); return; }
+        await Task.Delay(100);
+        Assert.Single(k.Notifs.ActiveBanners);
+    }
+
+    [Fact]
+    public async Task The_missed_banner_goes_when_the_meeting_ends_by_itself_and_waits_while_people_stay_longer()
+    {
+        var clock = new Microsoft.Extensions.Time.Testing.FakeTimeProvider(DateTimeOffset.UtcNow);
+        using var k = Make(clock);
+        var end = clock.GetUtcNow().UtcDateTime.AddMinutes(20);
+        var cut = await MissedAsync(k, end);
+        await Task.Delay(50);
+        clock.Advance(TimeSpan.FromMinutes(21));                     // past its end, people still inside
+        cut.WaitForAssertion(() => Assert.Equal(2, Opens(k)));
+        await Task.Delay(50);
+        Assert.Single(k.Notifs.ActiveBanners);
+        k.Api.Open = _ => (HttpStatusCode.OK, Link(MeetingLinkState.Ended, end));
+        clock.Advance(TimeSpan.FromMinutes(1));
+        cut.WaitForAssertion(() => Assert.Empty(k.Notifs.ActiveBanners));
+    }
+
+    [Theory]
+    [InlineData("detail")]
+    [InlineData("other device")]
+    public async Task Opening_or_joining_the_meeting_closes_its_missed_banner(string how)
+    {
+        using var k = Make();
+        var cut = await MissedAsync(k, DateTime.UtcNow.AddHours(1));
+        await cut.InvokeAsync(() => k.Calls.OnMeetingRingEndedAsync(new(Guid.Empty, Guid.NewGuid(), "joined")));
+        await cut.InvokeAsync(() => k.Notifs.MarkReadByTargetAsync("meeting", Guid.NewGuid()));
+        Assert.Single(k.Notifs.ActiveBanners);
+        await cut.InvokeAsync(() => how == "detail" ? k.Notifs.MarkReadByTargetAsync("meeting", Meeting)
+            : k.Calls.OnMeetingRingEndedAsync(new(Guid.Empty, Meeting, "joined")));
+        cut.WaitForAssertion(() => Assert.Empty(k.Notifs.ActiveBanners));
+    }
+
+    [Fact]
+    public async Task Two_missed_rings_of_one_meeting_leave_one_banner_and_two_meetings_leave_two()
+    {
+        using var k = Make();
+        var cut = await MissedAsync(k, DateTime.UtcNow.AddHours(1));
+        await MissAsync(k, cut);
+        Assert.Single(k.Notifs.ActiveBanners);
+        var other = Guid.NewGuid();
+        await MissAsync(k, cut, other);
+        Assert.Equal([Meeting, other], k.Notifs.ActiveBanners.Select(b => b.JoinMeeting!.Value));
     }
 
     private static NotificationDeliveryState Invited() => new(Guid.NewGuid(), Guid.NewGuid(), "sent", "in_app", 1, DateTime.UtcNow, null, null,

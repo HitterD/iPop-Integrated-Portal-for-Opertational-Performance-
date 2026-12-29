@@ -13,6 +13,7 @@
 @inject IJSRuntime JS
 @inject NavigationManager Nav
 @inject ToastService Toasts
+@inject IServiceProvider Services
 @inject IPop.Web.Services.PeopleLinks PLinks
 
 <PageTitle>Join a meeting — IPop</PageTitle>
@@ -103,6 +104,7 @@
         {
             if (loadedFor == meeting.ToString()) return;
             if (CallSvc.MeetingRing?.MeetingId == meeting) await CallSvc.AnswerMeetingRingAsync(true);   // came by the notification while it rings
+            CloseMissedRing(meeting);
             loadedFor = meeting.ToString(); link = null; problem = null; loading = true;
             await LoadAsync();
             timer?.Dispose();
@@ -152,9 +154,13 @@
         if (passcode is null) { (link, problem, loading) = (null, null, false); dialog = true; return; }
         var r = await Rooms.OpenLinkAsync(Code, passcode);
         (link, problem, loading) = (r.Link, r.Error, false);
+        if (link is { } opened) CloseMissedRing(opened.MeetingId);
         // A passcode that does not open this meeting is not kept (the old one after a change, a wrong one).
         if (r.Error is "wrong" or "not_invited" || r.Link?.State is MeetingLinkState.OldPasscode or MeetingLinkState.Cancelled or MeetingLinkState.Ended) await ForgetAsync();
     }
+
+    /// This page is what the banner's Join leads to.
+    private void CloseMissedRing(Guid meeting) => Services.GetService<NotificationState>()?.CloseMissedRing(meeting);
 
     /// Every second: the countdown; at the opening minute (and every 15 s while ready, for who is inside) ask again.
     private async Task TickAsync()

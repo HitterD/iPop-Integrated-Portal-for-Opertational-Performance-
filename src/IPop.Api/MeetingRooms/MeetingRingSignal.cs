@@ -26,7 +26,7 @@ public sealed class MeetingRingSignal(IPopDbContext db, MeetingRings rings, IHub
     /// A person got into a room by any way (room, link, meeting): their ring for that booking is answered.
     public static Task JoinedAsync(HttpContext http, Guid userId, MeetingRoomJoinResult join, CancellationToken ct) =>
         join.Join is { } j && (http.RequestServices.GetService<MeetingRoomMedia>() ?? MeetingRoomMedia.Default).Parse(j.LiveKitRoom) is { } room
-            && Of(http) is { } signal ? signal.EndAsync(userId, room.MeetingId, MeetingRingEvents.Joined, ct) : Task.CompletedTask;
+            && Of(http) is { } signal ? signal.InAsync(userId, room.MeetingId, ct) : Task.CompletedTask;
 
     /// Null in tests that do not ring.
     private static MeetingRingSignal? Of(HttpContext http) => http.RequestServices.GetService<MeetingRingSignal>();
@@ -47,6 +47,18 @@ public sealed class MeetingRingSignal(IPopDbContext db, MeetingRings rings, IHub
             db.ChangeTracker.Clear();
             return [];
         }
+    }
+
+    /// Also without an open ring: the banner of a ring they missed closes on every device.
+    private async Task InAsync(Guid userId, Guid meetingId, CancellationToken ct)
+    {
+        try
+        {
+            var ended = await rings.EndAsync(userId, meetingId, MeetingRingEvents.Joined, ct);
+            await TellAsync(ended, ct);
+            if (ended.Count == 0) await hub.Clients.Group($"user:{userId}").SendAsync(MeetingRingEvents.Ended, new MeetingRingEndedDto(Guid.Empty, meetingId, MeetingRingEvents.Joined), ct);
+        }
+        catch (Exception e) when (!ct.IsCancellationRequested) { log.LogWarning(e, "Meeting {Meeting}: closing a ring failed", meetingId); }
     }
 
     /// Answered on one device: the card closes on the others, and whoever invited hears about a "no".

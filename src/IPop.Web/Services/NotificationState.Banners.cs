@@ -33,6 +33,8 @@ public partial class NotificationState
     {
         // A newer copy of the same document: one card, not two that stay.
         if (keptEdit is not null && _activeBanners.FirstOrDefault(b => b.KeptEdit == keptEdit) is { } older) DismissBanner(older.Id);
+        // Rung and missed twice for one meeting: one card.
+        if (joinMeeting is { } meeting) CloseMissedRing(meeting);
         while (_activeBanners.Count >= 3)
         {
             // The oldest that would leave by itself anyway; one that stays (the summary) is not pushed out by newer ones.
@@ -45,6 +47,7 @@ public partial class NotificationState
         BannersChanged?.Invoke();
 
         if (!stays) _ = StartBannerTimer(banner, 5000);
+        if (joinMeeting is not null) WatchMissedRing(banner);
     }
 
     private async Task StartBannerTimer(ShellNotificationBanner banner, int durationMs)

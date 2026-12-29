@@ -21,7 +21,7 @@ public record MeetingRingDto(Guid RingId, Guid MeetingId, string Title, string R
     DateTime StartedAt, DateTime ExpiresAt, int People, double SecondsLeft);
 
 /// "meetingRingEnded": answered on some device of this person (joined | declined), or the meeting
-/// was cancelled or they were taken off it. A missed ring ends by itself.
+/// was cancelled or they were taken off it. A missed ring ends by itself. Joined without an open ring: RingId is empty.
 public record MeetingRingEndedDto(Guid RingId, Guid MeetingId, string Reason);
 
 /// "meetingRingAnswered" to the one who invited: "Reinge can't join".

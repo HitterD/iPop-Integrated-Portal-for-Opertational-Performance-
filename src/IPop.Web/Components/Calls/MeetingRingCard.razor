@@ -38,12 +38,14 @@
         CallSvc.StateChanged += OnState;
         CallSvc.MeetingRingClosed += OnClosed;
         CallSvc.MeetingRingAnswered += OnAnswered;
+        CallSvc.MeetingRingSettled += OnSettled;
         notifs = Services.GetService<NotificationState>();
         if (notifs is not null) notifs.InviteShownAsRing = title => CallSvc.MeetingRing is { } r && title == $"Meeting invite: {r.Title}";
     }
 
     private void OnState() { if (shown != CallSvc.MeetingRing?.RingId) _ = InvokeAsync(StateHasChanged); }
     private void OnClosed(MeetingRingDto ring, string reason) => _ = InvokeAsync(() => notifs?.ReleaseHeldInvite(missed: reason == "missed" ? ring.MeetingId : null));
+    private void OnSettled(Guid meeting) => _ = InvokeAsync(() => notifs?.CloseMissedRing(meeting));
     private void OnAnswered(MeetingRingAnsweredDto a) => _ = InvokeAsync(() => Toasts.Show($"{a.Name} can't join right now.", ToastKind.Info));
 
     private async Task JoinAsync()
@@ -67,6 +69,7 @@
         CallSvc.StateChanged -= OnState;
         CallSvc.MeetingRingClosed -= OnClosed;
         CallSvc.MeetingRingAnswered -= OnAnswered;
+        CallSvc.MeetingRingSettled -= OnSettled;
         if (notifs is not null) notifs.InviteShownAsRing = null;
     }
 }

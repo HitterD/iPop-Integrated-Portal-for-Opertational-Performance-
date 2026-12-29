@@ -20,6 +20,9 @@ public partial class CallState
     /// meeting came first).
     public event Action<MeetingRingDto, string>? MeetingRingClosed;
 
+    /// Answered, joined, cancelled or taken off, also after the ring itself was over (meeting id).
+    public event Action<Guid>? MeetingRingSettled;
+
     /// Someone I rang said no.
     public event Action<MeetingRingAnsweredDto>? MeetingRingAnswered;
 
@@ -29,7 +32,7 @@ public partial class CallState
     private void WatchMeetingRings(HubConnection hub)
     {
         hub.On<MeetingRingDto>(MeetingRingEvents.Ring, ShowMeetingRingAsync);
-        hub.On<MeetingRingEndedDto>(MeetingRingEvents.Ended, e => MeetingRing?.MeetingId == e.MeetingId ? CloseMeetingRingAsync(e.Reason) : Task.CompletedTask);
+        hub.On<MeetingRingEndedDto>(MeetingRingEvents.Ended, OnMeetingRingEndedAsync);
         hub.On<MeetingRingAnsweredDto>(MeetingRingEvents.Answered, a => MeetingRingAnswered?.Invoke(a));
         hub.Reconnected += _ => LoadMeetingRingsAsync();
         if (!_ringWatched)
@@ -40,6 +43,12 @@ public partial class CallState
             _auth.On<Guid>(RealtimeEvents.MeetingChanged, id => { if (MeetingRing?.MeetingId == id) _ = RecheckMeetingRingAsync(id); });
         }
         _ = LoadMeetingRingsAsync();
+    }
+
+    internal async Task OnMeetingRingEndedAsync(MeetingRingEndedDto e)
+    {
+        if (MeetingRing?.MeetingId == e.MeetingId) await CloseMeetingRingAsync(e.Reason);
+        MeetingRingSettled?.Invoke(e.MeetingId);
     }
 
     /// Opened or reconnected while it rings.

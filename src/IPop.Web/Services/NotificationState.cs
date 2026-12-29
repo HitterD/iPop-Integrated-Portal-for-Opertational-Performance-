@@ -37,6 +37,8 @@ public class ShellNotificationBanner
     /// The running meeting this missed invitation offers to join; null for every other banner.
     public Guid? JoinMeeting { get; init; }
     public CancellationTokenSource Cts { get; } = new();
+    /// The running check whether that meeting can still be joined (NotificationState.MissedRing).
+    internal CancellationTokenSource? Watch { get; set; }
 
     public ShellNotificationBanner(Guid id, ShellNotificationItem item)
     {
@@ -59,7 +61,7 @@ public partial class NotificationState : IDisposable
     private readonly IJSRuntime? _js;
     private readonly TimeProvider _time;
     private HubConnection? _hub;
-    private IDisposable? _changedSub;
+    private IDisposable? _changedSub, _meetingChangedSub;
     private IDisposable? _chatRoomsChangedSub, _chatRoomReadSub;
     private readonly NotifierHereProbe _notifier;
     private readonly SoundPrefsSync _sounds;
@@ -138,16 +140,17 @@ public partial class NotificationState : IDisposable
         _hub.On("focusChanged", OnFocusChangedElsewhere);
         // Read/cleared in another tab of this user (app hub) → re-fetch the bell and reconcile popups.
         _changedSub ??= _auth.On(RealtimeEvents.NotificationsChanged, OnNotificationsChangedSignal);
+        _meetingChangedSub ??= _auth.On<Guid>(RealtimeEvents.MeetingChanged, RecheckMissedRings);
         _chatRoomsChangedSub ??= _auth.On(RealtimeEvents.ChatRoomsChanged, OnChatRoomsChangedSignal);
         _chatRoomReadSub ??= _auth.On<Guid, DateTime>(RealtimeEvents.ChatRoomRead, OnChatRoomReadSignal);
 
         var hub = _hub;
         _hub.Reconnecting += _ => Task.CompletedTask;
         // Anything pushed while disconnected was missed: re-seed count + recent list.
-        _hub.Reconnected += _ => { ScheduleResync(); OnFocusChangedElsewhere(); return Task.CompletedTask; };
+        _hub.Reconnected += _ => { ScheduleResync(); OnFocusChangedElsewhere(); RecheckMissedRings(Guid.Empty); return Task.CompletedTask; };
         _hub.Closed += ex =>
         {
-            _ = HubRetry.RunAsync(hub, () => _hub == hub && _auth.IsAuthenticated && !_auth.IsSuspended, ScheduleResync);
+            _ = HubRetry.RunAsync(hub, () => _hub == hub && _auth.IsAuthenticated && !_auth.IsSuspended, () => { ScheduleResync(); RecheckMissedRings(Guid.Empty); });
             return Task.CompletedTask;
         };
 
@@ -237,7 +240,7 @@ public partial class NotificationState : IDisposable
     private NotificationDeliveryState? _heldInvite;
 
     /// The ring is over. <paramref name="missed"/> = the meeting nobody answered for: its banner shows now, with Join, and stays
-    /// until the person closes it (they were not looking for 30 seconds). Null = answered: no banner.
+    /// until the person closes it or the meeting can no longer be joined (they were not looking for 30 seconds). Null = answered: no banner.
     internal void ReleaseHeldInvite(Guid? missed)
     {
         if (_heldInvite is not { } held) return;
@@ -391,6 +394,7 @@ public partial class NotificationState : IDisposable
     /// round-trip when nothing is unread, and re-fetch the bell only when something changed.
     public async Task MarkReadByTargetAsync(string kind, Guid id)
     {
+        if (kind == "meeting") CloseMissedRing(id);
         if (!_auth.IsAuthenticated || id == Guid.Empty || UnreadCount == 0) return;
         try
         {
@@ -449,6 +453,7 @@ public partial class NotificationState : IDisposable
     {
         _resyncCts?.Cancel();
         _changedSub?.Dispose(); _changedSub = null;
+        _meetingChangedSub?.Dispose(); _meetingChangedSub = null;
         _chatRoomsChangedSub?.Dispose(); _chatRoomsChangedSub = null;
         _chatRoomReadSub?.Dispose(); _chatRoomReadSub = null;
         if (_hub is null) return;
