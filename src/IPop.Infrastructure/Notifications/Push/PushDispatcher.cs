@@ -15,7 +15,7 @@ using Microsoft.Extensions.Logging;
 namespace IPop.Infrastructure.Notifications.Push;
 
 /// What the service worker (wwwroot/sw.js) receives. Kind drives its behaviour:
-/// "notif" | "chat" (grouped per room tag) | "call" (sticky, Answer/Decline) | "close" (dismiss Tag) | "test".
+/// "notif" | "chat" (grouped per room tag) | "call" (sticky, Answer/Decline) | "meeting-ring" (sticky, Join/Decline) | "close" (dismiss Tag) | "test".
 /// DeliveryId/JobId identify the outbox rows (diagnostics); Acct is the account binding the
 /// service worker compares with the signed-in account before showing anything.
 public sealed record PushPayload(
@@ -42,7 +42,8 @@ public sealed record PushPayload(
 /// <see cref="PushWorker"/>, never on a request.
 public sealed partial class PushDispatcher(IPopDbContext db, IWebPushTransport transport, IDataProtectionProvider dataProtection,
     ILogger<PushDispatcher> log, IDesktopToastSink? desktop = null, INativePushTransport? native = null,
-    IPop.Application.Realtime.IRealtime? realtime = null, NotificationOptions? options = null, PushOptions? settings = null, PushGate? services = null)
+    IPop.Application.Realtime.IRealtime? realtime = null, NotificationOptions? options = null, PushOptions? settings = null, PushGate? services = null,
+    IMeetingRings? meetingRings = null)
 {
     private readonly PushOptions push = settings ?? new PushOptions();
     private readonly PushGate gate = services ?? new PushGate();
@@ -97,6 +98,7 @@ public sealed partial class PushDispatcher(IPopDbContext db, IWebPushTransport t
             return;
         }
         if (job.Kind == "call") { await ExpandCallAsync(job, now, ct); return; }
+        if (job.Kind == MeetingRingKind) { await ExpandMeetingRingAsync(job, now, ct); return; }
 
         var audience = await AudienceAsync(job, null, now, ct);
         if (audience is null || audience.Users.Count == 0 || audience.ExpiresAt <= now) return;
@@ -105,6 +107,7 @@ public sealed partial class PushDispatcher(IPopDbContext db, IWebPushTransport t
         var live = await PushSessions.LiveAsync(db, subs.ConvertAll(s => new PushSessions.Device(s.Id, s.UserId, s.Endpoint, s.SessionFamilyId, s.LastSeenAt)), now, ct);
         subs.RemoveAll(s => !live.ContainsKey(s.Id));   // before nativeUsers: a signed-out app must not silence the phone's browser
         var nativeUsers = subs.Where(s => NativePush.IsNative(s.Endpoint)).Select(s => s.UserId).ToHashSet();
+        var ringing = await WaitForRingAsync(job, audience.Users, now, ct);
         foreach (var s in subs)
         {
             if (!Deliverable(s.Endpoint)) continue;
@@ -114,7 +117,9 @@ public sealed partial class PushDispatcher(IPopDbContext db, IWebPushTransport t
             // The native Android app owns this user's phone notifications; the phone browser would duplicate them
             // and open the browser on tap.
             if (nativeUsers.Contains(s.UserId) && IsAndroidBrowser(s.Endpoint, s.Label)) continue;
-            db.PushDeliveries.Add(NewDelivery(job, s.Id, s.UserId, s.Endpoint, audience.Kind, null, audience.ExpiresAt, now));
+            var row = NewDelivery(job, s.Id, s.UserId, s.Endpoint, audience.Kind, null, audience.ExpiresAt, now);
+            if (!NativePush.IsNative(s.Endpoint) && ringing.TryGetValue(s.UserId, out var until)) row.NextAttemptAt = until;
+            db.PushDeliveries.Add(row);
         }
     }
 
@@ -183,6 +188,7 @@ public sealed partial class PushDispatcher(IPopDbContext db, IWebPushTransport t
         "close" => Task.FromResult<Audience?>(CloseAudience(job, only)),
         "test" => Task.FromResult<Audience?>(TestAudience(job, only)),
         DigestKind => DigestAudienceAsync(job, only, now, ct),
+        MeetingRingKind => MeetingRingAudienceAsync(job, now, ct),
         _ => Task.FromResult<Audience?>(null),
     };
 
@@ -397,6 +403,8 @@ public sealed partial class PushDispatcher(IPopDbContext db, IWebPushTransport t
             users = users.Where(u => !silenced.ContainsKey(u)).ToList();
         }
         var recipients = users.ToHashSet();
+        // Answered while it rang: nothing left to tell.
+        foreach (var ring in await RingsWithAsync(job, eventType, req.TargetUrl, users, ct)) if (ring.IsSettled) recipients.Remove(ring.UserId);
         var previewOff = emergency ? [] : await NotificationQuiet.HidesContentAsync(db, recipients, isChat, opts, ct);
         var tag = roomId is { } r ? $"chat:{r}" : $"notif:{req.Id:N}";
         var (title, body) = (NotificationPlainText.Of(eventType, job.Title ?? req.Title), NotificationPlainText.Of(eventType, req.Body));

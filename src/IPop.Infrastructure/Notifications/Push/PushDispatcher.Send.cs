@@ -71,7 +71,7 @@ public sealed partial class PushDispatcher
                 {
                     var at = now + clock.Elapsed;
                     // A ring is always tried, whatever happened to the push before it, and never waits for that one's next try.
-                    var ring = p.Row.Kind == "call";
+                    var ring = RingKinds.Contains(p.Row.Kind);
                     if (gone || ct.IsCancellationRequested || clock.Elapsed > SendWithin || !ring && (failed || !gate.TryEnter(p.Row.Provider, at)))
                     {
                         answers.Writer.TryWrite(new(p, null, at, ring ? null : notBefore));
@@ -95,7 +95,7 @@ public sealed partial class PushDispatcher
         }
     }
 
-    private static bool IsCall(Outgoing p) => p.Row.Job.Kind == "call";
+    private static bool IsCall(Outgoing p) => RingKinds.Contains(p.Row.Job.Kind);
 
     /// Ids to claim, with the due time each had.
     private async Task<Dictionary<Guid, DateTime>> PickAsync(PushLane? lane, DateTime now, CancellationToken ct)
@@ -103,15 +103,15 @@ public sealed partial class PushDispatcher
         var q = db.PushDeliveries.AsNoTracking()
             .Where(d => (d.Status == Status.Queued || d.Status == Status.Retrying || d.Status == Status.Sending) && d.NextAttemptAt <= now)
             // "Take the toast away" waits until a toast on its way to that device has arrived.
-            .Where(d => d.Kind != "close" || d.Job.Kind == "call" || !db.PushDeliveries.Any(o => o.SubscriptionId == d.SubscriptionId && o.Kind != "close"
+            .Where(d => d.Kind != "close" || RingKinds.Contains(d.Job.Kind) || !db.PushDeliveries.Any(o => o.SubscriptionId == d.SubscriptionId && o.Kind != "close"
                 && o.Status == Status.Sending && o.NextAttemptAt > now));
-        if (gate.Paused(now) is { Count: > 0 } paused) q = q.Where(d => d.Kind == "call" || !paused.Contains(d.Provider));
+        if (gate.Paused(now) is { Count: > 0 } paused) q = q.Where(d => RingKinds.Contains(d.Kind) || !paused.Contains(d.Provider));
 
         var cutoff = now - NewFor;
         q = lane switch
         {
-            PushLane.SendCall => q.Where(d => d.Job.Kind == "call").OrderBy(d => d.Job.CreatedAt),
-            PushLane.SendUrgent => q.Where(d => d.Job.Kind == "test" || d.Job.Kind != "call" && d.Job.Priority == "high").OrderBy(d => d.Job.CreatedAt),
+            PushLane.SendCall => q.Where(d => RingKinds.Contains(d.Job.Kind)).OrderBy(d => d.Job.CreatedAt),
+            PushLane.SendUrgent => q.Where(d => d.Job.Kind == "test" || !RingKinds.Contains(d.Job.Kind) && d.Job.Priority == "high").OrderBy(d => d.Job.CreatedAt),
             PushLane.SendNew => q.Where(d => !(d.Job.Kind == "call" || d.Job.Kind == "test" || d.Job.Priority == "high") && d.Job.CreatedAt >= cutoff)
                 .OrderByDescending(d => d.Kind == "chat").ThenBy(d => d.Job.CreatedAt),
             PushLane.SendBacklog => q.Where(d => !(d.Job.Kind == "call" || d.Job.Kind == "test" || d.Job.Priority == "high") && d.Job.CreatedAt < cutoff)
@@ -161,13 +161,15 @@ public sealed partial class PushDispatcher
                 // Locked, signed out or the tab closed since this was queued. A "close" only takes a toast away, so it still goes.
                 if (!live.TryGetValue(sub.Id, out var tabCheck) && row.Kind != "close") { Close(row, Status.Suppressed, "signed-out"); continue; }
 
-                var payload = job.Kind == "call" ? CallPayload(call, row, now) : audience?.PayloadFor(row.UserId);
+                var payload = job.Kind == "call" ? CallPayload(call, row, now)
+                    : job.Kind == MeetingRingKind && row.Kind == "close" ? new PushPayload("close", "", "", null, RingTag(row.Key))
+                    : audience?.PayloadFor(row.UserId);
                 if (payload is null) { Close(row, Status.Suppressed, job.Kind == "call" ? "stale-call" : "not-authorized"); continue; }
                 payload = HidePasscodes(payload) with
                 {
                     ApiBase = sub.ApiBase, DeliveryId = row.Id.ToString("N"), JobId = job.Id.ToString("N"), Acct = AcctOf(sub.UserId), TabCheck = tabCheck,
                 };
-                ready.Add(new(row, sub, payload, job.Kind is "call" or "test" || (audience?.Urgent ?? false), due[row.Id]));
+                ready.Add(new(row, sub, payload, job.Kind is "call" or "test" or MeetingRingKind || (audience?.Urgent ?? false), due[row.Id]));
             }
         }
         foreach (var g in closed.GroupBy(r => (r.Status, r.Code, r.NextAttemptAt, r.Attempts)))
