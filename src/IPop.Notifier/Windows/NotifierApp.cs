@@ -197,6 +197,9 @@ public sealed partial class NotifierApp : ApplicationContext
     /// message, or an emergency, needs action = its own popup window (chat loader: last messages + inline reply).
     private void OnChatToast(ToastPayload t)
     {
+        // Before anything else: also one that stays quiet now (paused, busy) is not caught up later.
+        ChatAlerts.MarkRoom(state.ShownChats, t.Url, api.ServerNow);
+        state.Save();
         var s = settings.Effective(DateTime.UtcNow);
         var emergency = t.RequireInteraction || t.Tag.StartsWith("emergency:", StringComparison.Ordinal);
         if (!popups.ChatAlertAllowed(t.Url, t.MessageId, emergency)) { Log.Info("chat", "same chat event already shown; skipped"); return; } // a retry, or its @mention / emergency notification
@@ -324,7 +327,7 @@ public sealed partial class NotifierApp : ApplicationContext
                 devicesItem.Visible = false;
                 device.Reset();
                 unread = 0; connected = false;
-                state.Shown.Clear(); state.Held.Clear(); state.Toasts.Clear(); state.LastShownAt = null; state.Digest = null; state.DigestShownAt = null; state.SettingsJson = null; state.HideContent = null;
+                state.Shown.Clear(); state.ShownChats.Clear(); state.Held.Clear(); state.Toasts.Clear(); state.LastShownAt = null; state.Digest = null; state.DigestShownAt = null; state.SettingsJson = null; state.HideContent = null;
                 soundPrefs.Reset();
                 state.Save();
                 UpdateTray();

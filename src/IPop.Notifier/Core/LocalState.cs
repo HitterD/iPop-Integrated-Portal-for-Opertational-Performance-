@@ -8,6 +8,8 @@ public sealed class LocalState
 {
     public DateTime? LastShownAt { get; set; }
     public List<Guid> Shown { get; set; } = [];
+    /// Chats instead of ids: room id → server time up to which its messages were alerted (<see cref="ChatAlerts"/>).
+    public Dictionary<string, DateTime> ShownChats { get; set; } = [];
     /// Held during a meeting/full screen/Focus or while popups were off: the Inbox marks these "missed".
     public List<Guid> Held { get; set; } = [];
     /// Action Center toasts still up, so they can be taken down when dealt with elsewhere.
