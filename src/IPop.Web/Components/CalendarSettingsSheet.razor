@@ -363,7 +363,7 @@
             var info = await Auth.GetAsync<IPop.Web.Models.ExtAccountsInfo>("/api/calendar/external/accounts");
             var keepBoth = IPop.Web.Models.ExternalCalendarText.ParseKeepBoth(await Auth.GetUserSettingAsync(IPop.Web.Models.ExternalCalendarText.KeepBothKey));
             connectedAttention = IPop.Web.Models.ExternalCalendarText.NeedsAttention(info, keepBoth);
-            holidayCalendarName = info?.Accounts.SelectMany(a => a.Calendars).FirstOrDefault(c => c.Selected && c.IsHoliday)?.Name;
+            holidayCalendarName = info?.Accounts.Where(a => !a.IsInvalid).SelectMany(a => a.Calendars).FirstOrDefault(c => c.Selected && c.IsHoliday)?.Name;
         }
         // The dot is only a hint: when the list can't be read the Connected tab itself says "Couldn't load connected calendars."
         catch (Exception ex) when (ex is HttpRequestException or System.Text.Json.JsonException) { connectedAttention = false; }

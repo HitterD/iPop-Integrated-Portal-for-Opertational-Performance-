@@ -14,6 +14,7 @@ namespace IPop.Api.Endpoints;
 /// iPop signs in with a bearer token, so a browser redirect cannot carry it: /start is called with the token and
 /// returns Google's URL; the pending sign-in (state → user, code_verifier) lives 10 minutes in memory, single use,
 /// and is also bound to the browser that started it by an HttpOnly cookie, checked again on /callback.
+/// Not mapped since 29 Dec 2026 (see ExternalCalendarSetup); kept in case Google is offered again.
 public static class GoogleCalendarConnectEndpoints
 {
     public const string BindCookie = "ipop_gcal_bind";

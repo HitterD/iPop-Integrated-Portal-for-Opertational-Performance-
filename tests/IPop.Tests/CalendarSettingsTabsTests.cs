@@ -137,7 +137,7 @@ public class CalendarSettingsTabsTests
         var cut = Open(ctx);
         cut.WaitForAssertion(() => Assert.Single(cut.FindAll(".cs-tabs .cal-recon-dot")));
 
-        var (ctx2, _) = Context(HealthyOnlyPersonal(invalid: true));
+        var (ctx2, _) = Context(Json([Account(Mdaemon, "mdaemon", "me@santos.co.id", [Cal("/cal/", "Calendar", true, 38, "synced", null)], isInvalid: true)]));
         using var _c2 = ctx2;
         var cut2 = Open(ctx2);
         cut2.WaitForAssertion(() => Assert.Single(cut2.FindAll(".cs-tabs .cal-recon-dot")));
@@ -253,7 +253,7 @@ public class CalendarSettingsTabsTests
     }
 
     [Fact]
-    public void One_Connect_calendar_button_opens_Google_or_MDaemon_and_MDaemon_shows_four_steps()
+    public void One_Connect_calendar_button_offers_only_Outlook_Calendar_and_it_shows_four_steps()
     {
         var (ctx, _) = Context(Accounts());
         using var _c = ctx;
@@ -267,13 +267,15 @@ public class CalendarSettingsTabsTests
         Assert.Single(cut.FindAll("button").Where(b => b.TextContent.Contains("Connect calendar")));
         cut.Find(".cs-connect > button").Click();
         var menu = cut.Find("[role=menu][aria-label='Connect a calendar']");
-        Assert.Contains("Google Calendar", menu.TextContent);
-        Assert.Contains("Sign in with Google, then pick the calendars to show in iPop.", menu.TextContent);
-        Assert.Contains("MDaemon", menu.TextContent);
+        Assert.DoesNotContain("Google", menu.TextContent);
+        var choice = Assert.Single(cut.FindAll("[role=menuitem]"));
+        Assert.Equal("Outlook Calendar", choice.QuerySelector("b")!.TextContent);
+        Assert.Contains("Your office email calendar (MDaemon), with an App Password.", choice.TextContent);
         Assert.Contains("Your normal mailbox password is never used.", menu.TextContent);
 
-        cut.FindAll("[role=menuitem]").First(b => b.TextContent.Contains("MDaemon")).Click();
+        choice.Click();
         cut.WaitForElement(".cs-steps");
+        Assert.Contains("Connect Outlook Calendar", cut.Find(".cs-conn-form h3").TextContent);
         Assert.Equal(4, cut.FindAll(".cs-steps li").Count);
         Assert.Contains("Open MDaemon Webmail", cut.Find(".cs-steps").TextContent);
         Assert.Equal(["Options", "Security", "App Passwords"], cut.FindAll(".cs-steps .path em").Select(e => e.TextContent));
@@ -285,19 +287,49 @@ public class CalendarSettingsTabsTests
         Assert.Empty(cut.FindAll(".cs-steps"));
     }
 
-    [Fact]
-    public void Google_choice_is_greyed_out_when_the_administrator_has_not_set_it_up()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Someone_without_a_google_account_sees_no_google_on_any_tab(bool hasOffice)
     {
-        var (ctx, _) = Context(Accounts(googleConfigured: false));
+        var (ctx, _) = Context(Json(hasOffice ? [Account(Mdaemon, "mdaemon", "me@santos.co.id", [Cal("/cal/", "Calendar", true, 38, "synced", null)])] : []));
+        using var _c = ctx;
+        var cut = Open(ctx);
+        cut.WaitForElement("[role=tab]");
+        foreach (var tab in new[] { "General", "Connected calendars", "Share (ICS)", "Notifications" })
+        {
+            Tab(cut, tab);
+            if (tab == "Connected calendars")
+            {
+                cut.WaitForElement(".cs-connect").QuerySelector("button")!.Click();
+                Assert.Single(cut.FindAll("[role=menuitem]"));
+            }
+            cut.WaitForAssertion(() => Assert.DoesNotContain("Google", cut.Markup));
+        }
+    }
+
+    [Fact]
+    public void A_stopped_google_account_offers_only_Disconnect_and_never_Reconnect()
+    {
+        var (ctx, server) = Context(HealthyOnlyPersonal(invalid: true));
         using var _c = ctx;
         var cut = Open(ctx);
         cut.WaitForElement("[role=tab]");
         Tab(cut, "Connected calendars");
-        cut.WaitForElement(".cs-connect");
-        cut.Find(".cs-connect > button").Click();
-        var google = cut.FindAll("[role=menuitem]").First(b => b.TextContent.Contains("Google Calendar"));
-        Assert.Equal("true", google.GetAttribute("aria-disabled"));
-        Assert.Contains("Ask your administrator", google.TextContent);
+        var card = cut.WaitForElement(".acct.src-ext-google");
+        Assert.Contains("me@gmail.com", card.TextContent);
+        Assert.Contains("Sync stopped", card.TextContent);
+        Assert.DoesNotContain("Reconnect", cut.Markup);
+        Assert.DoesNotContain("until you reconnect", cut.Markup);
+        Assert.Empty(cut.FindAll(".cs-tabs .cal-recon-dot"));
+        Assert.Empty(cut.FindAll(".acct.src-ext-google [role=switch]"));
+        Assert.Equal("Disconnect", Assert.Single(cut.FindAll(".acct.src-ext-google button")).TextContent.Trim());
+
+        cut.Find(".acct.src-ext-google button").Click();
+        var confirm = ctx.Services.GetRequiredService<ConfirmService>();
+        cut.WaitForAssertion(() => Assert.Contains("Google Calendar can't be added again after this.", confirm.Current!.Body));
+        confirm.Resolve(true);
+        cut.WaitForAssertion(() => Assert.Contains(server.Requests, r => r.Method == HttpMethod.Delete && r.Path == $"/api/calendar/external/accounts/{Google}"));
     }
 
     [Fact]
@@ -313,7 +345,7 @@ public class CalendarSettingsTabsTests
 
         var body = cut.Find(".cs-body").TextContent;
         Assert.Contains("Share my calendar", body);
-        Assert.Contains("Share on Outlook or MDaemon", body);
+        Assert.Contains("Share on Outlook Calendar", body);
         Assert.Contains("Internal link", body);
         Assert.Contains("Anyone who has this link can open it, from any network. Share it with care.", body);
         Assert.DoesNotContain("Office network", body);          // the server does not check the network (PR #60): never promise it

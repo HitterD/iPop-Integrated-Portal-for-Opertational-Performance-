@@ -48,7 +48,8 @@ public static class ExternalCalendarSetup
     public static IEndpointRouteBuilder MapExternalCalendar(this IEndpointRouteBuilder app)
     {
         app.MapExternalCalendarAccounts();
-        app.MapGoogleCalendarConnect();
+        // Google sign-in (start + callback) is deliberately not mapped: no new connection and no reconnect (owner, 29 Dec 2026).
+        // Accounts already stored stay until their owner disconnects them.
         app.MapCalendarIcs();
         return app;
     }
