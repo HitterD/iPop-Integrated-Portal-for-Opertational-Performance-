@@ -47,7 +47,7 @@ public partial class CalendarConnectedSection
 
     private void ChooseMdaemon()
     {
-        if (info is { MdaemonConfigured: false }) { Toasts.Show("MDaemon is not configured by the administrator yet.", ToastKind.Info); return; }
+        if (info is { MdaemonConfigured: false }) { Toasts.Show("Outlook Calendar is not configured by the administrator yet.", ToastKind.Info); return; }
         chooserOpen = false;
         OpenForm(null);
     }
@@ -81,7 +81,7 @@ public partial class CalendarConnectedSection
     private async Task OnMdaemonConnectedAsync(ExtAccountInfo? account)
     {
         CloseForm();
-        Toasts.Show("MDaemon connected. Your calendar is in iPop now.", ToastKind.Success);
+        Toasts.Show("Outlook Calendar connected. Your calendar is in iPop now.", ToastKind.Success);
         await LoadAsync();
         await Changed.InvokeAsync();
     }

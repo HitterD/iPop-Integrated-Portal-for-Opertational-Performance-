@@ -3,7 +3,7 @@
 
 @* Calendar settings › Connected calendars (settings v2, approved mockup calendar-settings-v2.html §2–§4): one card per account with each
    calendar's Google colour, event count, a Sync switch and a clear status (Synced / Pending / Failed + Try again / Off); a friendly
-   warning with "Keep one" when two holiday calendars are on; ONE "Connect calendar" button that offers MDaemon only (it opens the
+   warning with "Keep one" when two holiday calendars are on; ONE "Connect calendar" button that offers Outlook Calendar (the office MDaemon calendar) only (it opens the
    numbered App Password steps). Google is not offered and cannot be reconnected (owner, 29 Dec 2026): a stopped Google account
    keeps its card with Disconnect only. "New events are Private", Sync now and Disconnect stay per account. *@
 
@@ -29,7 +29,7 @@ else
                         <div class="cs-ladder" role="menu" aria-label="Connect a calendar">
                             <button type="button" class="o" role="menuitem" aria-disabled="@(info.MdaemonConfigured ? "false" : "true")" @onclick="ChooseMdaemon">
                                 <span class="ic m"><i data-lucide="mail"></i></span>
-                                <span><b>MDaemon</b><small>Use your office email with an App Password. Your normal mailbox password is never used.</small></span>
+                                <span><b>Outlook Calendar</b><small>Your office email calendar (MDaemon), with an App Password. Your normal mailbox password is never used.</small></span>
                                 <i data-lucide="chevron-right" class="go"></i>
                             </button>
                         </div>
@@ -43,7 +43,7 @@ else
         }
         else if (info.Accounts.Count == 0)
         {
-            <div class="cs-group cs-cards"><div class="cs-row"><span class="cs-t"><b>No calendars connected yet</b><small>Select Connect calendar to add your office calendar (MDaemon).</small></span></div></div>
+            <div class="cs-group cs-cards"><div class="cs-row"><span class="cs-t"><b>No calendars connected yet</b><small>Select Connect calendar to add Outlook Calendar, your office email calendar (MDaemon).</small></span></div></div>
         }
         else
         {
@@ -56,7 +56,7 @@ else
                     <div class="cs-group acct src-ext-@acc.Provider" @key="acc.Id">
                         <div class="cs-row">
                             <span class="cal-xs lg" aria-hidden="true">@acc.Letter</span>
-                            <span class="cs-t"><b>@(acc.Provider == "google" ? "Google Calendar" : "MDaemon")</b><small>@acc.AccountEmail</small></span>
+                            <span class="cs-t"><b>@(acc.Provider == "google" ? "Google Calendar" : "Outlook Calendar")</b><small>@acc.AccountEmail</small></span>
                             @if (stopped) { <span class="st-bad"><i data-lucide="triangle-alert" aria-hidden="true"></i>Sync stopped</span> }
                             else if (acc.IsInvalid) { <span class="st-bad"><i data-lucide="triangle-alert" aria-hidden="true"></i>Reconnect needed · App Password rejected</span> }
                             else if (acc.FailedCount > 0) { <span class="st-warn acct-head-st">@(acc.FailedCount == 1 ? "1 needs attention" : $"{acc.FailedCount} need attention")</span> }

@@ -12,8 +12,8 @@ public record ExtCalendarInfo(string Id, string Name, bool Selected, int Count, 
 public record ExtAccountInfo(Guid Id, string Provider, string AccountEmail, List<ExtCalendarInfo> Calendars, bool DefaultPrivate,
     bool IsInvalid, string? LastError, DateTime? LastSyncedAt, DateTime? InvalidatedAt)
 {
-    public string ProviderLabel => Provider == "google" ? "Google" : "MDaemon";
-    public string Letter => Provider == "google" ? "G" : "M";
+    public string ProviderLabel => Provider == "google" ? "Google" : "Outlook Calendar";
+    public string Letter => Provider == "google" ? "G" : "O";
     public int FailedCount => Calendars.Count(c => c.Failed);
     /// A Google account whose sync stopped: it cannot be reconnected, only disconnected.
     public bool IsGoogleStopped => Provider == "google" && IsInvalid;
@@ -28,7 +28,7 @@ public record IcsFeedCreated(string Url, bool IncludeDetails, string MaskedUrl);
 /// One row of the rail's CONNECTED group: a picked calendar of a connected account. Key matches FeedItem.ExtKey.
 public record ConnectedCalendarRow(string Key, Guid AccountId, string Provider, string Label, bool Reconnect)
 {
-    public string Letter => Provider == "google" ? "G" : "M";
+    public string Letter => Provider == "google" ? "G" : "O";
 }
 
 public static class ExternalCalendarText

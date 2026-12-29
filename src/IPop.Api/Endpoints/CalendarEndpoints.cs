@@ -253,7 +253,7 @@ public static partial class CalendarEndpoints
         SaveResult.InvalidTitle => Results.Json(new { code = "invalid_title", message = "Title is required (max 200 characters)." }, statusCode: 422),
         SaveResult.InvalidRange => Results.Json(new { code = "invalid_range", message = "End must be after start." }, statusCode: 422),
         SaveResult.Cancelled => Results.Json(new { code = "cancelled", message = "This meeting was cancelled." }, statusCode: 409),
-        SaveResult.External => Results.Json(new { code = "external", message = "This comes from another calendar (iDesk, MDaemon or Google). Change or cancel it there." }, statusCode: 409),
+        SaveResult.External => Results.Json(new { code = "external", message = "This comes from another calendar (iDesk or Outlook Calendar). Change or cancel it there." }, statusCode: 409),
         SaveResult.RoomBooked => Results.Json(new { code = "room_booked", message = "That meeting room is already booked at this time." }, statusCode: 409),
         SaveResult.NothingToSave => Results.Json(new { code = "nothing_to_save", message = "Every date is skipped. Keep at least one." }, statusCode: 400),
         SaveResult.InvalidKind => MeetingKindRules.KindError(MeetingKindRules.KindResult.InvalidKind),

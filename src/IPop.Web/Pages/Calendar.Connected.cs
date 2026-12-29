@@ -32,8 +32,8 @@ public partial class Calendar
         return Visible.Count(i => i.ExtKey == key && i.Start < to && i.End > from);
     }
 
-    /// "M" (MDaemon) / "G" (Google) for imported items, else null.
-    internal static string? ExtLetter(FeedItem i) => i.Source switch { "ext-mdaemon" => "M", "ext-google" => "G", _ => null };
+    /// "O" (Outlook Calendar, i.e. MDaemon) / "G" (Google) for imported items, else null.
+    internal static string? ExtLetter(FeedItem i) => i.Source switch { "ext-mdaemon" => "O", "ext-google" => "G", _ => null };
 
     /// A ?settings= link opens Calendar settings.
     internal void ApplySettingsQuery()

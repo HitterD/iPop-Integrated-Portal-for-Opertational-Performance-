@@ -122,10 +122,10 @@ public static class ExternalCalendarEndpoints
     private static IResult ConnectError(ConnectResult r) => r switch
     {
         ConnectResult.InvalidInput => Results.Json(new { code = "invalid", message = "Enter your office email and an App Password." }, statusCode: 422),
-        ConnectResult.Rejected => Results.Json(new { code = "rejected", message = "MDaemon rejected the email or App Password. Check them and try again." }, statusCode: 422),
-        ConnectResult.NotConfigured => Results.Json(new { code = "not_configured", message = "MDaemon is not configured by the administrator yet." }, statusCode: 409),
-        ConnectResult.NoCalendars => Results.Json(new { code = "no_calendars", message = "This MDaemon account has no calendars to import." }, statusCode: 422),
-        _ => Results.Json(new { code = "unreachable", message = "Couldn't reach MDaemon. Try again in a moment." }, statusCode: 502),
+        ConnectResult.Rejected => Results.Json(new { code = "rejected", message = "Outlook Calendar rejected the email or App Password. Check them and try again." }, statusCode: 422),
+        ConnectResult.NotConfigured => Results.Json(new { code = "not_configured", message = "Outlook Calendar is not configured by the administrator yet." }, statusCode: 409),
+        ConnectResult.NoCalendars => Results.Json(new { code = "no_calendars", message = "This Outlook Calendar account has no calendars to import." }, statusCode: 422),
+        _ => Results.Json(new { code = "unreachable", message = "Couldn't reach Outlook Calendar. Try again in a moment." }, statusCode: 502),
     };
 
     /// Checks the App Password against MDaemon (discovery), then stores it encrypted. Reconnecting the same email

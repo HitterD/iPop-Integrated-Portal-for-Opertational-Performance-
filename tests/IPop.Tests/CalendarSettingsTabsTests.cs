@@ -253,7 +253,7 @@ public class CalendarSettingsTabsTests
     }
 
     [Fact]
-    public void One_Connect_calendar_button_offers_only_MDaemon_and_it_shows_four_steps()
+    public void One_Connect_calendar_button_offers_only_Outlook_Calendar_and_it_shows_four_steps()
     {
         var (ctx, _) = Context(Accounts());
         using var _c = ctx;
@@ -268,11 +268,14 @@ public class CalendarSettingsTabsTests
         cut.Find(".cs-connect > button").Click();
         var menu = cut.Find("[role=menu][aria-label='Connect a calendar']");
         Assert.DoesNotContain("Google", menu.TextContent);
-        Assert.Contains("MDaemon", Assert.Single(cut.FindAll("[role=menuitem]")).TextContent);
+        var choice = Assert.Single(cut.FindAll("[role=menuitem]"));
+        Assert.Equal("Outlook Calendar", choice.QuerySelector("b")!.TextContent);
+        Assert.Contains("Your office email calendar (MDaemon), with an App Password.", choice.TextContent);
         Assert.Contains("Your normal mailbox password is never used.", menu.TextContent);
 
-        cut.FindAll("[role=menuitem]").First(b => b.TextContent.Contains("MDaemon")).Click();
+        choice.Click();
         cut.WaitForElement(".cs-steps");
+        Assert.Contains("Connect Outlook Calendar", cut.Find(".cs-conn-form h3").TextContent);
         Assert.Equal(4, cut.FindAll(".cs-steps li").Count);
         Assert.Contains("Open MDaemon Webmail", cut.Find(".cs-steps").TextContent);
         Assert.Equal(["Options", "Security", "App Passwords"], cut.FindAll(".cs-steps .path em").Select(e => e.TextContent));
@@ -342,7 +345,7 @@ public class CalendarSettingsTabsTests
 
         var body = cut.Find(".cs-body").TextContent;
         Assert.Contains("Share my calendar", body);
-        Assert.Contains("Share on Outlook or MDaemon", body);
+        Assert.Contains("Share on Outlook Calendar", body);
         Assert.Contains("Internal link", body);
         Assert.Contains("Anyone who has this link can open it, from any network. Share it with care.", body);
         Assert.DoesNotContain("Office network", body);          // the server does not check the network (PR #60): never promise it
