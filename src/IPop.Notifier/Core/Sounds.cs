@@ -41,8 +41,13 @@ public static class Sounds
                 AudioCategory = MediaPlayerAudioCategory.Alerts,
                 IsLoopingEnabled = true,
             };
+            player.MediaFailed += (_, e) => Log.Warn("sound", $"{name} not played: {e.Error}");
+            if (Environment.GetEnvironmentVariable("IPOP_NOTIFIER_QA_DIR") is { Length: > 0 })
+            {
+                Log.Info("sound", "loop " + name);
+                player.PlaybackSession.PlaybackStateChanged += (p, _) => Log.Info("sound", $"{name} {p.PlaybackState} at {p.Position.TotalSeconds:0.0}s of {p.NaturalDuration.TotalSeconds:0.0}s");
+            }
             player.Play();
-            if (Environment.GetEnvironmentVariable("IPOP_NOTIFIER_QA_DIR") is { Length: > 0 }) Log.Info("sound", "loop " + name);
             return player;
         }
         catch (Exception ex) { Log.Warn("sound", $"not played: {ex.GetType().Name}"); return null; }
