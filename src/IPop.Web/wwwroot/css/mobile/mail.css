@@ -312,7 +312,11 @@
   }
   .m-mail-lchip i { width: 7px; height: 7px; border-radius: 50%; background: var(--c); }
   .m-mail-none { margin: 0; padding: 14px 16px; color: var(--ph-ink-3); font-size: 15px; }
-  .m-mail-more .ph-row-meta { font-size: 15px; }
+  /* The title stays whole; the hint beside it is what gives way on a narrow phone. */
+  .m-mail-more .ph-row-main { flex: 1 0 auto; }
+  .m-mail-more .ph-row-meta { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; font-size: 15px; }
+  /* The sheet sits inside .mlx, whose `.mlx button` reset would undo the kit's green 17px Done. */
+  .m-mail-mbx .ph-sheet-trail .ph-txtb { color: var(--ph-green); font-size: 17px; }
 }
 
 /* M1: full compose sheet with its existing editor and send/draft rules. */
