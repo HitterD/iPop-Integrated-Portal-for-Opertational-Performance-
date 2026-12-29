@@ -161,13 +161,13 @@ public class MeetingRoomAccessTests
     }
 
     [Fact]
-    public async Task Declined_attendee_is_an_outsider()
+    public async Task Declined_attendee_still_walks_in_without_a_passcode()
     {
         using var t = new TestDb(); var org = t.AddUser("O1"); var no = t.AddUser("N1");
         var id = await BookAsync(t, org.Id, DateTime.UtcNow.AddMinutes(-5), 60, attendees: no.Id);
         Decline(t, id, no.Id);
-        Assert.Equal("password_required", (await Make(t).JoinAsync(no.Id, "kalosi", null, default)).Error);
-        Assert.Equal("outsider", (await RoomAccess.ForAsync(t.Verify(), "kalosi", no.Id, DateTime.UtcNow, RoomOccupancy.Empty, default)).Role);
+        Assert.Null((await Make(t).JoinAsync(no.Id, "kalosi", null, default)).Error);
+        Assert.Equal("invited", (await RoomAccess.ForAsync(t.Verify(), "kalosi", no.Id, DateTime.UtcNow, RoomOccupancy.Empty, default)).Role);
     }
 
     [Fact]

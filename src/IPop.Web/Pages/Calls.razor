@@ -377,6 +377,7 @@
         }
         if (Guid.TryParse(query["meeting"], out var id))
         {
+            if (query["join"] == "1") { Nav.NavigateTo($"/calls/m/{id}", replace: true); return; }   // Join on an invitation, a ring or a reminder
             tab = "scheduled";
             await OpenMeeting(id);
         }
@@ -698,11 +699,9 @@
     private async Task JoinMeeting(MeetingInfo m)
     {
         var kind = CallsSchedule.KindOf(m.Kind, m.Location, m.Attendees.Count > 0);
-        if (kind == MeetingKinds.Room && (m.RoomKey ?? IPop.Application.Hall.HallBooking.RoomKey(m.Location)) is { } key)
+        if (kind == MeetingKinds.Room && (m.RoomKey ?? IPop.Application.Hall.HallBooking.RoomKey(m.Location)) is not null)
         {
-            // Room meetings are joined in the Meeting Rooms tab (same as CalendarRoomJoin).
-            SetTab("rooms");
-            roomJoinKey = key;
+            Nav.NavigateTo($"/calls/m/{m.Id}");
             return;
         }
         if (m.RoomName is null) return;

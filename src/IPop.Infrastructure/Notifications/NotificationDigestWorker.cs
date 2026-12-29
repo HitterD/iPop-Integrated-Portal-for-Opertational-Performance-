@@ -13,9 +13,6 @@ namespace IPop.Infrastructure.Notifications;
 /// only with Workers:Outbound.
 public sealed class NotificationDigestWorker(IServiceScopeFactory scopes, INotificationRealtimeBroadcaster live, PushQueue push, ILogger<NotificationDigestWorker> log) : BackgroundService
 {
-    /// What the summary counts. Not INFO, muted categories or lines that are quiet by design.
-    private static readonly string[] Counted = [NotificationQuiet.Important, NotificationQuiet.QuietHours, NotificationQuiet.Busy];
-
     /// The first summary ever looks back this far, enough for a weekend.
     public static readonly TimeSpan LookBack = TimeSpan.FromDays(4);
 
@@ -50,9 +47,11 @@ public sealed class NotificationDigestWorker(IServiceScopeFactory scopes, INotif
         var (zones, oldest) = (open.Keys.ToList(), now - LookBack);
         var rows = await db.NotificationDeliveries.AsNoTracking()
             .Where(NotificationViews.Active(now)).Where(NotificationViews.Unread)
-            .Where(d => d.QuietReason != null && Counted.Contains(d.QuietReason) && d.DeliveredAt != null && d.DeliveredAt > oldest && d.DeliveredAt <= now
+            .Where(d => d.QuietReason != null && NotificationQuiet.InSummary.Contains(d.QuietReason) && d.DeliveredAt != null && d.DeliveredAt > oldest && d.DeliveredAt <= now
                 && d.User.IsActive && zones.Contains(d.User.TimeZoneId ?? ""))
             .Select(d => new { d.UserId, Zone = d.User.TimeZoneId ?? "", At = d.DeliveredAt!.Value, d.Request.EventType, d.Request.TargetUrl }).ToListAsync(ct);
+        var seen = await SeenMentions.AmongAsync(db, rows.Where(r => r.EventType == "chat.mention").Select(r => (r.UserId, r.TargetUrl)).ToList(), ct);
+        rows.RemoveAll(r => seen.Contains((r.UserId, r.TargetUrl)));
         if (rows.Count == 0) return 0;
 
         // Something must have been waiting when the slot began. Otherwise one mail held back at 08:05 would pop up as a summary

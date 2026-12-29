@@ -10,7 +10,7 @@ public static class MeetingLinkState
     /// The booking no longer holds the room: "This meeting has ended".
     public const string Ended = "ended";
     public const string Cancelled = "cancelled";
-    /// The organizer locked the room and the viewer is neither the organizer nor inside.
+    /// The organizer locked the room and the viewer is neither invited nor inside.
     public const string Locked = "locked";
     /// The passcode was right before the organizer changed it: "This link no longer works".
     public const string OldPasscode = "old_passcode";
@@ -28,8 +28,17 @@ public record MeetingLinkDto(Guid MeetingId, string MeetingCode, string RoomKey,
 /// "too_many_attempts" (RetryAfterSeconds), "not_invited" (right passcode, but taken off the meeting).
 public record MeetingLinkResult(MeetingLinkDto? Link, string? Error, int TriesLeft = 0, int RetryAfterSeconds = 0);
 
+/// <paramref name="Error"/> of a meeting opened by its id: "not_found", "not_invited" (taken off), "password_required" (not invited).
+public record MeetingOpenResult(MeetingLinkDto? Link, string? Error);
+
 public interface IMeetingLinkService
 {
+    /// The same page for someone who is invited: no Meeting ID and no passcode (/calls?tab=scheduled&meeting={id}&join=1).
+    Task<MeetingOpenResult> OpenMeetingAsync(Guid userId, Guid meetingId, CancellationToken ct);
+    /// Joins THIS meeting, never whatever booking holds its room. Join is null when it is not open (Check.Link.State says why).
+    Task<(MeetingOpenResult Check, MeetingRoomJoinResult? Join)> JoinMeetingAsync(Guid userId, Guid meetingId, CancellationToken ct);
+    /// The person's own meeting in a room that runs now or starts within an hour: old links name the room only.
+    Task<Guid?> MineInRoomAsync(Guid userId, string roomKey, CancellationToken ct);
     /// Checks the Meeting ID + passcode (every check, right or wrong, link or typed, goes through the one per-user
     /// limiter; a right one costs nothing) and describes the booking.
     Task<MeetingLinkResult> OpenAsync(Guid userId, string? code, string? passcode, CancellationToken ct);

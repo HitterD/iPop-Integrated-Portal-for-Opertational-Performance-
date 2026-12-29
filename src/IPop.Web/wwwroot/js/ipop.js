@@ -951,6 +951,7 @@ window.ipop = {
     const input = document.querySelector(selector);
     if (input) input.value = "";
     ipop._mailRejected = [];
+    ipop._mailOnAttached = null;
   },
   // Chat: clipboard paste + drag-drop for attachments (bound to composer wrap)
   _chatPaste: null,
@@ -1231,6 +1232,9 @@ window.ipop = {
     // One row per file the person offered (dropped folders included), in order: the page shows each with its own state.
     const refused = ipop._mailRejected || [];
     ipop._mailRejected = [];
+    // Set by "Make attachment" (mail-attach.js) for the one file it hands over; called when that file is attached.
+    const onAttached = ipop._mailOnAttached;
+    ipop._mailOnAttached = null;
     const plan = refused.map(r => ({ name: r.name, size: r.size, error: r.error }));
     const picked = [];
     for (const f of all) {
@@ -1273,7 +1277,11 @@ window.ipop = {
         if (job.cancelled) break; // the finally below gives the lease back
         // Never retry this POST: a transport failure may hide a successfully stored attachment.
         const res = await send(f, lease.token, lease.reservation, index);
-        if (res.status >= 200 && res.status < 300 && Array.isArray(res.body)) { files.push(...res.body); say("FileDone", index, res.body[0] || null, null); }
+        if (res.status >= 200 && res.status < 300 && Array.isArray(res.body)) {
+          files.push(...res.body);
+          say("FileDone", index, res.body[0] || null, null);
+          if (onAttached && res.body.length && !job.cancelled) onAttached(f);
+        }
         else if (res.status === 413) failure = "Too large to upload.";
         else {
           console.warn("mail upload failed", f.name, res.status, res.body);
@@ -2250,7 +2258,7 @@ window.ipop = {
         enableDragAndDropFileToEditor: true, tableAllowCellResize: true, tableAllowCellSelection: true,
         disablePlugins: ["about", "print", "preview", "powered-by-jodit", "speech-recognize", "ai-assistant", "xpath", "stat", "source", "fullsize"],
       });
-      const st = { ed, dotNet, range: null, lastState: "", lastValue: "", changeT: 0, stateT: 0 };
+      const st = { ed, dotNet, range: null, lastState: "", lastValue: "", waiting: false, changeT: 0, stateT: 0 };
       this._eds[id] = st;
       // #14: pasted screenshots show a placeholder, then fade in (size/format still checked on change).
       ipop.rteBindImagePaste(ed.editor, () => { try { ed.synchronizeValues(); ed.e.fire("change"); } catch { } },
@@ -2290,9 +2298,13 @@ window.ipop = {
           : lines.map(l => l ? `<p>${esc(l)}</p>` : "<p><br></p>").join(""));
         return false;
       });
+      // Jodit says "change" about 100 ms after the key; the browser says "input" at once.
+      ed.editor.addEventListener("input", () => { st.waiting = true; });
       ed.e.on("change", () => {
         clearTimeout(st.changeT);
+        st.waiting = true;
         st.changeT = setTimeout(() => {
+          st.waiting = false;
           dropBadImages();
           this._pinMargins(ed);
           const v = ed.value;
@@ -2488,6 +2500,14 @@ window.ipop = {
     getHtml(id) {
       const st = this._eds[id];
       return st ? st.ed.value : "";
+    },
+    /** What the 200 ms wait of "change" has not reported yet (the window is closing); null: nothing.
+        Jodit also tidies the content without a "change" (<b> to <strong>): that is not typing. */
+    pendingHtml(id) {
+      const st = this._eds[id];
+      if (!st || !st.waiting || st.ed.value === st.lastValue) return null;
+      this._pinMargins(st.ed);
+      return st.ed.value;
     },
     focus(id) {
       const st = this._eds[id];

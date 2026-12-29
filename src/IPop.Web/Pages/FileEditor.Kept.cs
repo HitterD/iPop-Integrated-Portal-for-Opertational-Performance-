@@ -1,3 +1,4 @@
+using System.Text.Json;
 using IPop.Web.Components.Files;
 using IPop.Web.Models;
 using IPop.Web.Services;
@@ -15,22 +16,47 @@ public partial class FileEditor
 
     private KeptEditDto? kept;
     private KeptStep keptStep;
-    private bool saveRefused;   // the last Save pressed on this page did not reach the NAS
+    private bool unsaved;   // the last Save pressed here did not reach the NAS, or the document was opened from a kept copy
+    private string? openFile, openKey;   // openKey: the document key, the same for the whole editing session, also after a Save
     private IDisposable? keptSub, saveSub;
     private readonly CancellationTokenSource keptStop = new();
 
-    private bool NotSaved => kept is not null || saveRefused;
+    private bool NotSaved => kept is not null || unsaved;
+
+    /// The page is reused when only the address changes: nothing of the previous document may stay.
+    private void ForgetPreviousFile()
+    {
+        var file = $"{ServerParam}\n{PathParam}\n{ModeParam}";
+        if (file == openFile) return;
+        openFile = file;
+        (kept, keptStep, unsaved, openKey) = (null, KeptStep.None, false, null);
+    }
+
+    /// A config was handed to the editor. After a day it gets a new one, which can be for another document at the same path.
+    private void DocumentOpened(JsonElement config)
+    {
+        var key = config.TryGetProperty("document", out var d) && d.TryGetProperty("key", out var k) ? k.GetString() : null;
+        if (key != openKey && keptStep == KeptStep.None) (kept, unsaved) = (null, false);
+        openKey = key;
+        if (config.TryGetProperty("hasUnsavedEdits", out var u) && u.ValueKind == JsonValueKind.True) unsaved = true;
+    }
+
+    private bool IsThisDocument(string? key) => key is not null && key == openKey;
 
     private void WatchKeptEdits()
     {
         keptSub = KeptEditCopies.OnChanged(Auth, item => _ = InvokeAsync(() => OnKeptEdit(item)));
-        saveSub = KeptEditCopies.OnSave(Auth, save => _ = InvokeAsync(() =>
-        {
-            if (ViewOnly || !IsThisFile(save.Server, save.Path)) return;
-            saveRefused = !save.Saved;
-            StateHasChanged();
-        }));
+        saveSub = KeptEditCopies.OnSave(Auth, save => _ = InvokeAsync(() => OnDocumentSave(save)));
         Auth.ConnectionStateChanged += OnKeptConnection;
+    }
+
+    internal void OnDocumentSave(DocumentSaveDto save)
+    {
+        if (ViewOnly || !IsThisDocument(save.Key)) return;
+        unsaved = !save.Saved;
+        // The copy may still be listed until the document is closed, but everything typed here is on the NAS now.
+        if (save.Saved && keptStep == KeptStep.None) kept = null;
+        StateHasChanged();
     }
 
     private void StopKeptEdits()
@@ -47,22 +73,19 @@ public partial class FileEditor
         if (Auth.ConnectionState != DirectoryConnectionState.Live || ViewOnly || kept is not null || isConnecting) return;
         _ = InvokeAsync(async () =>
         {
-            if ((await KeptEditCopies.ListAsync(Auth)).Find(k => k.State == "editing" && IsThisFile(k)) is { } item) await OnKeptEdit(item);
+            if ((await KeptEditCopies.ListAsync(Auth)).Find(k => k.State == "editing" && IsThisDocument(k.Key)) is { } item) await OnKeptEdit(item);
         });
     }
 
-    private bool IsThisFile(KeptEditDto item) => IsThisFile(item.Server, $"{item.Folder.TrimEnd('/')}/{item.FileName}");
-    private bool IsThisFile(string server, string path) => server.Equals(ServerParam?.Trim(), StringComparison.OrdinalIgnoreCase) && path == PathParam?.Trim();
-
     internal async Task OnKeptEdit(KeptEditDto item)
     {
-        if (kept is null ? ViewOnly || item.State != "editing" || !IsThisFile(item) : item.Id != kept.Id) return;
+        if (kept is null ? ViewOnly || item.State != "editing" || !IsThisDocument(item.Key) : item.Id != kept.Id) return;
         if (keptStep == KeptStep.None)
         {
             // Saved after all: the user signed in with the first account again. "available" while the editor is open here means
             // that this copy was closed somewhere else; the edits of this page are still not saved.
             kept = item.State == "saved" ? null : item;
-            if (kept is null) saveRefused = false;
+            if (kept is null) unsaved = false;
         }
         else if (keptStep is KeptStep.Preparing or KeptStep.Slow && IsAnswer(item))
         {
@@ -91,8 +114,8 @@ public partial class FileEditor
             while (keptStep is KeptStep.Preparing or KeptStep.Slow)
             {
                 await Task.Delay(AskEvery, keptStop.Token);
-                if (keptStep is not (KeptStep.Preparing or KeptStep.Slow)) return;
-                if ((await KeptEditCopies.GetAsync(Auth, id)).Item is { } item && IsAnswer(item)) { await OnKeptEdit(item); return; }
+                if (keptStep is not (KeptStep.Preparing or KeptStep.Slow) || kept?.Id != id) return;   // answered, or another file
+                if ((await KeptEditCopies.GetAsync(Auth, id)).Item is { } item && kept?.Id == id && IsAnswer(item)) { await OnKeptEdit(item); return; }
                 if (keptStep == KeptStep.Preparing && DateTime.UtcNow - since >= SlowAfter) { keptStep = KeptStep.Slow; StateHasChanged(); }
             }
         }

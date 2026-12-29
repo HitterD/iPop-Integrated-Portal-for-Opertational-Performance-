@@ -81,6 +81,8 @@ public sealed class MeetingRoomBookingWorker(IServiceProvider services, ILogger<
                 tracker.ObserveFailed(key);
             }
         }
+        try { await CleanupRingsAsync(db, nowUtc, ct); }
+        catch (Exception e) when (!ct.IsCancellationRequested) { logger?.LogWarning(e, "Meeting ring cleanup failed"); }
         return due;
     }
 
@@ -121,6 +123,13 @@ public sealed class MeetingRoomBookingWorker(IServiceProvider services, ILogger<
             }
         }
         return NextDue(next, nowUtc);
+    }
+
+    /// Rings are over after 30 seconds; the rows only guard against ringing again.
+    private static Task CleanupRingsAsync(IPopDbContext db, DateTime nowUtc, CancellationToken ct)
+    {
+        var day = nowUtc.AddDays(-1);
+        return db.MeetingRings.Where(r => r.StartedAt < day).ExecuteDeleteAsync(ct);
     }
 
     private static DateTime? NextDue(Booking? next, DateTime nowUtc)

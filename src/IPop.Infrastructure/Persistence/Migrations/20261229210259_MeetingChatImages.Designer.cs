@@ -12,7 +12,7 @@ using Npgsql.EntityFrameworkCore.PostgreSQL.Metadata;
 namespace IPop.Infrastructure.Persistence.Migrations
 {
     [DbContext(typeof(IPopDbContext))]
-    [Migration("20261229062157_MeetingChatImages")]
+    [Migration("20261229210259_MeetingChatImages")]
     partial class MeetingChatImages
     {
         /// <inheritdoc />
@@ -3380,6 +3380,43 @@ namespace IPop.Infrastructure.Persistence.Migrations
                     b.HasIndex("UserId");
 
                     b.ToTable("MeetingRemovedAttendees");
+                });
+
+            modelBuilder.Entity("IPop.Core.Entities.MeetingRingRow", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("EndReason")
+                        .HasMaxLength(20)
+                        .HasColumnType("character varying(20)");
+
+                    b.Property<DateTime?>("EndedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<DateTime>("ExpiresAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid>("InvitedById")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("MeetingId")
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTime>("StartedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid>("UserId")
+                        .HasColumnType("uuid");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("MeetingId", "UserId");
+
+                    b.HasIndex("UserId", "ExpiresAt");
+
+                    b.ToTable("MeetingRings");
                 });
 
             modelBuilder.Entity("IPop.Core.Entities.MeetingRoomGuest", b =>
@@ -8919,6 +8956,21 @@ namespace IPop.Infrastructure.Persistence.Migrations
                 });
 
             modelBuilder.Entity("IPop.Core.Entities.MeetingRemovedAttendee", b =>
+                {
+                    b.HasOne("IPop.Core.Entities.Meeting", null)
+                        .WithMany()
+                        .HasForeignKey("MeetingId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.HasOne("IPop.Core.Entities.User", null)
+                        .WithMany()
+                        .HasForeignKey("UserId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("IPop.Core.Entities.MeetingRingRow", b =>
                 {
                     b.HasOne("IPop.Core.Entities.Meeting", null)
                         .WithMany()

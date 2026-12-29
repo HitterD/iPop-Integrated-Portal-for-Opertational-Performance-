@@ -1,0 +1,21 @@
+@page "/news/new"
+@page "/news/{Id:guid}/edit"
+@inject NavigationManager Nav
+
+@* The router keeps this page when only the address changes. Every post or draft gets its own composer:
+   text, uploads, timers and a save under way end with the old one and can never reach the next post. *@
+<NewsCompose @key="shown" Id="shown.Post" />
+
+@code {
+    [Parameter] public Guid? Id { get; set; }
+    [SupplyParameterFromQuery] private string? Draft { get; set; }
+
+    private (Guid? Post, string? Draft) shown;
+
+    protected override void OnParametersSet()
+    {
+        // Leaving for another page clears the query before this page is gone: that must not open a new draft.
+        var path = Nav.ToAbsoluteUri(Nav.Uri).AbsolutePath.TrimEnd('/');
+        if (Id != shown.Post || path.EndsWith(Id is null ? "/news/new" : "/edit", StringComparison.OrdinalIgnoreCase)) shown = (Id, Draft);
+    }
+}

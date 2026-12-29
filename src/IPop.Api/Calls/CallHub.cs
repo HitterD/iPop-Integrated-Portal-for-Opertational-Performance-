@@ -15,13 +15,19 @@ namespace IPop.Api.Calls;
 public class CallHub(ICallService callService, IPopDbContext db, IPermissionEvaluator perms, CallConnections connections, IHubContext<CallHub> hub,
     IPop.Infrastructure.Notifications.Push.PushQueue push) : Hub
 {
+    /// The Notifier (?client=notifier) only listens for meeting rings and is connected all day: it can never hold a call. Counted
+    /// like a tab, closing the browser would no longer end the person's call (CallConnections waits for the last connection).
+    internal static bool HoldsCalls(HttpContext? http) =>
+        !string.Equals(http?.Request.Query["client"], "notifier", StringComparison.OrdinalIgnoreCase);
+
     public override async Task OnConnectedAsync()
     {
         var userId = GetUserId();
         if (userId is null) { Context.Abort(); return; }
         await Groups.AddToGroupAsync(Context.ConnectionId, $"user:{userId}", Context.ConnectionAborted);
         Context.Items["userId"] = userId.Value;
-        connections.Connected(userId.Value);
+        if (HoldsCalls(Context.GetHttpContext())) connections.Connected(userId.Value);
+        else Context.Items["watchOnly"] = true;
         await base.OnConnectedAsync();
     }
 
@@ -70,7 +76,7 @@ public class CallHub(ICallService callService, IPopDbContext db, IPermissionEval
 
     public override async Task OnDisconnectedAsync(Exception? exception)
     {
-        if (Context.Items.TryGetValue("userId", out var id) && id is Guid userId)
+        if (Context.Items.TryGetValue("userId", out var id) && id is Guid userId && !Context.Items.ContainsKey("watchOnly"))
             connections.Disconnected(userId);
         await base.OnDisconnectedAsync(exception);
     }

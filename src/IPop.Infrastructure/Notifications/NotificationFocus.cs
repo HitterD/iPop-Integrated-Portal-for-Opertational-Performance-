@@ -32,7 +32,7 @@ public static class NotificationFocus
     public static NotificationDeliveryState WithFocus(this NotificationDeliveryState state, NotificationDelivery d, NotificationRequest? request) => state with
     {
         Tags = NotificationTags.NamesOf(request?.TagMask ?? 0), Level = d.Level, TargetKey = d.TargetKey,
-        Needs = d.Needs, NeedsUntil = d.NeedsUntil, NeedsResolvedAt = d.NeedsResolvedAt, DoneAt = d.DoneAt, QuietReason = d.QuietReason,
+        Needs = d.Needs, NeedsUntil = d.NeedsUntil, NeedsResolvedAt = d.NeedsResolvedAt, DoneAt = d.DoneAt, QuietReason = NotificationQuiet.ForClients(d.QuietReason),
         Priority = state.Priority is { } p ? NotificationEffects.PriorityOf(p, request?.TagMask ?? 0, d.Level) : null, Sound = NotificationEffects.SoundOf(request?.TagMask ?? 0, d.Level),
     };
 }

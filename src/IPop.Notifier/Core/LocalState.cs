@@ -8,10 +8,15 @@ public sealed class LocalState
 {
     public DateTime? LastShownAt { get; set; }
     public List<Guid> Shown { get; set; } = [];
+    /// Chats instead of ids: room id → server time up to which its messages were alerted (<see cref="ChatAlerts"/>).
+    public Dictionary<string, DateTime> ShownChats { get; set; } = [];
     /// Held during a meeting/full screen/Focus or while popups were off: the Inbox marks these "missed".
     public List<Guid> Held { get; set; } = [];
     /// Action Center toasts still up, so they can be taken down when dealt with elsewhere.
     public List<ToastRecord> Toasts { get; set; } = [];
+    /// The summary that still has to come out, and the newest one that was on screen (server time).
+    public PendingDigest? Digest { get; set; }
+    public DateTime? DigestShownAt { get; set; }
     public string? SettingsJson { get; set; }
     /// The person's per-module sound picks (iPop ui-prefs "sounds"), cached for an offline start.
     public string? SoundsJson { get; set; }

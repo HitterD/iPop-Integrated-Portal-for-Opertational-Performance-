@@ -129,4 +129,22 @@ public sealed class NotifierToastTests
     [InlineData("silent", false)]
     [InlineData(null, false)]
     public void The_summary_covers_what_the_server_counts(string? reason, bool counted) => Assert.Equal(counted, DigestText.Counted(reason));
+
+    /// pushHeld: a mention, or anything while Busy, where quietReason stays empty. Null = an older server.
+    [Theory]
+    [InlineData(null, "quiet_hours", true)]
+    [InlineData(null, "busy", true)]
+    [InlineData(null, null, false)]
+    [InlineData(null, "muted", false)]
+    [InlineData("info", null, false)]
+    [InlineData("busy", null, true)]
+    public void The_summary_covers_what_only_missed_its_push(string? reason, string? pushHeld, bool counted) =>
+        Assert.Equal(counted, DigestText.Counted(reason, pushHeld));
+
+    [Fact]
+    public void A_held_back_push_of_a_muted_kind_is_left_out_too()
+    {
+        Assert.True(DigestText.Counted(null, null, "chat.mention", "/chat/1?jump=2", "chat", "quiet_hours"));
+        Assert.False(DigestText.Counted(null, "mail", "mail.new", "/mail?mailId=1", "mail", "busy"));
+    }
 }

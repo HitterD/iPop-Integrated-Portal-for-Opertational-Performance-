@@ -50,6 +50,8 @@ public static class ChatHistoryNotifications
                 try
                 {
                     var req = await db.NotificationRequests.FirstOrDefaultAsync(r => r.ClientId == client.Id && r.IdempotencyKey == key, ct);
+                    // New messages go first (PushLane): an older one handled after a newer one must not put its text back.
+                    if (req is not null && await db.NotificationDeliveries.AsNoTracking().AnyAsync(x => x.RequestId == req.Id && x.UserId == uid && x.DeliveredAt > at, ct)) break;
                     var now = DateTime.UtcNow;
                     if (req is null)
                     {
@@ -114,7 +116,8 @@ public static class ChatHistoryNotifications
             .Select(s => s.LastReadMessageAt).FirstOrDefaultAsync(ct);
         var unread = await db.ChatMessages.AsNoTracking().AnyAsync(m => m.RoomId == roomId && m.SenderId != userId
             && m.ThreadParentId == null && !m.IsDeleted && m.Type != "system" && (since == null || m.CreatedAt > since), ct);
-        return !unread && await MarkRoomReadAsync(db, userId, roomId, ct);
+        var threads = since is { } upTo && await ThreadReplyNotifications.MarkRoomReadAsync(db, userId, roomId, upTo, ct);
+        return !unread && await MarkRoomReadAsync(db, userId, roomId, ct) || threads;
     }
 
     /// The person read the conversation: their row (if unread) becomes read. True when something changed.
@@ -141,7 +144,7 @@ public static class ChatHistoryNotifications
             e.State = EntityState.Detached;
     }
 
-    private static async Task<NotificationGatewayClient> EnsureClientAsync(IPopDbContext db, CancellationToken ct)
+    internal static async Task<NotificationGatewayClient> EnsureClientAsync(IPopDbContext db, CancellationToken ct)
     {
         var client = await db.NotificationGatewayClients.FirstOrDefaultAsync(c => c.ClientId == ClientSlug, ct);
         if (client is not null) return client;

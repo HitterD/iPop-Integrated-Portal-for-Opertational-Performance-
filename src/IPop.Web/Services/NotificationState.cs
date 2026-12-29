@@ -34,7 +34,11 @@ public class ShellNotificationBanner
     public bool Stays { get; init; }
     /// The copy this banner offers to download (KeptEditNotice); null for every other banner.
     public Guid? KeptEdit { get; init; }
+    /// The running meeting this missed invitation offers to join; null for every other banner.
+    public Guid? JoinMeeting { get; init; }
     public CancellationTokenSource Cts { get; } = new();
+    /// The running check whether that meeting can still be joined (NotificationState.MissedRing).
+    internal CancellationTokenSource? Watch { get; set; }
 
     public ShellNotificationBanner(Guid id, ShellNotificationItem item)
     {
@@ -57,7 +61,7 @@ public partial class NotificationState : IDisposable
     private readonly IJSRuntime? _js;
     private readonly TimeProvider _time;
     private HubConnection? _hub;
-    private IDisposable? _changedSub;
+    private IDisposable? _changedSub, _meetingChangedSub;
     private IDisposable? _chatRoomsChangedSub, _chatRoomReadSub;
     private readonly NotifierHereProbe _notifier;
     private readonly SoundPrefsSync _sounds;
@@ -136,16 +140,17 @@ public partial class NotificationState : IDisposable
         _hub.On("focusChanged", OnFocusChangedElsewhere);
         // Read/cleared in another tab of this user (app hub) → re-fetch the bell and reconcile popups.
         _changedSub ??= _auth.On(RealtimeEvents.NotificationsChanged, OnNotificationsChangedSignal);
+        _meetingChangedSub ??= _auth.On<Guid>(RealtimeEvents.MeetingChanged, RecheckMissedRings);
         _chatRoomsChangedSub ??= _auth.On(RealtimeEvents.ChatRoomsChanged, OnChatRoomsChangedSignal);
         _chatRoomReadSub ??= _auth.On<Guid, DateTime>(RealtimeEvents.ChatRoomRead, OnChatRoomReadSignal);
 
         var hub = _hub;
         _hub.Reconnecting += _ => Task.CompletedTask;
         // Anything pushed while disconnected was missed: re-seed count + recent list.
-        _hub.Reconnected += _ => { ScheduleResync(); OnFocusChangedElsewhere(); return Task.CompletedTask; };
+        _hub.Reconnected += _ => { ScheduleResync(); OnFocusChangedElsewhere(); RecheckMissedRings(Guid.Empty); return Task.CompletedTask; };
         _hub.Closed += ex =>
         {
-            _ = HubRetry.RunAsync(hub, () => _hub == hub && _auth.IsAuthenticated && !_auth.IsSuspended, ScheduleResync);
+            _ = HubRetry.RunAsync(hub, () => _hub == hub && _auth.IsAuthenticated && !_auth.IsSuspended, () => { ScheduleResync(); RecheckMissedRings(Guid.Empty); });
             return Task.CompletedTask;
         };
 
@@ -230,6 +235,23 @@ public partial class NotificationState : IDisposable
     /// The Notifier on this PC plays the sound; the banner (and bell) stay. Test hook for BIGIS 71.
     internal Task RefreshNotifierPresenceAsync() => _notifier.RefreshAsync();
 
+    /// Set by MeetingRingCard: is this invitation (by its title) the one ringing now?
+    internal Func<string?, bool>? InviteShownAsRing { get; set; }
+    private NotificationDeliveryState? _heldInvite;
+
+    /// The ring is over. <paramref name="missed"/> = the meeting nobody answered for: its banner shows now, with Join, and stays
+    /// until the person closes it or the meeting can no longer be joined (they were not looking for 30 seconds). Null = answered: no banner.
+    internal void ReleaseHeldInvite(Guid? missed)
+    {
+        if (_heldInvite is not { } held) return;
+        _heldInvite = null;
+        if (missed is not { } meeting) return;
+        _missedRing = meeting;
+        try { OnNotificationReceived(held); }
+        finally { _missedRing = null; }
+    }
+    private Guid? _missedRing;
+
     internal void OnNotificationReceived(NotificationDeliveryState delivery)
     {
         if (PracticeHold is { } hold) { hold(); return; }
@@ -266,6 +288,9 @@ public partial class NotificationState : IDisposable
             return;
         }
 
+        // The ring card says it already: the banner waits, and shows when the ring was missed.
+        if (delivery.EventType == "meeting.invited" && InviteShownAsRing?.Invoke(delivery.Title) == true) { _heldInvite = delivery; return; }
+
         // Add to floating banners queue (max 3 concurrent) — kecuali preferensi membisukan.
         // Prioritas diteruskan agar AllowImportant bisa menembus jam senyap untuk "high".
         var suppress = ShouldSuppress(delivery.EventType ?? "system", delivery.TargetUrl, item.Priority);
@@ -276,7 +301,7 @@ public partial class NotificationState : IDisposable
         // reserved for feedback on the user's own actions, so the two never duplicate.
         // Unsaved edits wait on screen until the person closes the card or has the copy.
         var keptEdit = KeptEditNotice.Is(delivery.EventType) ? KeptEditNotice.IdOf(delivery.TargetUrl) : null;
-        AddBanner(Masked(delivery.HideContent ? Hidden(item, delivery.EventType) : item), stays: keptEdit is not null, keptEdit);
+        AddBanner(Masked(delivery.HideContent ? Hidden(item, delivery.EventType) : item), stays: keptEdit is not null || _missedRing is not null, keptEdit, _missedRing);
         if (delivery.Sound == "none") return;   // a KPI mail: shown, not heard
         var (module, urgent) = SoundFor(delivery.EventType, item.Priority);
         if (delivery.Sound == "long") PlaySound("ipopSound.playFor", module, urgent, true);   // URGENT: heard longer
@@ -369,6 +394,7 @@ public partial class NotificationState : IDisposable
     /// round-trip when nothing is unread, and re-fetch the bell only when something changed.
     public async Task MarkReadByTargetAsync(string kind, Guid id)
     {
+        if (kind == "meeting") CloseMissedRing(id);
         if (!_auth.IsAuthenticated || id == Guid.Empty || UnreadCount == 0) return;
         try
         {
@@ -427,6 +453,7 @@ public partial class NotificationState : IDisposable
     {
         _resyncCts?.Cancel();
         _changedSub?.Dispose(); _changedSub = null;
+        _meetingChangedSub?.Dispose(); _meetingChangedSub = null;
         _chatRoomsChangedSub?.Dispose(); _chatRoomsChangedSub = null;
         _chatRoomReadSub?.Dispose(); _chatRoomReadSub = null;
         if (_hub is null) return;

@@ -36,7 +36,9 @@ public static class MeetingRoomEndpoints
         {
             if (await UserIdAsync(http, db, ct) is not { } me) return Results.Unauthorized();
             var req = await OptionalBodyAsync<JoinRequest>(http, ct);
-            return JoinResponse(await rooms.JoinAsync(me, key, req?.Password, ct));
+            var join = await rooms.JoinAsync(me, key, req?.Password, ct);
+            await IPop.Api.MeetingRooms.MeetingRingSignal.JoinedAsync(http, me, join, ct);
+            return JoinResponse(join);
         });
 
         // "Use now": book a free room from this minute (a real meeting: invites, calendar, password) and join it.
@@ -61,6 +63,7 @@ public static class MeetingRoomEndpoints
             }
             await MeetingEndpoints.NotifyMeetingChangedAsync(db, realtime, meetingId!.Value, [], ct);
             var invited = await db.MeetingAttendees.AsNoTracking().Where(a => a.MeetingId == meetingId && a.UserId != me).Select(a => a.UserId).ToListAsync(ct);
+            await IPop.Api.MeetingRooms.MeetingRingSignal.RingAsync(http, meetingId, me, invited, ct);   // "Use now" is happening now
             if (notifs is not null && invited.Count > 0)
             {
                 var m = await db.Meetings.AsNoTracking().Where(x => x.Id == meetingId)
@@ -151,6 +154,7 @@ public static class MeetingRoomEndpoints
             .AllowAnonymous();
 
         g.MapMeetingLinks();
+        g.MapMeetingInvites();
 
         var a = app.MapGroup("/api/admin/meeting-rooms").RequireAuthorization("AdminOnly");
         a.MapRoomDetails();
@@ -255,7 +259,7 @@ public static class MeetingRoomEndpoints
         // Generic: never says whether the booking or the user exists.
         "wrong_password" => Results.Json(new { code = r.Error, message = "That passcode is not right." }, statusCode: 403),
         MeetingRemovals.Error => Results.Json(new { code = r.Error, message = MeetingRemovals.Message }, statusCode: 403),
-        "room_locked" => Results.Json(new { code = r.Error, message = "The room is locked. Nobody new can join for now." }, statusCode: 409),
+        "room_locked" => Results.Json(new { code = r.Error, message = "The room is locked. Only invited people can join." }, statusCode: 409),
         "too_many_attempts" => Results.Json(new { code = r.Error, message = "Too many tries. Wait 5 minutes and try again." }, statusCode: 429),
         _ => Results.Json(new { code = "media_unavailable", message = "The meeting server is not reachable right now." }, statusCode: 503),
     };

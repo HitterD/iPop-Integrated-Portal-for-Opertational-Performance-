@@ -5,15 +5,18 @@ namespace IPop.Notifier.Windows;
 /// The summary pop-up (08:00 / 13:00). Not a row in the Inbox: it stands for the quiet ones that are already there.
 public sealed partial class PopupManager
 {
-    /// Paused pop-ups: not shown at all (everything it counts is in the Inbox). Busy or Do Not Disturb: like any
-    /// held pop-up it comes out when the person is back.
+    /// Not while pop-ups are paused, during Busy or Do Not Disturb, or without a free place for the card. It never joins
+    /// the waiting cards: until it can show, it waits as the one <see cref="PendingDigest"/>.
+    public bool CanShowDigest()
+    {
+        var s = settings.Effective(DateTime.UtcNow);
+        return s.Popups == "on" && !BusyNow(s) && StackHasRoom();
+    }
+
+    /// Only after <see cref="CanShowDigest"/>.
     public void ShowDigest(Notice n)
     {
         var s = settings.Effective(DateTime.UtcNow);
-        if (s.Popups != "on") { Log.Info("popup", "summary skipped: pop-ups paused"); return; }
-        var held = Held(n, s);
-        if (held) Hold(n);
-        ShowWindow(n, s with { Style = PopupPolicy.StyleFor(n.EventType, s.Style) }, held);
-        state.Save();
+        ShowWindow(n, s with { Style = PopupPolicy.StyleFor(n.EventType, s.Style) }, held: false);
     }
 }

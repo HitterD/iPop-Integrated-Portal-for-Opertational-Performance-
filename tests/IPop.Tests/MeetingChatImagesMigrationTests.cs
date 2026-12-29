@@ -21,7 +21,7 @@ public class MeetingChatImagesMigrationTests(ITestOutputHelper output)
         try
         {
             var migrator = db.GetService<IMigrator>();
-            await migrator.MigrateAsync("20261229020636_KeptEditDownloaded");
+            await migrator.MigrateAsync("20261229064501_MeetingRings");
             await db.Database.ExecuteSqlRawAsync("""
                 INSERT INTO "MeetingChatMessages" ("Id","MeetingId","RoomKey","UserId","Kind","Text","SentAt","RecordingId","OffsetSeconds") VALUES
                 (gen_random_uuid(), gen_random_uuid(), 'kalosi', gen_random_uuid(), 'text', 'recorded', now() - interval '80 days', gen_random_uuid(), 1),
@@ -45,7 +45,7 @@ public class MeetingChatImagesMigrationTests(ITestOutputHelper output)
             Assert.Equal(now.AddDays(30), (await db.MeetingChatMessages.SingleAsync(m => m.Text == "recorded")).KeepUntil!.Value, TimeSpan.FromMinutes(2));
             await IPop.Infrastructure.MeetingRooms.MeetingChatCleanup.RunOnceAsync(db, null, null, null, now.AddDays(31), null, default);
             Assert.Empty(await db.MeetingChatMessages.ToListAsync());
-            await migrator.MigrateAsync("20261229020636_KeptEditDownloaded");   // and back
+            await migrator.MigrateAsync("20261229064501_MeetingRings");   // and back
         }
         finally { await db.Database.EnsureDeletedAsync(); }
     }

@@ -53,8 +53,10 @@ public sealed partial class PopupManager(IPopClient api, SettingsService setting
     public bool Held(Notice n, NotifierSettings s)
     {
         if (n.BreaksBusy(s.UrgentBreaksThrough)) return false;
-        return s.DuringMeetings == "hold" && (Native.UserIsBusy() || device.IPopBusy);
+        return BusyNow(s);
     }
+
+    private bool BusyNow(NotifierSettings s) => s.DuringMeetings == "hold" && (Native.UserIsBusy() || device.IPopBusy);
 
     /// Everything still unread from while the PC was off. Only Needs action opens windows, one at a time (the next
     /// opens when that one is closed, read or answered). Messages collapse into toasts: one per conversation (chat,
@@ -64,26 +66,50 @@ public sealed partial class PopupManager(IPopClient api, SettingsService setting
     {
         var s = settings.Effective(DateTime.UtcNow);
         // Quiet ones are not marked as shown: a conversation's row comes back under the same id with a newer message.
-        var fresh = items.Where(n => !n.NoCatchUp && !state.Shown.Contains(n.Id) && backlog.All(b => b.Id != n.Id))
+        var fresh = items.Where(n => !n.NoCatchUp && !WasShown(n) && !backlog.Any(b => b.Id == n.Id && b.At >= n.At))
             .Select(n => Classify(n).Shielded(state.HideContent != false)).ToList(); // unknown = show no content
-        foreach (var n in fresh.Where(n => n.Tier == NotifierSettings.Info)) state.Shown.Add(n.Id);
+        foreach (var n in fresh.Where(n => n.Tier == NotifierSettings.Info)) MarkShown(n);
         foreach (var group in fresh.Where(n => n.Tier == NotifierSettings.Msg).GroupBy(n => IsConversation(n) ? "c" + (n.TargetUrl ?? n.Id.ToString()) : "m" + n.Module))
         {
             var newest = group.MaxBy(n => n.At)!;
             var count = group.Count();
-            foreach (var n in group) state.Shown.Add(n.Id);
+            foreach (var n in group) MarkShown(n);
             if (s.HideMessageToasts) continue;
             if (s.Popups != "on" || Held(newest, s)) { foreach (var n in group) Hold(n); continue; }
             var title = count > 1 ? $"{count} unread · " + newest.Title : newest.Title;
             Remember(Toasts.ShowNotice(newest with { Title = title }, api.Server), group);
         }
         // Emergencies first, so nothing that waits can stand in front of them.
-        foreach (var n in fresh.Where(n => n.NeedsAction).OrderByDescending(n => PopupPolicy.Emergency(n.EventType))) backlog.Enqueue(n);
+        foreach (var n in fresh.Where(n => n.NeedsAction).OrderByDescending(n => PopupPolicy.Emergency(n.EventType)))
+        {
+            if (RefreshOpenChat(n, s)) continue;
+            // Its chat still waits with an older message: the newer one takes over.
+            var others = backlog.Where(b => b.Id != n.Id).ToList();
+            backlog.Clear();
+            foreach (var b in others) backlog.Enqueue(b);
+            backlog.Enqueue(n);
+        }
         backlogTotal = backlogShown + backlog.Count + (backlogWindow is null ? 0 : 1);
         state.Save();
         NextBacklog();
         CountChanged?.Invoke();
     }
+
+    private bool WasShown(Notice n) => ChatAlerts.Shown(state.Shown, state.ShownChats, n.Id, n.EventType, n.TargetUrl, n.At);
+    private void MarkShown(Notice n) => ChatAlerts.MarkShown(state.Shown, state.ShownChats, n.Id, n.EventType, n.TargetUrl, n.At);
+
+    /// A missed message of a chat that is already on screen refreshes that window, like a live one (<see cref="ShowWindow"/>).
+    private bool RefreshOpenChat(Notice n, NotifierSettings s)
+    {
+        if ((s.Popups != "on" && !n.BreaksPause(s.UrgentBreaksThrough)) || OpenPopupOf(n) is not { } same) return false;
+        MarkShown(n);
+        same.Update(n);
+        if (Held(n, s)) Hold(n); else Sounds.Play(n, s);
+        return true;
+    }
+
+    private NoticeWindow? OpenPopupOf(Notice n) =>
+        ChatAlerts.OpenPopupOf(open.Where(w => !w.IsDisposed), w => (w.Notice.Module, w.Notice.TargetUrl), n.EventType, n.TargetUrl);
 
     private void Remember((string Tag, string Group) toast, IEnumerable<Notice> items) => ToastRecord.Remember(state.Toasts,
         new ToastRecord { Tag = toast.Tag, Group = toast.Group, Ids = [.. items.Select(n => n.Id)], At = items.Min(n => n.At) });
@@ -101,23 +127,36 @@ public sealed partial class PopupManager(IPopClient api, SettingsService setting
         var queued = new List<Notice>();
         foreach (var item in backlog.Select(Classify))
         {
-            if (state.Shown.Contains(item.Id)) continue;
+            // A waiting chat was not on screen yet, also when a newer message of it came live.
+            if (item.EventType != "chat.message" && WasShown(item)) continue;
             if (item.NeedsAction) queued.Add(item);
-            else { state.Shown.Add(item.Id); changed = true; } // its category changed while it waited: it stays in the Inbox
+            else { MarkShown(item); changed = true; } // its category changed while it waited: it stays in the Inbox
         }
         var (next, toInbox, left) = PopupPolicy.Pick(queued, n => FateOf(n, s), n => PopupPolicy.Emergency(n.EventType));
         backlog.Clear();
         foreach (var item in left) backlog.Enqueue(item);
         foreach (var item in toInbox)
         {
-            state.Shown.Add(item.Id);
+            MarkShown(item);
             Hold(item);
             backlogTotal--;
             changed = true;
         }
+        if (next is { } missed && OpenPopupOf(missed) is { } same)
+        {
+            // A newer message of this chat came live while this one waited: its pop-up lists both.
+            MarkShown(missed);
+            state.Held.Remove(same.Notice.Id);
+            if (same.WindowState == FormWindowState.Minimized) same.WindowState = FormWindowState.Normal; // it waited too
+            backlogTotal--;
+            if (backlog.Count == 0) { backlogTotal = 0; backlogShown = 0; }
+            state.Save();
+            NextBacklog();
+            return;
+        }
         if (next is { } n)
         {
-            state.Shown.Add(n.Id);
+            MarkShown(n);
             changed = true;
             backlogShown++;
             var w = Open(n, s, minimized: false, pending: (backlogShown, Math.Max(backlogTotal, backlogShown)));
@@ -153,7 +192,7 @@ public sealed partial class PopupManager(IPopClient api, SettingsService setting
     /// Tray "Skip pending": the queue is dropped from the screen; everything stays unread in the Inbox.
     public void SkipBacklog()
     {
-        while (backlog.Count > 0) state.Shown.Add(backlog.Dequeue().Id);
+        while (backlog.Count > 0) MarkShown(backlog.Dequeue());
         backlogTotal = 0; backlogShown = 0;
         state.Save();
         CountChanged?.Invoke();

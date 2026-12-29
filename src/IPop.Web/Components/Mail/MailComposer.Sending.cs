@@ -163,47 +163,12 @@ public partial class MailComposer
                 sending = false;
                 dirtySince = null;
                 _ = ClearUnloadStashAsync();
-                Close();
+                CloseWindow();
             }
             await OnSent.InvokeAsync();
         }
         // The mail is out: nothing after that may read as "not sent".
         catch (Exception ex) { Console.Error.WriteLine($"after mail send: {ex}"); }
-    }
-
-    /// Not sent, and its window is closed or holds another email: the text must not be lost, nor cover what is open now.
-    private async Task BackToDraftsAsync(Outgoing mail, string? problem)
-    {
-        var what = mail.Scheduled ? "scheduled" : "sent";
-        for (var attempt = 0; attempt < 3; attempt++)
-        {
-            if (attempt > 0) await Task.Delay(1000 * attempt);
-            // Signed out, or someone else signed in: this is not their mail to save.
-            if (gone || Auth.Me?.UserId != mail.Sender) return;
-            if (!await TryStoreAsync(mail)) continue;
-            Toasts.Show(problem switch
-            {
-                null => $"{mail.Name} wasn't {what}: the number of recipients was not confirmed. It is in Drafts.",
-                MailUploadBridge.SendFailedMessage => $"{mail.Name} wasn't {what}. It is in Drafts, open it to try again.",
-                _ => $"{mail.Name} wasn't {what}. It is in Drafts. {problem}",
-            }, problem is null ? ToastKind.Warning : ToastKind.Error);
-            await OnDiscard.InvokeAsync(); // the lists show drafts too
-            return;
-        }
-        Toasts.ShowUndo($"{mail.Name} wasn't {what} and couldn't be saved to Drafts. Check your connection before you close iPop.",
-            () => InvokeAsync(() => BackToDraftsAsync(mail, problem)), "Try again", ms: 10 * 60_000, icon: "triangle-alert");
-    }
-
-    private async Task<bool> TryStoreAsync(Outgoing mail)
-    {
-        await saveGate.WaitAsync();
-        try { return await StoreDraftAsync(mail.Slot, mail.Request with { ScheduledAt = null }); }
-        catch (Exception ex)
-        {
-            Console.Error.WriteLine($"unsent mail not saved: {ex}");
-            return false;
-        }
-        finally { saveGate.Release(); }
     }
 
     private async Task<bool> CreateMeetingAsync(Invite invite, Guid mailId)

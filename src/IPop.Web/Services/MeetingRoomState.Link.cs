@@ -48,6 +48,33 @@ public sealed partial class MeetingRoomState
         }
     }
 
+    /// A meeting I'm invited to, by its id. Errors: "not_found", "not_invited" (taken off), "password_required" (not invited), "failed".
+    public async Task<LinkCheck> OpenMeetingAsync(Guid meetingId)
+    {
+        try
+        {
+            using var res = await auth.SendAsync(HttpMethod.Post, $"/api/meeting-rooms/meetings/{meetingId}/open");
+            if (res.IsSuccessStatusCode)
+                return await res.Content.ReadFromJsonAsync<MeetingLinkDto>(LinkJson) is { } link ? new(link, null) : new(null, "failed");
+            if (res.StatusCode == System.Net.HttpStatusCode.NotFound) return new(null, "not_found");
+            return new(null, await ReadCodeAsync(res) is var code && code is "not_invited" or "password_required" ? code : "failed");
+        }
+        catch (Exception e) when (e is HttpRequestException or JsonException or TaskCanceledException or NotSupportedException) { return new(null, "failed"); }
+    }
+
+    /// Joins that meeting, never another one in the same room. Errors as <see cref="JoinByLinkAsync"/>.
+    public Task<(string? Error, IReadOnlyList<string> Suggestions)> JoinMeetingAsync(string key, Guid meetingId) =>
+        JoinCoreAsync(key, () => auth.SendAsync(HttpMethod.Post, $"/api/meeting-rooms/meetings/{meetingId}/join"));
+
+    private sealed record MineAnswer(Guid? MeetingId);
+
+    /// My own meeting in a room, running or within the hour (null: none, or no answer).
+    public async Task<Guid?> MineInRoomAsync(string key)
+    {
+        try { return (await auth.GetResultAsync<MineAnswer>($"/api/meeting-rooms/{Uri.EscapeDataString(key)}/mine")).Value?.MeetingId; }
+        catch (Exception e) when (e is HttpRequestException or JsonException or TaskCanceledException) { return null; }
+    }
+
     /// Organizer: Lock room on/off. Null = done; else "not_running" | "forbidden" | "failed".
     public async Task<string?> SetLockAsync(bool locked)
     {
@@ -90,7 +117,7 @@ public sealed partial class MeetingRoomState
         catch (Exception e) when (e is HttpRequestException or JsonException or TaskCanceledException or NotSupportedException) { return ("failed", null); }
     }
 
-    /// "Room locked. Nobody new can join." / "Room unlocked." for everyone inside, once per change (not on join).
+    /// "Room locked. …" / "Room unlocked." for everyone inside, once per change (not on join).
     private void NoticeLockChange(BookingInfo? was, BookingInfo? now)
     {
         if (was is null || now is null || was.MeetingId != now.MeetingId) return;

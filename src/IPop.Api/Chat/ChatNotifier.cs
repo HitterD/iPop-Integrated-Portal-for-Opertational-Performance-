@@ -55,6 +55,7 @@ public sealed class ChatNotifier(IHubContext<ChatHub> hub, IPopDbContext db,
             {
                 if (!await db.PushJobs.AnyAsync(j => j.Kind == "chat" && j.RefId == message.Id, CancellationToken.None))
                     await push.EnqueueAsync(db, "chat", message.Id, CancellationToken.None);
+                else push.Notify();   // normally saved together with the message: only wake the worker, or it waits for its timer
             }
             catch (Exception ex)
             {

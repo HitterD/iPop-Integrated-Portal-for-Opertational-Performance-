@@ -89,10 +89,10 @@ public sealed record MeetingDetailModel
     public bool ShowsPassword => Kind == MeetingKinds.Room && RoomName is not null && !Cancelled
         && (OrganizerIsMe || MyResponse is { } r && r != "decline");
 
-    /// Where Join goes: room → the Meeting Rooms tab join (same as CalendarRoomJoin), voice → /meet/{room}.
+    /// Where Join goes: room → this meeting (never whatever else holds its room), voice → /meet/{room}.
     public string? JoinHref => Kind switch
     {
-        MeetingKinds.Room when RoomKey is not null && RoomName is not null => $"/calls?tab=rooms&join={RoomKey}",
+        MeetingKinds.Room when RoomKey is not null && RoomName is not null => HallBooking.JoinUrl(MeetingId),
         MeetingKinds.Voice when JoinRoomName is not null => $"/meet/{JoinRoomName}",
         _ => null,
     };

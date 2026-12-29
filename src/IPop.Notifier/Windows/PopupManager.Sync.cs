@@ -106,7 +106,7 @@ public sealed partial class PopupManager
         foreach (var n in pending)
         {
             if (!Drop(n)) { backlog.Enqueue(n); continue; }
-            state.Shown.Add(n.Id);
+            MarkShown(n);
             backlogTotal--;
         }
         var folded = chats.RemoveWhere(Drop);

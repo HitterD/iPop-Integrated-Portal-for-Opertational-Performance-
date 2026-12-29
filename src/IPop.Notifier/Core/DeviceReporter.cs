@@ -17,6 +17,9 @@ public sealed class DeviceReporter(IPopClient api)
     /// Public iPop web address from the server ("Notifier:WebBase"); null = same as the server address.
     public Uri? WebBase { get; private set; }
     public event Action? Beat;
+    private DateTime heldUntil;
+    /// No reports for a while: Windows is ending and the server was told this PC is offline.
+    public void Hold(TimeSpan time) => heldUntil = DateTime.UtcNow + time;
     public void Reset() { IPopBusy = false; IctTools = false; CanRemote = false; DisplayName = null; WebBase = null; }
 
     public async Task RunAsync(CancellationToken ct)
@@ -24,7 +27,7 @@ public sealed class DeviceReporter(IPopClient api)
         var meChecked = false;
         while (!ct.IsCancellationRequested)
         {
-            if (api.IsSignedIn)
+            if (api.IsSignedIn && DateTime.UtcNow >= heldUntil)
             {
                 try
                 {

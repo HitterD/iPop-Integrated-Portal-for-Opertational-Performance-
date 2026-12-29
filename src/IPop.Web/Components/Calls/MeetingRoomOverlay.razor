@@ -35,7 +35,7 @@
                 <div><b>@room.Name</b><small class="mr-sub">@Subtitle</small></div>
                 @if (Rooms.Locked)
                 {
-                    <span class="mr-locked" role="status" title="Nobody new can join"><i data-lucide="lock"></i>Locked</span>
+                    <span class="mr-locked" role="status" title="Only invited people can join"><i data-lucide="lock"></i>Locked</span>
                 }
             </div>
             @if (Rooms.RecordingServer is { } srv)
@@ -56,6 +56,10 @@
                 @if (CanInvite)
                 {
                     <button type="button" class="mr-gbtn mr-invite @(inviteOpen ? "on" : "")" aria-haspopup="dialog" aria-expanded="@(inviteOpen ? "true" : "false")" @onclick="ToggleInvite"><i data-lucide="user-plus"></i>Invite</button>
+                }
+                else if (Rooms.Locked && Rooms.Booking is not null)
+                {
+                    <button type="button" class="mr-gbtn mr-invite" disabled title="The room is locked. Only the organizer can invite people."><i data-lucide="user-plus"></i>Invite</button>
                 }
                 else
                 {
@@ -91,19 +95,9 @@
             <div class="mr-toast" role="status" aria-live="polite"><i data-lucide="@toastIcon"></i><span>@toast</span></div>
         }
 
-        @* "You're muted": the local check (js/meeting-audio.js) heard a voice while the mic is off. The live region is always
-           there, so a screen reader announces the prompt when it appears. *@
-        <div class="mx-muted-live" role="status" aria-live="polite">
-            @if (Rooms.MutedPrompt)
-            {
-                <div class="mx-muted">
-                    <span class="ic"><i data-lucide="mic-off"></i></span>
-                    <div class="t"><b>You're muted<span class="mx-wave" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span></b><small>Looks like you are talking.@(Phone.IsPhone ? "" : " Others cannot hear you.")</small></div>
-                    <button type="button" class="mx-un" @onclick="Rooms.ToggleMicAsync"><i data-lucide="mic"></i>Unmute</button>
-                    <button type="button" class="x" aria-label="Dismiss" @onclick="Rooms.DismissMutedPromptAsync"><i data-lucide="x"></i></button>
-                </div>
-            }
-        </div>
+        @* Sound blocked, microphone trouble or "You're muted" (MeetingAudioAlert). The live region is always there, so a screen
+           reader announces what appears in it. *@
+        <div class="mx-muted-live" role="status" aria-live="polite"><MeetingAudioAlert OnChooseMic="OpenSettings" /></div>
 
         <section id="mr-stage" class="mr-stage grid">
             <video class="mr-share" autoplay playsinline muted></video>
@@ -132,14 +126,14 @@
             {
                 <BottomSheet Open="true" OpenChanged="_ => inviteOpen = false" Title="Invite people" Size="SheetSize.Tall" Class="m-meet-invite-sheet">
                     <Trailing><button type="button" class="ph-txt" @onclick="ToggleInvite">Done</button></Trailing>
-                    <ChildContent><MeetingInvitePanel MeetingId="inviteTo.MeetingId" Stamp="@Rooms.RoomPassword" OnLeave="LeaveForMail" /></ChildContent>
+                    <ChildContent><MeetingInvitePanel InMeeting="true" MeetingId="inviteTo.MeetingId" Stamp="@Rooms.RoomPassword" OnLeave="LeaveForMail" /></ChildContent>
                 </BottomSheet>
             }
             else
             {
                 <div class="mr-invpop" role="dialog" aria-label="Invite people" tabindex="-1" @ref="inviteRef" @onkeydown="InviteKey">
                     <div class="mr-invpop-h"><b>Invite people</b><button type="button" aria-label="Close" title="Close" @onclick="ToggleInvite"><i data-lucide="x"></i></button></div>
-                    <MeetingInvitePanel MeetingId="inviteTo.MeetingId" Stamp="@Rooms.RoomPassword" OnLeave="LeaveForMail" />
+                    <MeetingInvitePanel InMeeting="true" MeetingId="inviteTo.MeetingId" Stamp="@Rooms.RoomPassword" OnLeave="LeaveForMail" />
                 </div>
             }
         }
@@ -391,8 +385,8 @@
         if (!Rooms.ChatOpen) emojiOpen = false;
     }
 
-    /// The organizer and invitees have the meeting's passcode; a guest who joined with it does not share it on.
-    private bool CanInvite => Rooms is { MeetingCode: not null, RoomPassword: not null, Booking.MeetingId: var id } && id != Guid.Empty;
+    /// Everyone inside may invite (a guest: people only, without the passcode); in a locked room only the organizer.
+    private bool CanInvite => Rooms.Booking is { MeetingId: var id } && id != Guid.Empty && (Rooms.IsOrganizer || !Rooms.Locked);
 
     private void ToggleInvite()
     {
@@ -411,7 +405,7 @@
     private async Task SetLockAsync(bool locked)
     {
         var error = await Rooms.SetLockAsync(locked);
-        if (error is null) ShowToast(locked ? "Room locked. Nobody new can join." : "Room unlocked.", locked ? "lock" : "lock-open");
+        if (error is null) ShowToast(locked ? "Room locked. Only invited people can join." : "Room unlocked.", locked ? "lock" : "lock-open");
         else ShowToast(error == "not_running" ? "You can lock the room only while the meeting is on." : "The room lock couldn't be changed. Try again.", "lock");
     }
 
@@ -564,7 +558,7 @@
         };
         if (code is "room_locked" or "room_unlocked")
         {
-            var text = code == "room_locked" ? "Room locked. Nobody new can join." : "Room unlocked.";
+            var text = code == "room_locked" ? "Room locked. Only invited people can join." : "Room unlocked.";
             if (Rooms.Minimized) Toasts.Show(text, ToastKind.Info); else ShowToast(text, code == "room_locked" ? "lock" : "lock-open");
             return;
         }

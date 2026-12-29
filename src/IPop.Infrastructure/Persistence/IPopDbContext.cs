@@ -189,6 +189,7 @@ public class IPopDbContext(DbContextOptions<IPopDbContext> options) : DbContext(
     public DbSet<MeetingRecordingViewer> MeetingRecordingViewers => Set<MeetingRecordingViewer>();
     public DbSet<MeetingRoomGuest> MeetingRoomGuests => Set<MeetingRoomGuest>();
     public DbSet<MeetingRemovedAttendee> MeetingRemovedAttendees => Set<MeetingRemovedAttendee>();
+    public DbSet<MeetingRingRow> MeetingRings => Set<MeetingRingRow>();
     public DbSet<MeetingWithdrawnAttendee> MeetingWithdrawnAttendees => Set<MeetingWithdrawnAttendee>();
     public DbSet<MeetingRoomOwnership> MeetingRoomOwnerships => Set<MeetingRoomOwnership>();
     public DbSet<MeetingChatMessage> MeetingChatMessages => Set<MeetingChatMessage>();
@@ -287,6 +288,14 @@ public class IPopDbContext(DbContextOptions<IPopDbContext> options) : DbContext(
         {
             e.HasKey(x => new { x.MeetingId, x.UserId });
             e.HasIndex(x => x.UserId);
+            e.HasOne<Meeting>().WithMany().HasForeignKey(x => x.MeetingId).OnDelete(DeleteBehavior.Cascade);
+            e.HasOne<User>().WithMany().HasForeignKey(x => x.UserId).OnDelete(DeleteBehavior.Cascade);
+        });
+        b.Entity<MeetingRingRow>(e =>
+        {
+            e.Property(x => x.EndReason).HasMaxLength(20);
+            e.HasIndex(x => new { x.UserId, x.ExpiresAt });
+            e.HasIndex(x => new { x.MeetingId, x.UserId });
             e.HasOne<Meeting>().WithMany().HasForeignKey(x => x.MeetingId).OnDelete(DeleteBehavior.Cascade);
             e.HasOne<User>().WithMany().HasForeignKey(x => x.UserId).OnDelete(DeleteBehavior.Cascade);
         });

@@ -90,7 +90,18 @@ public record MailSummaryDto(
     IReadOnlyList<string>? Labels = null,
     /// The reader's own folder for this row ("inbox", "sent", "archive"…). Lists that span folders
     /// (Starred, a label) need it to offer the right actions per row.
-    string? Folder = null);
+    string? Folder = null,
+    /// Only on mail the reader wrote (never in the Inbox): who it went to. Null on everyone else's mail.
+    MailRowToDto? To = null,
+    /// Only on sent mail the reader wrote that receipts cover: how many people read it.
+    MailRowReadDto? Read = null);
+
+/// "To: Name +More" on a list row. Name = the first person or group; null = no names (More 0: no recipients yet).
+/// More counts people, like the reading pane. Goes to the sender only, so it may stand for Bcc people too.
+public record MailRowToDto(string? Name, int More);
+
+/// Read receipts of a sent mail in short: the same people as GET /{id}/receipts counts for the sender.
+public record MailRowReadDto(int Read, int Total);
 
 /// NextCursor: pass it back as MailSearchRequest.After to continue the list after the last row (null on the last page).
 public record PagedResult<T>(IReadOnlyList<T> Items, int TotalCount, int Page, int PageSize, string? NextCursor = null);
@@ -198,6 +209,8 @@ public static class MailReceipts
     public const string TrackedSinceKey = "mail.receipts.trackedSince";
     /// Users created for EPop archive senders/recipients outside iPop: no receipt can exist for them.
     public const string ExternalNikPrefix = "EPOP-";
+    /// The EPop importer's label: its mail was never tracked here, whatever date it carries.
+    public const string EpopLabel = "Arsip EPop";
 }
 
 /// Found = the caller is on the mail; Recorded = this call wrote SeenAt (false when already seen,

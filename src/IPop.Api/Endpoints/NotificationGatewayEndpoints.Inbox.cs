@@ -149,6 +149,7 @@ public static partial class NotificationGatewayEndpoints
             .Select(d => new
             {
                 d.RequestId,
+                d.UserId,
                 d.Request.EventType,
                 d.Request.Title,
                 d.Request.Body,
@@ -168,6 +169,10 @@ public static partial class NotificationGatewayEndpoints
         var actorIds = rows.Where(r => r.ActorUserId != null).Select(r => r.ActorUserId!.Value).Distinct().ToList();
         var actorNames = actorIds.Count == 0 ? new Dictionary<Guid, string>()
             : await db.Users.AsNoTracking().Where(u => actorIds.Contains(u.Id)).ToDictionaryAsync(u => u.Id, u => u.Name, ct);
+
+        // A mention that was read in the chat: its line may still be unread here, but no summary counts it.
+        var seen = await SeenMentions.AmongAsync(db, rows.Where(r => r.EventType == "chat.mention" && NotificationQuiet.PushHeld(r.QuietReason) is not null)
+            .Select(r => (r.UserId, r.TargetUrl)).ToList(), ct);
 
         // Whether a chat row's room is a group: the text cannot say once the message is deleted.
         static Guid? RoomOf(string? url) => NotificationTargetKey.Of(url) is { } key && key.StartsWith("chat:") ? Guid.Parse(key.AsSpan("chat:".Length)) : null;
@@ -195,8 +200,8 @@ public static partial class NotificationGatewayEndpoints
                 r.EventType,
                 NotificationCategory.Of(r.EventType, r.TargetUrl),
                 NotificationTags.NamesOf(r.TagMask), r.Level, r.TargetKey,
-                r.Needs, Utc(r.NeedsUntil), Utc(r.NeedsResolvedAt), Utc(r.DoneAt), NotificationEffects.SoundOf(r.TagMask, r.Level), r.QuietReason,
-                RoomType: RoomOf(r.TargetUrl) is { } room ? roomTypes.GetValueOrDefault(room) : null);
+                r.Needs, Utc(r.NeedsUntil), Utc(r.NeedsResolvedAt), Utc(r.DoneAt), NotificationEffects.SoundOf(r.TagMask, r.Level), NotificationQuiet.ForClients(r.QuietReason),
+                RoomType: RoomOf(r.TargetUrl) is { } room ? roomTypes.GetValueOrDefault(room) : null, PushHeld: seen.Contains((r.UserId, r.TargetUrl)) ? null : NotificationQuiet.PushHeld(r.QuietReason));
         }).ToList();
     }
 

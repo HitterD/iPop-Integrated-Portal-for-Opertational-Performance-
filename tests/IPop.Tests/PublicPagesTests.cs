@@ -1,5 +1,6 @@
 using System.Net;
 using System.Net.Http.Headers;
+using System.Text.RegularExpressions;
 using IPop.WebHost;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
@@ -7,12 +8,10 @@ using Xunit;
 
 namespace IPop.Tests;
 
-/// /about (home page) and /privacy (privacy policy): public static pages for Google's OAuth verification.
+/// /about (home page) and /privacy (privacy policy): public static pages, readable without signing in.
 /// The real WebHost pipeline over the real wwwroot, no token, no redirects.
 public class PublicPagesTests
 {
-    private const string LimitedUse = "iPop's use and transfer of information received from Google APIs to any other app will adhere to the Google API Services User Data Policy, including the Limited Use requirements.";
-
     private static async Task<(WebApplication App, HttpClient Http)> Host()
     {
         var wwwroot = Path.Combine(NotifierLinkTests.RepoRoot(), "src", "IPop.Web", "wwwroot");
@@ -76,31 +75,47 @@ public class PublicPagesTests
     }
 
     [Fact]
-    public async Task Privacy_policy_has_the_limited_use_sentence_the_google_policy_link_and_the_contact()
+    public async Task Privacy_policy_describes_the_outlook_calendar_connection_and_has_the_contact()
     {
         var (app, http) = await Host();
         await using var _ = app;
         var html = await http.GetStringAsync("/privacy");
-        Assert.Contains(LimitedUse, html);   // the sentence as one unbroken string, plain apostrophe
-        Assert.Contains("href=\"https://developers.google.com/terms/api-services-user-data-policy\"", html);
-        Assert.Contains("administrator@santosjayaabadi.co.id", html);
-        Assert.Contains("https://www.googleapis.com/auth/calendar.readonly", html);
-        Assert.Contains("https://myaccount.google.com/permissions", html);
-        Assert.Contains("Disconnect", html);
-        Assert.Contains("Calendar settings", html);
         Assert.Contains("<h1>Privacy Policy</h1>", html);
+        Assert.Contains("Outlook Calendar", html);
+        Assert.Contains("App Password", html);
+        Assert.Contains("Calendar settings", html);
+        Assert.Contains("Disconnect", html);
+        Assert.Contains("administrator@santosjayaabadi.co.id", html);
+        // Company commitments (owner, 29 Dec 2026): worded exactly, do not soften or drop.
+        Assert.Contains("We do not use it for advertising, profiling or marketing, we do not sell it, and we do not use it to train artificial-intelligence or machine-learning models. We do not share it with third parties.", html);
+        // The numbered headings and the table of contents stay in step: 1..n, every link has its heading.
+        var toc = Regex.Matches(html, "<li><a href=\"#([a-z-]+)\">").Select(m => m.Groups[1].Value).ToList();
+        var headings = Regex.Matches(html, "<h2 id=\"([a-z-]+)\">(\\d+)\\. ").ToList();
+        Assert.Equal(toc, headings.Select(m => m.Groups[1].Value));
+        Assert.Equal(Enumerable.Range(1, toc.Count).Select(n => n.ToString()), headings.Select(m => m.Groups[2].Value));
+    }
+
+    /// Owner, 29 Dec 2026: Google verification is not pursued and Google Calendar is not offered.
+    [Theory]
+    [InlineData("about.html")]
+    [InlineData("privacy.html")]
+    public void Public_pages_do_not_mention_google(string file)
+    {
+        var html = File.ReadAllText(Path.Combine(NotifierLinkTests.RepoRoot(), "src", "IPop.Web", "wwwroot", file));
+        Assert.DoesNotContain("google", html, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("Limited Use", html, StringComparison.OrdinalIgnoreCase);
     }
 
     [Fact]
-    public async Task About_describes_the_app_by_its_consent_screen_name_and_links_to_the_policy()
+    public async Task About_describes_the_app_as_iPop_and_links_to_the_policy()
     {
         var (app, http) = await Host();
         await using var _ = app;
         var html = await http.GetStringAsync("/about");
         Assert.Contains("<h1>About iPop</h1>", html);
         Assert.Contains("PT Santos Jaya Abadi", html);
-        Assert.Contains("Google Calendar", html);
-        Assert.Contains("https://www.googleapis.com/auth/calendar.readonly", html);
+        Assert.Contains("Outlook Calendar", html);
+        Assert.Contains("read-only", html);
         Assert.Contains("href=\"/privacy\"", html);
         Assert.DoesNotContain("IPop", html.Replace("iPop", ""), StringComparison.Ordinal);   // always spelt "iPop"
     }
@@ -113,7 +128,7 @@ public class PublicPagesTests
         foreach (var file in new[] { "about.html", "privacy.html" })
         {
             var html = File.ReadAllText(Path.Combine(app.Environment.WebRootPath, file));
-            foreach (System.Text.RegularExpressions.Match m in System.Text.RegularExpressions.Regex.Matches(html, "(?:href|src)=\"(/[^\"?#]+)"))
+            foreach (Match m in Regex.Matches(html, "(?:href|src)=\"(/[^\"?#]+)"))
                 if (!m.Groups[1].Value.StartsWith("/about") && !m.Groups[1].Value.StartsWith("/privacy") && m.Groups[1].Value != "/login")
                     Assert.True(File.Exists(Path.Combine(app.Environment.WebRootPath, m.Groups[1].Value.TrimStart('/'))), $"{file} links a missing file {m.Groups[1].Value}");
         }

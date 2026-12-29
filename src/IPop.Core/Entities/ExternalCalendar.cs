@@ -34,7 +34,7 @@ public static class ExternalCalendarProviders
     public const string Google = "google";
 
     public static bool IsKnown(string? provider) => provider is Mdaemon or Google;
-    public static string Label(string? provider) => provider switch { Mdaemon => "MDaemon", Google => "Google", _ => "Calendar" };
+    public static string Label(string? provider) => provider switch { Mdaemon => "Outlook Calendar", Google => "Google", _ => "Calendar" };
 }
 
 /// A user's tokenised read-only ICS feed of their own iPop calendar (LAN only). Only the SHA-256 of the token is

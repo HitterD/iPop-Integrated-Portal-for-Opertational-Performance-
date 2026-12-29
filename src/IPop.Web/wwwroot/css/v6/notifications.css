@@ -92,6 +92,8 @@
 .notifs-v6 .nf-primary:disabled { opacity:.5; cursor:default; }
 .notifs-v6 .nf-soft { background:var(--fill); color:var(--ink); }
 .notifs-v6 .nf-soft:hover { background:rgba(118,118,128,.2); }
+.notifs-v6 .nf-soft:disabled { opacity:.5; cursor:default; }
+.notifs-v6 a:is(.nf-primary, .nf-soft) { text-decoration:none; }
 .notifs-v6 .nf-primary:active:not(:disabled), .notifs-v6 .nf-soft:active { transform:scale(.97); }
 .notifs-v6 .nf-primary .lucide, .notifs-v6 .nf-soft .lucide { width:18px; height:18px; }
 
@@ -417,7 +419,14 @@
   .notifs-v6 .nf-dt.has-facts .nf-dt-s dt { width:auto; font-size:13px; }
 }
 .nf-mfoot { flex:none; display:flex; gap:10px; padding:10px 16px; border-top:1px solid var(--line-soft); background:var(--surface); }
-.nf-mfoot > * { flex:1; min-width:0; }
+/* A label is never cut: when both buttons do not fit side by side, they stack. */
+.nf-mfoot { flex-wrap:wrap; }
+.nf-mfoot > * { flex:1 1 auto; min-width:0; }
+/* A narrow detail panel (a laptop with the sidebar open): the toolbar keeps every button, the secondary ones as icons. */
+@container (max-width:860px) {
+  .notifs-v6 .nf-tb:not(.nf-done) span { display:none; }
+  .notifs-v6 .nf-tb:not(.nf-done) { padding:0 10px; }
+}
 @container (max-width:640px) {
   .notifs-v6 .notifs-dt-body { padding:22px 22px 26px; }
   .nf-open .lg { display:none; }

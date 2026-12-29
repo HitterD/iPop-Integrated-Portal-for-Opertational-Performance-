@@ -8,14 +8,14 @@ namespace IPop.Web.Services;
 
 /// <summary>/api/onlyoffice/kept-edits: the edits of an ONLYOFFICE save that did not reach the NAS.</summary>
 public record KeptEditDto(Guid Id, string FileName, string Server, string Folder, string Reason, string State,
-    DateTime RefusedAt, DateTime ExpiresAt, bool SharedEdit, DateTime? DownloadedAt = null)
+    DateTime RefusedAt, DateTime ExpiresAt, bool SharedEdit, DateTime? DownloadedAt = null, string? Key = null)
 {
     public bool HasCopy => State == "available";
     public string Until => ExpiresAt.ToLocalTime().ToString("d MMMM yyyy", CultureInfo.InvariantCulture);
 }
 
-/// <summary>Did the Save this person pressed in ONLYOFFICE reach the NAS? (event documentSave)</summary>
-public record DocumentSaveDto(string Server, string Path, bool Saved);
+/// <summary>Did the Save this person pressed in ONLYOFFICE reach the NAS? (event documentSave) <c>Key</c>: which document.</summary>
+public record DocumentSaveDto(string? Key, bool Saved);
 
 /// <summary>Where the download button is: ready, downloading, done or failed.</summary>
 public static class KeptDownload

@@ -27,6 +27,9 @@ public class NotificationQuickActionTests
         public string Answer = "pending", MeetingStatus = "aktif", TaskStatus = "todo", MemoBody = "Warehouses close on 30 December.";
         public bool Acknowledged, MemoHasFile, Gone, MemoHtml, MemoPlain;
         public int MemoVersion = 3;
+        public string Location = "Merapi room";
+        public string? Kind, VoiceRoom;
+        public TimeSpan StartsIn = TimeSpan.FromDays(1);
         /// Status and code the next action is refused with; null = it succeeds.
         public (HttpStatusCode Status, string Code)? Refuse;
         public List<FakeRow> Rows { get; } = [];
@@ -53,7 +56,8 @@ public class NotificationQuickActionTests
                 if (path == $"/api/calendar/events/{Event}") return Ok(new { meetingId = Meeting });
                 if (path == $"/api/meetings/{Meeting}") return Ok(new
                 {
-                    id = Meeting, startAt = DateTime.UtcNow.AddDays(1), endAt = DateTime.UtcNow.AddDays(1).AddHours(1), location = "Merapi room",
+                    id = Meeting, startAt = DateTime.UtcNow + StartsIn, endAt = DateTime.UtcNow + StartsIn + TimeSpan.FromHours(1), location = Location,
+                    kind = Kind, roomName = VoiceRoom,
                     organizerName = "LARAS WIDYA", status = MeetingStatus, attendees = new[] { new { userId = Me, rsvpStatus = Answer } },
                     acceptCount = Answer == "accept" ? 5 : 4, declineCount = 0, pendingCount = Answer == "pending" ? 2 : 1, agenda = "Line capacity. Passcode: 482913",
                 });
@@ -140,6 +144,64 @@ public class NotificationQuickActionTests
         Assert.Equal([$"/api/meetings/{Meeting}/rsvp {{\"response\":\"{what}\"}}"], api.Sent);
         Assert.Empty(cut.FindAll("[data-a=accept]"));
         Assert.Contains(toasts.Active, t => t.Message.StartsWith("Invitation"));
+    }
+
+    [Theory]
+    [InlineData("room", "SJA Hall · Kalosi", null, "/calls?tab=scheduled&meeting={id}&join=1", "Join meeting")]
+    [InlineData("voice", "Online · iPop Meeting", "meeting-1", "/meet/meeting-1", "Join call")]
+    public async Task Join_is_there_before_and_after_the_invitation_is_accepted(string kind, string location, string? voiceRoom, string href, string label)
+    {
+        href = href.Replace("{id}", Meeting.ToString());
+        var api = new Api { Kind = kind, Location = location, VoiceRoom = voiceRoom, StartsIn = TimeSpan.FromMinutes(-5) };
+        var (ctx, _) = await Context(api);
+        using var __ = ctx;
+        var cut = Render(ctx, QuickKind.Meeting, Meeting);
+        Assert.Equal((href, label), (cut.Find("a[data-a=join]").GetAttribute("href"), cut.Find("a[data-a=join]").TextContent.Trim()));
+        Assert.Contains("nf-soft", cut.Find("[data-a=join]").ClassName);   // Accept is the first choice while unanswered
+
+        cut.Find("[data-a=accept]").Click();
+        cut.WaitForAssertion(() => Assert.Empty(cut.FindAll("[data-a=accept]")));
+        Assert.Equal(href, cut.Find("a[data-a=join]").GetAttribute("href"));
+        Assert.Contains("nf-primary", cut.Find("[data-a=join]").ClassName);
+    }
+
+    [Fact]
+    public async Task Join_stays_after_declining_because_they_may_still_walk_in()
+    {
+        var (ctx, _) = await Context(new Api { Kind = "room", Location = "SJA Hall · Kalosi", Answer = "decline", StartsIn = TimeSpan.FromMinutes(-5) });
+        using var __ = ctx;
+        Assert.Equal($"/calls?tab=scheduled&meeting={Meeting}&join=1", Render(ctx, QuickKind.Meeting, Meeting).Find("a[data-a=join]").GetAttribute("href"));
+    }
+
+    [Fact]
+    public async Task Join_waits_until_ten_minutes_before_the_start()
+    {
+        var (ctx, _) = await Context(new Api { Kind = "room", Location = "SJA Hall · Kalosi", Answer = "accept" });
+        using var __ = ctx;
+        var join = Render(ctx, QuickKind.Meeting, Meeting).Find("[data-a=join]");
+        Assert.True(join.HasAttribute("disabled"));
+        Assert.False(join.HasAttribute("href"));
+        Assert.StartsWith("Join opens at ", join.TextContent.Trim());
+    }
+
+    [Fact]
+    public async Task Join_opens_while_the_preview_stays_on_screen()
+    {
+        var (ctx, _) = await Context(new Api { Kind = "room", Location = "SJA Hall · Kalosi", Answer = "accept", StartsIn = CallsSchedule.JoinLead + TimeSpan.FromSeconds(3) });
+        using var __ = ctx;
+        var cut = Render(ctx, QuickKind.Meeting, Meeting);
+        Assert.Empty(cut.FindAll("a[data-a=join]"));
+        cut.WaitForAssertion(() => Assert.Single(cut.FindAll("a[data-a=join]")), TimeSpan.FromSeconds(15));
+    }
+
+    [Theory]
+    [InlineData("accept", "dibatalkan", -5)]
+    [InlineData("accept", "aktif", -90)]   // over
+    public async Task No_Join_once_cancelled_or_over(string answer, string status, int startsInMinutes)
+    {
+        var (ctx, _) = await Context(new Api { Kind = "room", Location = "SJA Hall · Kalosi", Answer = answer, MeetingStatus = status, StartsIn = TimeSpan.FromMinutes(startsInMinutes) });
+        using var __ = ctx;
+        Assert.Empty(Render(ctx, QuickKind.Meeting, Meeting).FindAll("[data-a=join]"));
     }
 
     [Fact]

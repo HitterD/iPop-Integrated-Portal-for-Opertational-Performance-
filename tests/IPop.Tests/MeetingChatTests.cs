@@ -109,7 +109,7 @@ public class MeetingChatTests
     }
 
     [Fact]
-    public async Task A_declined_attendee_loses_chat_access()
+    public async Task A_declined_attendee_may_still_come_in_so_the_chat_is_theirs_too()
     {
         var w = await SetupAsync(); using var t = w.T;
         using (var db = t.Verify())
@@ -117,8 +117,8 @@ public class MeetingChatTests
             await db.MeetingAttendees.Where(a => a.MeetingId == w.MeetingId && a.UserId == w.Invited.Id)
                 .ExecuteUpdateAsync(s => s.SetProperty(a => a.RsvpStatus, "decline"));
         }
-        Assert.Equal(403, Status(await Post(w, w.Invited, "x")));
-        Assert.Equal(403, Status(await History(w, w.Invited)));
+        Assert.Equal(200, Status(await Post(w, w.Invited, "x")));
+        Assert.Equal(200, Status(await History(w, w.Invited)));
     }
 
     [Fact]

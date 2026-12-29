@@ -76,6 +76,7 @@ public static partial class CalendarEndpoints
             var log = MeetingEndpoints.NotifyLog(http);
             var gone = await GroupEventAccess.RecheckCreatedAsync(db, ev!.MeetingId, ct);
             await NotifyChangedAsync(db, realtime, ev!.MeetingId, gone.Append(ownerId).Append(userId.Value), ct);
+            await IPop.Api.MeetingRooms.MeetingRingSignal.RingAsync(http, ev!.MeetingId, ownerId, invited.Except(gone).ToList(), ct);
             await NotifyInvitedAsync(db, notifs, ev!, ownerId, invited.Except(gone).ToList(), log, ct, actedBy);
             if (actedBy is { } by) await CalendarDelegateEndpoints.NotifyOwnerOfChangeAsync(db, notifs, log, ownerId, by, "added", ev!.Title, ct);
             return Results.Ok(await LoadDetailAsync(db, ev!.Id, userId.Value, ct));
@@ -132,6 +133,7 @@ public static partial class CalendarEndpoints
             await MeetingNeeds.MovedEventAsync(db, realtime, id, log);
             await NotifyChangedAsync(db, realtime, ev!.MeetingId, before.Append(ownerId).Append(userId.Value), ct);
             await IPop.Infrastructure.MeetingRooms.MeetingRemovals.RefreshInboxesAsync(db, realtime, before, ct);
+            await IPop.Api.MeetingRooms.MeetingRingSignal.RingAsync(http, ev!.MeetingId, ownerId, invited, ct);
             await NotifyInvitedAsync(db, notifs, ev!, ownerId, invited, log, ct, actedBy);
             if (actedBy is { } by) await CalendarDelegateEndpoints.NotifyOwnerOfChangeAsync(db, notifs, log, ownerId, by, "changed", ev!.Title, ct);
             return Results.Ok(await LoadDetailAsync(db, id, userId.Value, ct));
@@ -253,7 +255,7 @@ public static partial class CalendarEndpoints
         SaveResult.InvalidTitle => Results.Json(new { code = "invalid_title", message = "Title is required (max 200 characters)." }, statusCode: 422),
         SaveResult.InvalidRange => Results.Json(new { code = "invalid_range", message = "End must be after start." }, statusCode: 422),
         SaveResult.Cancelled => Results.Json(new { code = "cancelled", message = "This meeting was cancelled." }, statusCode: 409),
-        SaveResult.External => Results.Json(new { code = "external", message = "This comes from another calendar (iDesk, MDaemon or Google). Change or cancel it there." }, statusCode: 409),
+        SaveResult.External => Results.Json(new { code = "external", message = "This comes from another calendar (iDesk or Outlook Calendar). Change or cancel it there." }, statusCode: 409),
         SaveResult.RoomBooked => Results.Json(new { code = "room_booked", message = "That meeting room is already booked at this time." }, statusCode: 409),
         SaveResult.NothingToSave => Results.Json(new { code = "nothing_to_save", message = "Every date is skipped. Keep at least one." }, statusCode: 400),
         SaveResult.InvalidKind => MeetingKindRules.KindError(MeetingKindRules.KindResult.InvalidKind),

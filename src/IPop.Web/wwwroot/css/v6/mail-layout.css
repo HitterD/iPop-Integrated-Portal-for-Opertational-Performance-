@@ -173,8 +173,7 @@ body.mlx-resizing, body.mlx-resizing * { cursor: col-resize !important; user-sel
 .mlx .mlx-tt { display: flex; align-items: center; gap: 8px; flex: none; min-width: 0; }
 .mlx .mlx-title { font-size: 15px; font-weight: 700; letter-spacing: -.015em; color: var(--ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 160px; }
 .mlx .mlx-count { font-size: 11.5px; color: var(--ink-3); font-variant-numeric: tabular-nums; }
-.mlx .mlx-new { display: inline-flex; align-items: center; height: 18px; padding: 0 6px; border-radius: 6px; background: var(--mlx-green-soft); color: var(--mlx-green); font-size: 10.5px; font-weight: 650; white-space: nowrap; }
-@container mlist (max-width: 330px) { .mlx .mlx-count, .mlx .mlx-new { display: none; } }
+@container mlist (max-width: 330px) { .mlx .mlx-count { display: none; } }
 .mlx .mlx-fbtn { display: none; }
 .mlx .mlx-search-wrap { position: relative; flex: 1 1 0; min-width: 96px; }
 .mlx .mlx-search { height: 30px; border-radius: 9px; background: var(--mlx-fill); display: flex; align-items: center; gap: 6px; padding: 0 3px 0 9px; color: var(--ink-3); cursor: text; margin: 0; }
@@ -293,8 +292,9 @@ mark.mail-hl { background: #ffe58f; color: inherit; border-radius: 3px; padding:
 }
 .mlx .mlx-pbtn:hover { background: color-mix(in srgb, var(--t) var(--t-bg-h), transparent); }
 .mlx .mlx-pbtn .lucide { width: 15px; height: 15px; stroke-width: 2.1; }
-.mlx .mlx-pbtn.all { --t: var(--t-all); }
-.mlx .mlx-pbtn.fwd { --t: var(--t-fwd); }
+/* Reply is the main action; Reply all and Forward stay neutral */
+.mlx .mlx-pbtn.all, .mlx .mlx-pbtn.fwd { --t: var(--ink-2); background: var(--mlx-fill-2); color: var(--ink-2); }
+.mlx .mlx-pbtn.all:hover, .mlx .mlx-pbtn.fwd:hover { background: var(--mlx-fill); color: var(--ink); }
 .mlx .mlx-vsep { width: 1px; height: 20px; background: var(--mlx-hair); margin: 0 6px 0 8px; flex: none; }
 .mlx .mlx-qbtn { width: 32px; height: 32px; border: 0; border-radius: 9px; display: grid; place-items: center; background: transparent; color: var(--ink-3); flex: none; cursor: pointer; padding: 0; transition: background .15s, color .15s; }
 .mlx .mlx-qbtn:hover, .mlx .mlx-qbtn.on { background: var(--mlx-fill-2); color: var(--ink); }
@@ -388,8 +388,6 @@ mark.mail-hl { background: #ffe58f; color: inherit; border-radius: 3px; padding:
 .mlx .thr-sp { flex: 1; }
 .mlx .thr-sr { display: flex; align-items: center; gap: 2px; flex: none; height: 20px; align-self: center; }
 .mlx .thr-time { font-size: 12.5px; color: var(--ink-3); white-space: nowrap; margin-right: 2px; font-variant-numeric: tabular-nums; }
-.mlx .thr-arc { display: inline-grid; place-items: center; color: var(--ink-3); margin-right: 4px; }
-.mlx .thr-arc .lucide { width: 13px; height: 13px; }
 .mlx .thr-acts2 { display: flex; gap: 1px; flex: none; }
 .mlx .thr-ib { width: 26px; height: 26px; border: 0; border-radius: 8px; background: transparent; color: var(--ink-3); display: grid; place-items: center; cursor: pointer; padding: 0; }
 .mlx .thr-ib:hover, .mlx .thr-ib.on { color: var(--ink); background: var(--mlx-fill); }
@@ -492,7 +490,6 @@ button.mdt-more:hover { background: var(--mlx-fill-2); color: var(--ink); }
 .mqr-in:hover { box-shadow: inset 0 0 0 1px var(--ink-4); }
 .mqr-in > .lucide { width: 16px; height: 16px; color: var(--t-reply); flex: none; }
 .mqr-ph { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.mqr-k { font: inherit; font-size: 11px; font-weight: 600; padding: 2px 6px; border-radius: 5px; background: var(--mlx-fill); color: var(--ink-3); }
 .mqr-draft { font-size: 11px; font-weight: 650; color: var(--mlx-orange); }
 .mqr-e { flex: 1; min-width: 0; border-radius: 14px; background: var(--mlx-card); box-shadow: 0 0 0 1px var(--mlx-hair), 0 10px 30px -12px rgba(0, 0, 0, .18); animation: mlx-pin .2s var(--mlx-ease); }
 [data-theme="dark"] .mqr-e { background: var(--surface-2); }
@@ -582,7 +579,7 @@ button.mdt-more:hover { background: var(--mlx-fill-2); color: var(--ink); }
   .mlx .mlx-fbtn .lucide { width: 22px; height: 22px; }
   .mlx .mlx-title { order: 9; width: 100%; max-width: none; font-size: 30px; font-weight: 800; letter-spacing: -.03em; line-height: 1.15; }
   .mlx .mlx-tt { flex-wrap: wrap; }
-  .mlx .mlx-count, .mlx .mlx-new { display: inline-flex; order: 10; font-size: 13px; }
+  .mlx .mlx-count { display: inline-flex; order: 10; font-size: 13px; }
   .mlx .mlx-search-wrap { flex: 1 1 100%; }
   .mlx .mlx-search { height: 36px; border-radius: 10px; }
   .mlx .mlx-search input { font-size: 16px; }
@@ -622,7 +619,6 @@ button.mdt-more:hover { background: var(--mlx-fill-2); color: var(--ink); }
   .mlx .thr-rl > .mrr { width: 100%; margin-left: -6px; }
   .mlx .thr-dtl { margin-left: 0; }
   .mqr-in { border-radius: 20px; font-size: 15px; }
-  .mqr-k { display: none; }
   .mqr-e textarea { font-size: 16px; }
   .mqr-open { font-size: 0; gap: 0; width: 34px; padding: 0; justify-content: center; }
   .mqr-open .lucide { width: 16px; height: 16px; }
@@ -633,7 +629,6 @@ button.mdt-more:hover { background: var(--mlx-fill-2); color: var(--ink); }
   .mlx .thr-nl .thr-em { display: none; }
   .mlx .thr-nl .thr-sr { flex: 0 1 auto; min-width: 0; }
   .mlx .thr-nl .thr-sr .thr-time { overflow: hidden; text-overflow: ellipsis; min-width: 0; }
-  .mlx .thr-msg.newest .thr-sr .thr-arc { display: none; }   /* EPop shows in the row list and the Details date */
   .mlx .thr-nl .thr-sp { display: none; }
   .mlx .thr-sr .thr-time { font-size: 12px; }
   .mlx .mlx-pact {
@@ -643,8 +638,8 @@ button.mdt-more:hover { background: var(--mlx-fill-2); color: var(--ink); }
   .mlx .mlx-pact button { --t: var(--ink-3); display: flex; flex-direction: column; align-items: center; gap: 3px; border: 0; background: transparent; font-size: 11px; font-weight: 600; cursor: pointer; color: color-mix(in srgb, var(--t) var(--t-mix), var(--t-ink)); }
   .mlx .mlx-pact .ti { width: 46px; height: 30px; border-radius: 10px; display: grid; place-items: center; background: color-mix(in srgb, var(--t) var(--t-bg), transparent); }
   .mlx .mlx-pact .r { --t: var(--t-reply); }
-  .mlx .mlx-pact .a { --t: var(--t-all); }
-  .mlx .mlx-pact .f { --t: var(--t-fwd); }
+  .mlx .mlx-pact .a, .mlx .mlx-pact .f { --t: var(--ink-2); color: var(--ink-2); }
+  .mlx .mlx-pact .a .ti, .mlx .mlx-pact .f .ti { background: var(--mlx-fill-2); }
   .mlx .mlx-pact .m { color: var(--ink-3); }
   .mlx .mlx-pact .m .ti { background: var(--mlx-fill-2); }
   .mlx .mlx-pact .lucide { width: 19px; height: 19px; }

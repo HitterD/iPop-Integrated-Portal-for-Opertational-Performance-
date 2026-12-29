@@ -1,5 +1,5 @@
-// js/call-devices.js + js/call-audio-route.js (ui/calls-mobile): the Audio menu's data. A hand-picked mic / speaker is
-// remembered on this browser and applied when the next call starts; the native Android app's routes (earpiece, speaker,
+// js/call-devices.js + js/call-audio-route.js (ui/calls-mobile): the Audio menu's data. A hand-picked mic / speaker lasts
+// for one call; the native Android app's routes (earpiece, speaker,
 // Bluetooth, headset) come from window.iPopAndroid when the app has them; iPhone says so instead of offering a speaker.
 const test = require('node:test');
 const assert = require('node:assert/strict');
@@ -42,71 +42,60 @@ const base = [
   dev('audiooutput', 'default', 'Default - Speakers A', 'g2'), dev('audiooutput', 'spk-a', 'Speakers A', 'g2'), dev('audiooutput', 'usb-out', 'USB Headset'),
 ];
 
-// ── remembered choice ───────────────────────────────────────────────────────────────
+// ── nothing is remembered: every call starts on the default (owner decision 2026-12-29) ─────
 
-test('a mic or speaker picked by hand is remembered; the default is remembered as "none"', async () => {
+test('a mic or speaker picked by hand lasts for that call and is never stored', async () => {
   const h = harness({ devices: base });
-  h.api.attach(h.pipe());
-  assert.equal(await h.api.setInput('usb'), true);
-  assert.equal(await h.api.setOutput('usb-out'), true);
-  assert.deepEqual(plain(JSON.parse(h.store[h.key])), { input: 'usb', output: 'usb-out' });
-  assert.equal(await h.api.setInput(''), true);
-  assert.deepEqual(plain(JSON.parse(h.store[h.key])), { output: 'usb-out' });
-});
-
-test('the next call starts on what was picked last time, if it is still plugged in', async () => {
-  const h = harness({ devices: base, store: { 'ipop.call.audio.v1': JSON.stringify({ input: 'usb', output: 'usb-out' }) } });
   const p = h.pipe();
   h.api.attach(p);
+  assert.equal(await h.api.setInput('usb'), true);
+  assert.equal(await h.api.setOutput('usb-out'), true);
+  assert.equal(h.store[h.key], undefined);
+  h.api.detach(p, false);
+  const q = h.pipe();
+  h.api.attach(q);
   await sleep(50);
-  assert.deepEqual(plain(h.api.selected()), { input: 'usb', output: 'usb-out' });
-  assert.deepEqual(plain(p.calls), [['input', 'usb'], ['output', 'usb-out']]);
-  const d = await h.api.describe();
-  assert.equal(d.inputId, 'usb');
-  assert.equal(d.outputId, 'usb-out');
+  assert.deepEqual(plain(h.api.selected()), { input: null, output: null });
+  assert.deepEqual(q.calls, []);
 });
 
-test('a remembered device that is gone is ignored: the call starts on the default', async () => {
-  const h = harness({ devices: base, store: { 'ipop.call.audio.v1': JSON.stringify({ input: 'unplugged', output: 'unplugged-out' }) } });
+test('a choice stored by an older version is dropped; the sound settings and the phone route next to it stay', async () => {
+  const h = harness({ devices: base, store: { 'ipop.call.audio.v1': JSON.stringify({ input: 'usb', output: 'usb-out', route: 'speaker', sound: { ns: false } }) } });
   const p = h.pipe();
   h.api.attach(p);
   await sleep(50);
   assert.deepEqual(plain(h.api.selected()), { input: null, output: null });
   assert.deepEqual(p.calls, []);
+  assert.deepEqual(JSON.parse(h.store[h.key]), { route: 'speaker', sound: { ns: false } });
 });
 
-test('a speaker is only restored where the browser can choose one (no setSinkId on iPhone)', async () => {
-  const h = harness({ devices: base, sinkId: false, store: { 'ipop.call.audio.v1': JSON.stringify({ output: 'usb-out' }) } });
-  h.api.attach(h.pipe());
-  await sleep(50);
-  assert.equal(h.api.selected().output, null);
-});
-
-test('hanging up forgets the live selection but not the memory; a headset switch is never remembered', async () => {
+test('the prep screen: a choice goes to the meeting that is joined, and is dropped when nobody joins', async () => {
   const h = harness({ devices: base });
+  h.api.preview(true);
+  await h.api.setInput('usb');
+  const old = h.pipe();
+  h.api.attach(old); h.api.detach(old, false);   // leaving the meeting before it must not drop the new choice
+  assert.equal(h.api.selected().input, 'usb');
   const p = h.pipe();
   h.api.attach(p);
-  await sleep(20);
-  await h.api.setInput('usb');
+  h.api.preview(false);                           // the page goes away after joining
+  assert.equal(h.api.selected().input, 'usb');
   h.api.detach(p, false);
-  assert.deepEqual(plain(h.api.selected()), { input: null, output: null });
-  assert.equal(JSON.parse(h.store[h.key]).input, 'usb');
-  // second call: an automatic switch moves the mic, the memory stays as picked
-  const p2 = h.pipe();
-  h.api.attach(p2);
-  await sleep(50);
-  await h.plug([...base, dev('audioinput', 'bt', 'Galaxy Buds2 Pro'), dev('audiooutput', 'bt-out', 'Galaxy Buds2 Pro')]);
-  assert.equal(h.api.selected().input, 'bt');
-  assert.equal(JSON.parse(h.store[h.key]).input, 'usb');
+  assert.equal(h.api.selected().input, null);
+
+  h.api.preview(true);
+  await h.api.setInput('usb');
+  h.api.preview(false);
+  assert.equal(h.api.selected().input, null);
 });
 
-test('a choice made in this call is not overridden by the restore of an older one', async () => {
-  const h = harness({ devices: base, store: { 'ipop.call.audio.v1': JSON.stringify({ input: 'usb' }) } });
-  const p = h.pipe();
-  h.api.attach(p);
-  await h.api.setInput('mic-a');   // before the restore has run
-  await sleep(50);
-  assert.equal(h.api.selected().input, 'mic-a');
+test('the prep screen: a picked device that is pulled out is no longer the choice, and the lists are read again', async () => {
+  const h = harness({ devices: base });
+  h.api.preview(true);
+  await h.api.setInput('usb');
+  await h.plug(base.filter(d => d.deviceId !== 'usb'));
+  assert.equal(h.api.selected().input, null);
+  assert.deepEqual(plain(h.told.map(t => t[0])), ['OnDevicesChanged']);
 });
 
 test('private mode / no storage: the picker still works', async () => {

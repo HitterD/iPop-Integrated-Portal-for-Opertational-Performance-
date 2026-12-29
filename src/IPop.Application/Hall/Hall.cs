@@ -34,6 +34,11 @@ public static class HallBooking
 
     public static string Location(string roomName) => Prefix + roomName;
 
+    /// A room meeting's page in Calls &amp; Meetings, and the same address asking to join it. The join link names the MEETING, so it
+    /// never lands in whatever else holds the room; an older client ignores join=1 and shows the page with its Join button.
+    public static string DetailUrl(Guid meetingId) => $"/calls?tab=scheduled&meeting={meetingId}";
+    public static string JoinUrl(Guid meetingId) => DetailUrl(meetingId) + "&join=1";
+
     /// The hall room key for a meeting location, or null when it is not a hall room. Case and spacing are forgiven.
     public static string? RoomKey(string? location) => KeyIn(Rooms, location);
 

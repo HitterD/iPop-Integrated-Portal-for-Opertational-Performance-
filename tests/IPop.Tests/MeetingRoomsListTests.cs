@@ -125,7 +125,7 @@ public sealed class MeetingRoomsListTests : IDisposable
         var bookings = all.Select(m => new Booking(m.Id, m.Title, m.StartAt, m.EndAt, m.OrganizerId, null)).ToList();
 
         var roles = await RoomAccess.RolesAsync(t.Verify(), bookings, me, default);
-        Assert.Equal(["organizer", "invited", "outsider", "removed", "removed", "guest", "outsider"], bookings.Select(b => roles[b.MeetingId]));
+        Assert.Equal(["organizer", "invited", "invited", "removed", "removed", "guest", "outsider"], bookings.Select(b => roles[b.MeetingId]));
         foreach (var b in bookings) Assert.Equal(await RoomAccess.RoleAsync(t.Verify(), b, me, default), roles[b.MeetingId]);
     }
 

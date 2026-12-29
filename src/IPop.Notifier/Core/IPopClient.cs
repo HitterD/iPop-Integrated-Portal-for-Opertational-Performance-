@@ -150,15 +150,33 @@ public sealed class IPopClient
         if (BeforeSessionChanged is not null) await BeforeSessionChanged();
         if (Session is { } old && access is not null)
         {
-            try
-            {
-                using var req = new HttpRequestMessage(HttpMethod.Post, new Uri(new Uri(old.Server), "api/notifier/devices/offline"));
-                req.Headers.Authorization = new("Bearer", access);
-                req.Content = JsonContent.Create(new { deviceKey = old.DeviceKey });
-                using var _ = await http.SendAsync(req);
-            }
+            try { await SendOfflineAsync(old, access, CancellationToken.None); }
             catch { }
         }
+    }
+
+    private async Task SendOfflineAsync(SessionStore.Session s, string token, CancellationToken ct)
+    {
+        using var req = new HttpRequestMessage(HttpMethod.Post, new Uri(new Uri(s.Server), "api/notifier/devices/offline"));
+        req.Headers.Authorization = new("Bearer", token);
+        req.Content = JsonContent.Create(new { deviceKey = s.DeviceKey });
+        using var res = await http.SendAsync(req, ct);
+        Log.Info("device", $"told iPop this PC is offline (HTTP {(int)res.StatusCode})");
+    }
+
+    /// The app is about to exit: from now on the browser on this PC gets the notifications (otherwise the server notices
+    /// after 3 minutes without a report). Blocks for 2 seconds at most, best effort. Never renews the token: a refresh cut
+    /// off by the exit would lose the session.
+    public void TellOffline()
+    {
+        if (Session is not { } s || access is not { } token) return;
+        var max = TimeSpan.FromSeconds(2);
+        try
+        {
+            using var cts = new CancellationTokenSource(max);
+            Task.Run(() => SendOfflineAsync(s, token, cts.Token)).Wait(max + TimeSpan.FromMilliseconds(200));
+        }
+        catch (Exception ex) { Log.Warn("device", "could not tell iPop this PC is offline: " + ex.GetBaseException().GetType().Name); }
     }
 
     /// The new session replaces the old one inside a transition: the network calls before it (login, redeem, the
@@ -244,6 +262,11 @@ public sealed class IPopClient
         }
     }
 
+    /// The server's time now, for comparing with its timestamps (this PC's clock can be off). Up to a second late,
+    /// because the Date header has whole seconds; this PC's own time until the first answer.
+    public DateTime ServerNow => DateTime.UtcNow + serverAhead;
+    private TimeSpan serverAhead;
+
     public async Task<HttpResponseMessage> SendAsync(HttpMethod method, string path, object? body = null, CancellationToken ct = default)
     {
         var generation = Generation;
@@ -254,7 +277,10 @@ public sealed class IPopClient
             using var req = new HttpRequestMessage(method, new Uri(Server, path.TrimStart('/')));
             req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
             if (body is not null) req.Content = JsonContent.Create(body, options: Json);
+            var sent = System.Diagnostics.Stopwatch.StartNew();
             var res = await http.SendAsync(req, ct);
+            // A slow answer says little about the time now.
+            if (res.Headers.Date is { } date && sent.Elapsed < TimeSpan.FromSeconds(2)) serverAhead = date.UtcDateTime.AddSeconds(1) - DateTime.UtcNow;
             if (generation != Generation) { res.Dispose(); throw new InvalidOperationException("Account changed."); }
             if (res.StatusCode != HttpStatusCode.Unauthorized || attempt == 1) return res;
             access = null; // force a renewal and try once more

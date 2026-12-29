@@ -96,6 +96,10 @@ public sealed class NotificationGateway(
         };
 
         NotificationFocus.Stamp(request, delivery, now);
+        // The push worker drops the push during quiet hours or Busy: the 08:00/13:00 summary counts it. The live one goes out as always.
+        delivery.QuietReason = NotificationQuiet.PushOnly((await NotificationQuiet.ReasonsAsync(db, [recipientId],
+            new QuietFacts(request.EventType, targetUrl, request.Priority, 0, senderId, _ => delivery.Level, BusyMutes: true),
+            options ?? NotificationOptions.Default, now, ct)).GetValueOrDefault(recipientId));
         db.NotificationDeliveries.Add(delivery);
 
         // Windows toast intent, saved atomically with the notification. Room mute/archive was checked

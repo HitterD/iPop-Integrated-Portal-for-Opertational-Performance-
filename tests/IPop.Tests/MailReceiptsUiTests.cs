@@ -365,7 +365,7 @@ public class MailReceiptsUiTests
     // ───────────── EPop list marker ─────────────
 
     [Fact]
-    public void Epop_label_becomes_an_icon_not_a_row_chip()
+    public void Epop_label_is_not_a_row_chip_but_shows_next_to_the_open_title()
     {
         Assert.True(MailEpop.IsImported(["SGM", "Arsip EPop"]));
         Assert.False(MailEpop.IsImported(["SGM"]));
@@ -375,7 +375,8 @@ public class MailReceiptsUiTests
         // List rows live in MailListRow since the Outlook layout (2026-10-15).
         var row = File.ReadAllText(Path.Combine(Root(), "src/IPop.Web/Components/Mail/MailListRow.razor"));
         Assert.Contains("MailEpop.RowLabels(Item.Labels)", row);
-        Assert.Contains("Imported from EPop", row);
+        Assert.DoesNotContain("Imported from EPop", row);
+        Assert.Contains("mlx-epop", File.ReadAllText(Path.Combine(Root(), "src/IPop.Web/Pages/Mail.razor")));
     }
 
     // ───────────── mass panel ─────────────

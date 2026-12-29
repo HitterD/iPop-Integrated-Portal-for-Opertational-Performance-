@@ -18,7 +18,6 @@
             <button type="button" class="mqr-in" aria-label="Reply to @ToLabel(Newest, false)" @onclick="() => OpenAsync(null, MailReplyMode.Reply)">
                 <i data-lucide="reply"></i><span class="mqr-ph">Reply to @ToLabel(Newest, false)…</span>
                 @if (text.Length > 0 || up.Attached.Count > 0) { <span class="mqr-draft">Draft</span> }
-                <kbd class="mqr-k">R</kbd>
             </button>
         </div>
     }

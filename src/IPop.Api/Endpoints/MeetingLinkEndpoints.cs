@@ -33,6 +33,7 @@ public static class MeetingLinkEndpoints
             var (check, join) = await links.JoinAsync(me, req.Code, req.Passcode, ct);
             if (check.Error is not null) return Refused(http, check);
             if (join is null) return Results.Json(new { code = check.Link!.State, message = StateMessage(check.Link.State), link = check.Link }, statusCode: 409);
+            await IPop.Api.MeetingRooms.MeetingRingSignal.JoinedAsync(http, me, join, ct);
             return MeetingRoomEndpoints.JoinResponse(join);
         });
 
@@ -44,7 +45,7 @@ public static class MeetingLinkEndpoints
             return await links.InvitationAsync(me, id, ct) is { } invitation ? Results.Ok(invitation) : Results.NotFound();
         });
 
-        // Lock room (organizer, while the meeting runs): nobody new joins, invited people included; people inside stay.
+        // Lock room (organizer, while the meeting runs): only invited people can still join; people inside stay.
         g.MapPut("/meetings/{id:guid}/lock", async (Guid id, LockRequest req, HttpContext http, IPopDbContext db, IMeetingLinkService links,
             IRealtime realtime, CancellationToken ct) =>
         {
@@ -81,7 +82,7 @@ public static class MeetingLinkEndpoints
         MeetingLinkState.Early => "This meeting hasn't started. You can join from 10 minutes before the start.",
         MeetingLinkState.Ended => "This meeting has ended.",
         MeetingLinkState.Cancelled => "This meeting was cancelled. The link no longer works.",
-        MeetingLinkState.Locked => "The room is locked. Nobody new can join for now.",
+        MeetingLinkState.Locked => "The room is locked. Only invited people can join.",
         MeetingLinkState.OldPasscode => "This link no longer works. The passcode was changed.",
         _ => "This meeting is not open.",
     };

@@ -152,10 +152,8 @@ public partial class CallState : IAsyncDisposable
         _selfRef ??= DotNetObjectReference.Create(this);
         try { await _js.InvokeVoidAsync("ipopNative.bindCalls", _selfRef); } catch (JSException) { }
 
-        _hub.On<CallRoomDto>("callStateChanged", async room =>
-        {
-            await HandleCallRoomChangedAsync(room);
-        });
+        _hub.On<CallRoomDto>("callStateChanged", HandleCallRoomChangedAsync);
+        WatchMeetingRings(_hub);
 
         _hub.On("callEnded", async () =>
         {

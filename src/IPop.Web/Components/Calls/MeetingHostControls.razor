@@ -32,7 +32,7 @@
             <i data-lucide="@(Locked ? "lock" : "lock-open")" aria-hidden="true"></i>
             <span class="mhc-t">
                 <b>Lock room</b>
-                <small>@(Locked ? "Nobody new can join." : CanLock ? "Stop new people joining." : "You can lock it while the meeting is on.")</small>
+                <small>@(Locked ? "Only invited people can join." : CanLock ? "Only invited people can join, and only you can invite." : "You can lock it while the meeting is on.")</small>
             </span>
             <input type="checkbox" role="switch" class="mhc-switch" checked="@Locked" aria-checked="@(Locked ? "true" : "false")"
                    disabled="@(busy || (!CanLock && !Locked))" @onchange="_ => ToggleAsync()" />

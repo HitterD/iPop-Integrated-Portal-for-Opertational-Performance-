@@ -28,7 +28,7 @@ public sealed partial class MailService
     private async Task<int> TagTotalAsync(IQueryable<MailRecipient> query, TagScope tag, CancellationToken ct)
         => (await query.Select(r => r.Mail.Subject).ToListAsync(ct)).Count(s => MailSubjectTags.HasTag(s, tag.Tag, tag.Known));
 
-    private async Task<PagedResult<MailSummaryDto>> GetTaggedFolderAsync(Guid userId, MailFolder folder, int page, int pageSize, MailSearchRequest search, CancellationToken ct)
+    private async Task<PagedResult<MailSummaryDto>> GetTaggedFolderAsync(Guid userId, MailFolder folder, int page, int pageSize, MailSearchRequest search, Dictionary<Guid, OwnMail> own, CancellationToken ct)
     {
         if (page < 1) page = 1;
         pageSize = Math.Clamp(pageSize < 1 ? 20 : pageSize, 1, 100);
@@ -45,7 +45,7 @@ public sealed partial class MailService
         var total = 0;
         for (var batch = 0; batch < MaxTagBatches; batch++)
         {
-            var res = await GetFolderPageAsync(userId, folder, 1, TagBatchSize, plain with { After = cursor }, scope with { Total = batch == 0 ? null : total }, ct);
+            var res = await GetFolderPageAsync(userId, folder, 1, TagBatchSize, plain with { After = cursor }, scope with { Total = batch == 0 ? null : total }, own, ct);
             if (batch == 0) total = res.TotalCount;
             matched.AddRange(res.Items.Where(i => MailSubjectTags.HasTag(i.Subject, tag, known)));
             cursor = res.NextCursor;
@@ -57,7 +57,7 @@ public sealed partial class MailService
         if (matched.Count > skip + pageSize && items.Count > 0)
         {
             var last = items[^1];
-            next = new ListCursor(last.IsPinned, last.ReceivedAt ?? DateTime.MinValue, last.Id).Encode();
+            next = new ListCursor(last.IsPinned, (IsScheduledList(folder, search) ? last.ScheduledAt : null) ?? last.ReceivedAt ?? DateTime.MinValue, last.Id).Encode();
         }
         return new PagedResult<MailSummaryDto>(items, total, page, pageSize, next);
     }

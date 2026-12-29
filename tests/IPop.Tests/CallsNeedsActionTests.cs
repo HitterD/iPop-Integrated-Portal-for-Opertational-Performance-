@@ -373,7 +373,7 @@ public sealed class CallsNeedsActionTests
     // ---------------------------------------------------------------- reminders
 
     [Theory]
-    [InlineData("SJA Hall · Robusta", "/calls?tab=rooms&join=robusta")]
+    [InlineData("SJA Hall · Robusta", "/calls?tab=scheduled&meeting={id}&join=1")]   // this meeting, never whatever holds the room
     [InlineData("Lantai 3", "/calendar?event=")]
     public async Task A_meeting_reminder_belongs_to_its_meeting_whatever_it_links_to(string place, string link)
     {
@@ -390,7 +390,7 @@ public sealed class CallsNeedsActionTests
         Assert.Equal(1, await MeetingReminderWorker.ProcessDueRemindersAsync(db, Host.Gateway(db), default));
 
         var row = t.Verify().NotificationDeliveries.Include(d => d.Request).Single();
-        Assert.StartsWith(link, row.Request.TargetUrl);
+        Assert.StartsWith(link.Replace("{id}", m.Id.ToString()), row.Request.TargetUrl);
         Assert.Equal(($"meeting:{m.Id}", (string?)null, $"meetings-reminder-{reminder.Id:N}"), (row.TargetKey, row.Needs, row.Request.IdempotencyKey));
     }
 

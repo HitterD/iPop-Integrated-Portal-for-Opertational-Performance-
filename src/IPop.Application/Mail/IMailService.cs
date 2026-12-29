@@ -55,7 +55,7 @@ public interface IMailService
     Task<PagedResult<MailRecipientDto>?> GetRecipientsAsync(Guid userId, Guid mailId, int page, int pageSize, CancellationToken ct);
     Task<ReplyAllDto?> GetReplyAllAsync(Guid userId, Guid mailId, CancellationToken ct);
     /// Drains due "new mail" notification jobs (badges, banners, push); returns how many ran.
-    Task<int> ProcessNotifyJobsAsync(CancellationToken ct);
+    Task<int> ProcessNotifyJobsAsync(CancellationToken ct, Guid? only = null);
 
     // Signature/paraf + export/print stubs.
     Task<SendMailResult> RequestPdfExportAsync(Guid userId, Guid mailId, CancellationToken ct);

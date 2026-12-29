@@ -4,6 +4,7 @@ using System.Text.RegularExpressions;
 using IPop.Application.News;
 using IPop.Application.Notifications;
 using IPop.Application.Projects;
+using MeetingInfo = IPop.Web.Models.MeetingInfo;
 using IPop.Web.Services;
 using Microsoft.AspNetCore.Components;
 using Microsoft.JSInterop;
@@ -47,9 +48,6 @@ public partial class NotificationQuickAction : ComponentBase
     /// is only fetched then.
     [Parameter] public bool Chosen { get; set; }
 
-    private sealed record Meeting(Guid Id, DateTime StartAt, DateTime EndAt, string? Location, string? RoomName, string OrganizerName,
-        string Status, List<Attendee>? Attendees, int AcceptCount, int DeclineCount, int PendingCount, string? Agenda);
-    private sealed record Attendee(Guid UserId, string RsvpStatus);
     private sealed record CalendarEvent(Guid? MeetingId);
     private sealed record Failure(string? Code);
     private sealed record Line(string Icon, string Text);
@@ -60,7 +58,7 @@ public partial class NotificationQuickAction : ComponentBase
     private bool revealed;
     private string? error;
     private Line? state;
-    private Meeting? meeting;
+    private MeetingInfo? meeting;
     private NewsDetailDto? memo;
     private ProjectTaskDto? task;
     private bool memoWhole;
@@ -134,7 +132,7 @@ public partial class NotificationQuickAction : ComponentBase
             if (await Read<CalendarEvent>($"/api/calendar/events/{Target.Id}", gone) is not { MeetingId: { } id }) return;
             url = $"/api/meetings/{id}";
         }
-        meeting = await Read<Meeting>(url, gone);
+        meeting = await Read<MeetingInfo>(url, gone);
         if (meeting is null) return;
 
         // A mail already shows its own text.
@@ -160,6 +158,7 @@ public partial class NotificationQuickAction : ComponentBase
                 "decline" => new("calendar-x", "You declined this invitation."),
                 _ => Utc(meeting.EndAt) <= DateTime.UtcNow ? new("clock", "This meeting is over.") : null,
             };
+        if (!watching && Join is not null) _ = WatchJoinWindowAsync(Utc(meeting.StartAt), Utc(meeting.EndAt));
     }
 
     private async Task LoadMemo()

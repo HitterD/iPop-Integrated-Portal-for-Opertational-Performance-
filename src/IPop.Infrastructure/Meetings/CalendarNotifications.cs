@@ -28,11 +28,12 @@ public static class CalendarNotifications
     // ---------------------------------------------------------------- access taken away
 
     /// People taken off a meeting: their copies of everything about it, and those of the assistants who got the invitation for
-    /// them. Three links point to a meeting: Calls, the calendar event, and for a room reminder only the room
-    /// ("?tab=rooms&amp;join="), so reminders are found by the reminder they came from.
+    /// them. Three links point to a meeting: Calls, the calendar event, and before 2026-12-29 a room reminder named only
+    /// the room ("?tab=rooms&amp;join="), so reminders are found by the reminder they came from.
     public static async Task StageRemovedAsync(IPopDbContext db, Guid meetingId, IReadOnlyCollection<Guid> people, CancellationToken ct)
     {
         if (people.Count == 0) return;
+        await MeetingRooms.MeetingRings.StageEndedAsync(db, [meetingId], people, IPop.Application.MeetingRooms.MeetingRingEvents.Removed, ct);
         var rows = await CopiesAsync(db, people, await LinksAsync(db, meetingId, ct), await ReminderKeysAsync(db, meetingId, people, ct), ct);
         foreach (var owner in people)
             rows.AddRange(await KeyedAsync(db, $"{ForwardPrefix}{meetingId:N}-{owner:N}", ct));
@@ -43,6 +44,7 @@ public static class CalendarNotifications
     public static async Task StageRemovedAsync(IPopDbContext db, IReadOnlyCollection<Guid> meetings, Guid person, CancellationToken ct)
     {
         if (meetings.Count == 0) return;
+        await MeetingRooms.MeetingRings.StageEndedAsync(db, meetings, [person], IPop.Application.MeetingRooms.MeetingRingEvents.Removed, ct);
         var links = (await db.CalendarEvents.AsNoTracking().Where(e => e.MeetingId != null && meetings.Contains(e.MeetingId.Value)).Select(e => e.Id).ToListAsync(ct))
             .Select(id => $"/calendar?event={id}").Concat(meetings.Select(id => $"/calls?tab=scheduled&meeting={id}")).ToHashSet();
         var keys = (await db.MeetingReminders.AsNoTracking().Where(r => r.UserId == person && meetings.Contains(r.MeetingId)).Select(r => r.Id).ToListAsync(ct))
@@ -87,6 +89,7 @@ public static class CalendarNotifications
     {
         await StageDeletedAsync(db, await CopiesAsync(db, people, await LinksAsync(db, meetingId, ct), await ReminderKeysAsync(db, meetingId, people, ct), ct), ct);
         await NotificationCleanup.StageMessageDeletedAsync(db, ClientSlug, $"{ForwardPrefix}{meetingId:N}", ct);
+        await MeetingRooms.MeetingRings.StageEndedAsync(db, [meetingId], null, IPop.Application.MeetingRooms.MeetingRingEvents.Cancelled, ct);
     }
 
     /// A personal event was deleted: its owner's reminder.

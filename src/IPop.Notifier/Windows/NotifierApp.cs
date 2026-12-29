@@ -114,12 +114,13 @@ public sealed partial class NotifierApp : ApplicationContext
 
         tick.Tick += (_, _) =>
         {
-            popups.Release(); PinTray();
+            popups.Release(); ShowPendingDigest(); PinTray();
             // Leaders change rarely (approver chain imports): every 30 minutes is enough.
             if (api.IsSignedIn && leaders.LoadedAt is { } at && DateTime.UtcNow - at > Leaders.Every && !session.IsCancellationRequested)
                 _ = leaders.LoadAsync(session.Token);
         };
         tick.Start();
+        Microsoft.Win32.SystemEvents.SessionEnding += OnWindowsEnding;
         unreadSoon.Tick += (_, _) => { unreadSoon.Stop(); _ = RefreshUnreadAsync(); };
         inboxSoon.Tick += (_, _) => { inboxSoon.Stop(); if (inbox is { IsDisposed: false, Visible: true }) inbox.Refresh(); };
         syncSoon.Tick += (_, _) => { syncSoon.Stop(); _ = SyncElsewhereAsync(); };
@@ -171,7 +172,7 @@ public sealed partial class NotifierApp : ApplicationContext
         feed.ChatRead += room => Post(() => { if (generation != api.Generation || ct.IsCancellationRequested) return; popups.ChatRead(room); Toasts.RemoveChat(room); state.Toasts.RemoveAll(t => t.Room == room); RefreshUnreadSoon(); SyncSoon(); });
         feed.ReadElsewhere += () => Post(() => { RefreshUnreadSoon(); SyncSoon(); });
         feed.SoundsChanged += () => _ = soundPrefs.LoadAsync(ct);
-        feed.Digest += d => _ = ShowDigestAsync(d, generation, ct);
+        feed.Digest += d => Post(() => { if (generation == api.Generation && !ct.IsCancellationRequested) OnDigest(d); });
         feed.FocusChanged += () => Post(() =>
         {
             if (inbox is { IsDisposed: false, Visible: true }) inbox.Refresh();
@@ -196,6 +197,9 @@ public sealed partial class NotifierApp : ApplicationContext
     /// message, or an emergency, needs action = its own popup window (chat loader: last messages + inline reply).
     private void OnChatToast(ToastPayload t)
     {
+        // Before anything else: also one that stays quiet now (paused, busy) is not caught up later.
+        ChatAlerts.MarkRoom(state.ShownChats, t.Url, api.ServerNow);
+        state.Save();
         var s = settings.Effective(DateTime.UtcNow);
         var emergency = t.RequireInteraction || t.Tag.StartsWith("emergency:", StringComparison.Ordinal);
         if (!popups.ChatAlertAllowed(t.Url, t.MessageId, emergency)) { Log.Info("chat", "same chat event already shown; skipped"); return; } // a retry, or its @mention / emergency notification
@@ -323,7 +327,7 @@ public sealed partial class NotifierApp : ApplicationContext
                 devicesItem.Visible = false;
                 device.Reset();
                 unread = 0; connected = false;
-                state.Shown.Clear(); state.Held.Clear(); state.Toasts.Clear(); state.LastShownAt = null; state.SettingsJson = null; state.HideContent = null;
+                state.Shown.Clear(); state.ShownChats.Clear(); state.Held.Clear(); state.Toasts.Clear(); state.LastShownAt = null; state.Digest = null; state.DigestShownAt = null; state.SettingsJson = null; state.HideContent = null;
                 soundPrefs.Reset();
                 state.Save();
                 UpdateTray();
@@ -744,13 +748,23 @@ public sealed partial class NotifierApp : ApplicationContext
         tray.Visible = false;
         session.Cancel();
         popups.CloseAll();
+        api.TellOffline(); // after the heartbeat stopped
         ExitThread();
+    }
+
+    /// Windows shuts down, restarts or signs out: iPop hears now that this PC stops showing notifications. When somebody
+    /// cancels it, the heartbeat puts the PC back online.
+    private void OnWindowsEnding(object? sender, Microsoft.Win32.SessionEndingEventArgs e)
+    {
+        device.Hold(TimeSpan.FromMinutes(2));
+        api.TellOffline();
     }
 
     protected override void Dispose(bool disposing)
     {
         if (disposing)
         {
+            Microsoft.Win32.SystemEvents.SessionEnding -= OnWindowsEnding;
             tray.Dispose();
             tick.Dispose();
             ui.Dispose();
