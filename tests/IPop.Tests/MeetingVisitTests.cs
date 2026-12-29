@@ -87,6 +87,7 @@ public class MeetingVisitTests
         using var k = Make(Saved, reloaded: false);
         Assert.Null(await k.Rooms.LostVisitAsync());
         Assert.Empty(k.Api.Paths);
+        Assert.Single(k.Ctx.JSInterop.Invocations["sessionStorage.removeItem"]);   // a later reload of this tab offers nothing either
     }
 
     [Fact]

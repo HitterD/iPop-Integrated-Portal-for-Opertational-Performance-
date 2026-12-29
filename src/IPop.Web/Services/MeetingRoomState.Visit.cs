@@ -50,7 +50,12 @@ public sealed partial class MeetingRoomState
     {
         if (Room is not null) return null;
         // Only a real reload: a duplicated tab carries the same note while the first tab is still in the meeting.
-        if (!await Quietly(() => js.InvokeAsync<bool>("ipopRooms.reloaded").AsTask())) return null;
+        if (!await Quietly(() => js.InvokeAsync<bool>("ipopRooms.reloaded").AsTask()))
+        {
+            // Its copy of the note goes, or a later reload of this tab would offer the first tab's meeting.
+            if (Room is null) await ForgetVisitAsync();
+            return null;
+        }
         var saved = await Quietly(() => js.InvokeAsync<string?>("sessionStorage.getItem", VisitKey).AsTask());
         if (string.IsNullOrEmpty(saved)) return null;
         await ForgetVisitAsync();
