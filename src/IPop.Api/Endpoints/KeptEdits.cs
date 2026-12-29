@@ -23,20 +23,18 @@ public sealed class KeptEdits(IPopDbContext db, IRealtime realtime, ILogger<Kept
     private DateTime Now => (clock ?? TimeProvider.System).GetUtcNow().UtcDateTime;
 
     /// <summary>
-    /// Everyone whose edits are in the version of this callback. "users" names only the last editor; the change history
-    /// names all of them, but the Document Server leaves it out for a document it opened from a kept copy.
+    /// The people who typed, from the change history. Never from "users": for a document opened from a kept copy that is also
+    /// someone who only opened it, or only pressed Save, and "notmodified" does not tell them apart (measured on 9.4.0).
+    /// Such a callback has no history, so nobody new gets access to the copy.
     /// </summary>
     public static HashSet<Guid> EditorsOf(JsonElement callback)
     {
         var ids = new HashSet<Guid>();
-        void Add(JsonElement id) { if (id.ValueKind == JsonValueKind.String && Guid.TryParse(id.GetString(), out var g)) ids.Add(g); }
-        if (callback.TryGetProperty("users", out var users) && users.ValueKind == JsonValueKind.Array)
-            foreach (var u in users.EnumerateArray()) Add(u);
         if (callback.TryGetProperty("history", out var history) && history.ValueKind == JsonValueKind.Object
             && history.TryGetProperty("changes", out var changes) && changes.ValueKind == JsonValueKind.Array)
             foreach (var c in changes.EnumerateArray())
                 if (c.ValueKind == JsonValueKind.Object && c.TryGetProperty("user", out var user) && user.ValueKind == JsonValueKind.Object
-                    && user.TryGetProperty("id", out var id)) Add(id);
+                    && user.TryGetProperty("id", out var id) && id.ValueKind == JsonValueKind.String && Guid.TryParse(id.GetString(), out var g)) ids.Add(g);
         return ids;
     }
 
@@ -44,10 +42,10 @@ public sealed class KeptEdits(IPopDbContext db, IRealtime realtime, ILogger<Kept
     public async Task RefusedAsync(string docKey, string server, string path, string reason, IReadOnlyCollection<Guid> editors, bool closed)
     {
         var known = await db.Users.Where(u => editors.Contains(u.Id)).Select(u => u.Id).ToListAsync();
-        if (known.Count == 0) return;
         var row = await FindAsync(docKey);
         if (row is null)
         {
+            if (known.Count == 0) return;
             row = New();
             db.KeptEdits.Add(row);
             try { await SaveAsync(); return; }
@@ -65,7 +63,13 @@ public sealed class KeptEdits(IPopDbContext db, IRealtime realtime, ILogger<Kept
         async Task SaveAsync()
         {
             // An earlier copy of this session is gone (its edits are on the NAS): this is a new one, with its own people.
-            if (row.ClosedAt is not null) { row.Authors.RemoveAll(a => !known.Contains(a.UserId)); row.ClosedAt = null; row.State = ""; }
+            // Without a history the document came from a copy after all, so it is still theirs.
+            if (row.ClosedAt is not null)
+            {
+                if (known.Count > 0) row.Authors.RemoveAll(a => !known.Contains(a.UserId));
+                row.ClosedAt = null;
+                row.State = "";
+            }
             var before = row.State;
             var had = row.Authors.Select(a => a.UserId).ToHashSet();
             row.Reason = reason;
@@ -76,11 +80,25 @@ public sealed class KeptEdits(IPopDbContext db, IRealtime realtime, ILogger<Kept
             await db.SaveChangesAsync();
             // Once when it happens and once when the copy is ready, not at every Save.
             var tell = row.State != before ? row.Authors.Select(a => a.UserId).ToList() : known.Where(id => !had.Contains(id)).ToList();
-            if (tell.Count == 0) return;
-            var niks = await db.Users.Where(u => tell.Contains(u.Id)).Select(u => u.Nik).ToListAsync();
-            try { await realtime.ToUsersAsync(niks, RealtimeEvents.EditsKept, ToDto(row, row.Authors.Count)); }
-            catch (Exception ex) { logger.LogWarning("Telling the editors about a kept copy failed: {Error}", ChatLogText.Failure(ex)); }
+            await TellAsync(row, tell);
         }
+    }
+
+    /// <summary>The copy of a document we thought was still open turns out to be there: the callback on closing never arrived.</summary>
+    public async Task ReadyAsync(KeptEdit row, CancellationToken ct)
+    {
+        var changed = await db.KeptEdits.Where(k => k.Id == row.Id && k.State == KeptEditStates.Editing)
+            .ExecuteUpdateAsync(s => s.SetProperty(k => k.State, KeptEditStates.Available), ct);
+        row.State = KeptEditStates.Available;
+        if (changed > 0) await TellAsync(row, row.Authors.Select(a => a.UserId).ToList());
+    }
+
+    private async Task TellAsync(KeptEdit row, List<Guid> people)
+    {
+        if (people.Count == 0) return;
+        var niks = await db.Users.Where(u => people.Contains(u.Id)).Select(u => u.Nik).ToListAsync();
+        try { await realtime.ToUsersAsync(niks, RealtimeEvents.EditsKept, ToDto(row, row.Authors.Count)); }
+        catch (Exception ex) { logger.LogWarning("Telling the editors about a kept copy failed: {Error}", ChatLogText.Failure(ex)); }
     }
 
     /// <summary>

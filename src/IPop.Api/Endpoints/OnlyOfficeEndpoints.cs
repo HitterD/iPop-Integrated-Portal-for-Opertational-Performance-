@@ -158,13 +158,15 @@ public static class OnlyOfficeEndpoints
                 if (account is not null)
                     foreach (var id in candidates) svc.ExpectAccount(id, server, account);
                 var closed = payload.Status == 2;
-                NasFailure? why = null;
-                var saver = await PickSaverAsync(svc, candidates, server, cleanPath, logger, ct, (id, failure) => { if (id == userId) why = failure; });
+                var editors = KeptEdits.EditorsOf(signed.Value);
+                var refusals = new Dictionary<Guid, NasFailure?>();
+                var saver = await PickSaverAsync(svc, candidates, server, cleanPath, logger, ct, (id, failure) => refusals[id] = failure);
                 if (saver is null)
                 {
                     logger.LogWarning("OnlyOffice save of a .{Extension} document (key {Key}) on {Server} (link of user {UserId}) refused: no editor in the session may write it on the NAS",
                         ChatLogText.Extension(cleanPath), payload.Key, server, userId);
-                    return await NotSavedAsync(KeptEdits.ReasonOf(why));
+                    // Why it failed for someone who typed; the owner of the link may only have opened the document.
+                    return await NotSavedAsync(KeptEdits.ReasonOf(refusals[candidates.Find(editors.Contains) is var typed && typed != Guid.Empty ? typed : candidates[0]]));
                 }
 
                 try
@@ -220,7 +222,7 @@ public static class OnlyOfficeEndpoints
                 async Task<IResult> NotSavedAsync(string reason)
                 {
                     if (!string.IsNullOrWhiteSpace(payload.Key))
-                        await TrackAsync(k => k.RefusedAsync(payload.Key, server, cleanPath, reason, KeptEdits.EditorsOf(signed.Value), closed));
+                        await TrackAsync(k => k.RefusedAsync(payload.Key, server, cleanPath, reason, editors, closed));
                     return Results.Json(new { error = 1 });
                 }
 

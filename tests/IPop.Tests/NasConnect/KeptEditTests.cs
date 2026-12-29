@@ -98,6 +98,76 @@ public class KeptEditTests
         Assert.DoesNotContain(o.Pushes.Sent, p => p.Event == RealtimeEvents.EditsKept && p.Nik != "99701");
     }
 
+    /// Someone else opens the document from the copy, may press Save, and closes it: that does not make the edits theirs.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Opening_the_copy_gives_no_right_to_download_it(bool pressedSave)
+    {
+        var (o, doc, item) = await RefusedAsync();
+        await using var _ = o;
+        await ChangeAsync(o, k => k.RefusedAt = DateTime.UtcNow.AddDays(-20));
+        o.Pushes.Sent.Clear();
+
+        if (pressedSave) Assert.False(await o.SaveAsync(doc, 6, o.Colleague));
+        Assert.False(await o.SaveAsync(doc, 2, o.Colleague));
+
+        Assert.Empty(await ListAsync(o, o.Colleague));
+        Assert.Equal((HttpStatusCode.NotFound, "not_found"), await DownloadCodeAsync(o, item.Id));
+        Assert.Empty(o.Pushes.Sent.Where(p => p.Event == RealtimeEvents.EditsKept));
+        var mine = Assert.Single(await ListAsync(o, o.S.Me));
+        Assert.Equal((item.Id, "available", false), (mine.Id, mine.State, mine.SharedEdit));
+        Assert.True(mine.RefusedAt > DateTime.UtcNow.AddMinutes(-5));   // the copy is new, so its 30 days start again
+    }
+
+    [Fact]
+    public async Task Nothing_is_remembered_when_nobody_typed()
+    {
+        await using var o = await Office.StartAsync();
+        await o.S.SignIn("old");
+        var doc = await o.OpenAsync(HomeDoc);
+        await o.S.SignIn("new");
+        Assert.False(await o.SaveAsync(doc, 2));
+        Assert.Empty(await ListAsync(o, o.S.Me));
+    }
+
+    /// The API was restarting when the document was closed.
+    [Theory]
+    [InlineData("")]
+    [InlineData("/download")]
+    public async Task A_copy_is_found_when_the_callback_on_closing_was_lost(string call)
+    {
+        await using var o = await Office.StartAsync();
+        await o.S.SignIn("old");
+        var doc = await o.OpenAsync(HomeDoc);
+        await o.S.SignIn("new");
+        Assert.False(await o.SaveAsync(doc, 6, o.S.Me));
+        var item = Assert.Single(await ListAsync(o, o.S.Me));
+        Assert.Equal("editing", (await GetAsync(o, item.Id)).State);
+        o.Copies[Office.Key(doc)] = Edited;
+
+        for (var i = 0; i < 2; i++) Assert.Equal(HttpStatusCode.OK, (await o.Http.GetAsync($"{Url}/{item.Id}{call}")).StatusCode);
+
+        Assert.Equal("available", Assert.Single(await ListAsync(o, o.S.Me)).State);
+        Assert.Equal(["editing", "available"], o.Pushes.Sent.Where(p => p.Event == RealtimeEvents.EditsKept).Select(p => ((KeptEditDto)p.Payload!).State));
+    }
+
+    /// Opened by someone who has signed out since; the one who typed simply may not write there.
+    [Fact]
+    public async Task The_reason_is_the_one_of_the_person_who_typed()
+    {
+        await using var o = await Office.StartAsync();
+        await o.S.SignIn("old");
+        await o.SignInColleagueAsync("budi");
+        var doc = await o.OpenAsync(SharedDoc);
+        await o.S.Svc().ClearCredentialAsync(o.S.Me, "spj", default);
+        o.S.Reply = call => call == "CheckPermission.write" ? """{"success":false,"error":{"code":105}}""" : null;
+
+        Assert.False(await o.SaveAsync(doc, 2, o.Colleague));
+
+        Assert.Equal("no_access", Assert.Single(await ListAsync(o, o.Colleague)).Reason);
+    }
+
     /// Everyone who typed, not only the last editor; not someone who only had the link.
     [Fact]
     public async Task Everyone_who_edited_a_shared_document_may_download_it()
@@ -112,7 +182,7 @@ public class KeptEditTests
         foreach (var editor in new[] { o.Colleague, o.Stranger })
         {
             var item = Assert.Single(await ListAsync(o, editor));
-            Assert.Equal(("no_access", true), (item.Reason, item.SharedEdit));
+            Assert.Equal(("signed_out", true), (item.Reason, item.SharedEdit));   // neither of them has a NAS account here
             Assert.Equal(HttpStatusCode.OK, (await o.Http.GetAsync($"{Url}/{item.Id}/download")).StatusCode);
         }
         Assert.Empty(await ListAsync(o, o.S.Me));

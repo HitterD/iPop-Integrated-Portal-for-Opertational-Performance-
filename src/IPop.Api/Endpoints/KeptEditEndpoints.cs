@@ -32,8 +32,8 @@ public static class KeptEditEndpoints
         {
             var row = await FindAsync(id, http, db, ct);
             if (row is null) return NotFound();
-            if (row.State == KeptEditStates.Available)
-                try { if (await office.FindCopyAsync(row.DocKey, ct) is null) await MissingAsync(row, kept, ct); }
+            if (row.ClosedAt is null)
+                try { await LocateAsync(row, kept, office, ct); }
                 catch (HttpRequestException) { /* it can't say now: the last known state */ }
             return Results.Ok(KeptEdits.ToDto(row, row.Authors.Count));
         });
@@ -43,12 +43,11 @@ public static class KeptEditEndpoints
         {
             var row = await FindAsync(id, http, db, ct);
             if (row is null) return NotFound();
-            if (row.State == KeptEditStates.Editing) return NotReady();
-            if (row.State != KeptEditStates.Available) return Gone(row.State);
+            if (row.ClosedAt is not null) return Gone(row.State);
             try
             {
-                var url = await office.FindCopyAsync(row.DocKey, ct);
-                if (url is null) return await MissingAsync(row, kept, ct) ? Gone(row.State) : NotReady();
+                var url = await LocateAsync(row, kept, office, ct);
+                if (url is null) return row.State == KeptEditStates.Missing ? Gone(row.State) : NotReady();
                 var copy = await office.OpenCopyAsync(url, ct);
                 http.Response.RegisterForDispose(copy);
                 db.AuditLogs.Add(new AuditLog
@@ -80,13 +79,17 @@ public static class KeptEditEndpoints
     private static Task<KeptEdit?> FindAsync(Guid id, HttpContext http, IPopDbContext db, CancellationToken ct) =>
         Mine(http, db).Include(k => k.Authors).FirstOrDefaultAsync(k => k.Id == id, ct);
 
-    /// False while the copy may still be on its way.
-    private static async Task<bool> MissingAsync(KeptEdit row, KeptEdits kept, CancellationToken ct)
+    /// Asks the Document Server for the copy and corrects the state when it knows better.
+    private static async Task<Uri?> LocateAsync(KeptEdit row, KeptEdits kept, OnlyOfficeCommands office, CancellationToken ct)
     {
-        if (DateTime.UtcNow - row.RefusedAt < CopyDelay) return false;
-        await kept.GoneAsync(row.Id, KeptEditStates.Missing, ct);
-        row.State = KeptEditStates.Missing;
-        return true;
+        var url = await office.FindCopyAsync(row.DocKey, ct);
+        if (url is not null && row.State == KeptEditStates.Editing) await kept.ReadyAsync(row, ct);
+        if (url is null && row.State == KeptEditStates.Available && DateTime.UtcNow - row.RefusedAt >= CopyDelay)
+        {
+            await kept.GoneAsync(row.Id, KeptEditStates.Missing, ct);
+            row.State = KeptEditStates.Missing;
+        }
+        return url;
     }
 
     private static IResult NotFound() => Results.NotFound(new { code = "not_found", message = "There are no kept changes here for you." });

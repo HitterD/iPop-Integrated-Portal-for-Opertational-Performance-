@@ -153,9 +153,10 @@ public class OnlyOfficeAccountTests
             var body = new JsonObject
             {
                 ["status"] = status, ["key"] = key, ["url"] = "http://docs/cache/files/data/output.docx",
-                // The real one names only the last editor in "users", and all of them in the history.
+                // Measured on 9.4.0: "users" is the last one who typed, or whoever closed or saved a document that was opened from a
+                // kept copy, typed or not; the history names everyone who typed but is empty for such a document.
                 ["users"] = new JsonArray(editors.TakeLast(1).Select(e => (JsonNode)e.ToString()).ToArray()),
-                ["history"] = new JsonObject { ["changes"] = new JsonArray(editors.Select(e => (JsonNode)new JsonObject { ["user"] = new JsonObject { ["id"] = e.ToString() } }).ToArray()) },
+                ["history"] = Copies.ContainsKey(key) ? new JsonObject() : new JsonObject { ["changes"] = new JsonArray(editors.Select(e => (JsonNode)new JsonObject { ["user"] = new JsonObject { ["id"] = e.ToString() } }).ToArray()) },
             };
             return _http.PostAsJsonAsync(url, new { token = OnlyOfficeJwt.Sign(body, Secret, DateTimeOffset.UtcNow, TimeSpan.FromMinutes(5)) });
         }
