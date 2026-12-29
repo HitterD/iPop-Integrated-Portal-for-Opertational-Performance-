@@ -106,6 +106,7 @@ public sealed class Updater(IPopClient api)
             {
                 if (Context != context) throw new InvalidOperationException("Account changed while checking the update.");
                 Log.Info("update", "installing " + pending.Version + " and restarting");
+                api.TellOffline(); // back with the first heartbeat of the new version
                 manager.ApplyUpdatesAndRestart(pending, ["--updated"]);
             });
         }

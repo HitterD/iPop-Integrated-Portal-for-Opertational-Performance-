@@ -32,16 +32,12 @@ public sealed class NotifierHereProbe(AuthState auth, TimeProvider? time = null)
         return IsHere;
     }
 
-    /// Does the Notifier on this PC show the 08:00/13:00 summary itself? Asks again when the answer is older than
-    /// <see cref="MaxAge"/>. No answer within <paramref name="max"/> = no: twice is better than not at all.
+    /// Does the Notifier on this PC show the 08:00/13:00 summary itself? Always asks: it may have
+    /// been closed seconds ago. No answer within <paramref name="max"/> = no: twice is better than not at all.
     public async Task<bool> ShowsSummaryAsync(TimeSpan max)
     {
-        if (clock.GetUtcNow() - checkedAt > MaxAge)
-        {
-            var asked = RefreshAsync();   // also one that is already on its way
-            if (await Task.WhenAny(asked, Task.Delay(max, clock)) != asked) return false;
-        }
-        return showsSummary;
+        var asked = RefreshAsync();   // also one that is already on its way
+        return await Task.WhenAny(asked, Task.Delay(max, clock)) == asked && showsSummary;
     }
 
     /// Called when a notification arrives: re-reads in the background when the answer is older than <see cref="MaxAge"/>.
