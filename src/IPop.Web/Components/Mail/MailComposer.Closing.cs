@@ -9,6 +9,26 @@ public partial class MailComposer
     /// No subject, recipients or files: worth a draft only if something is written in it.
     private bool OnlyBody => string.IsNullOrWhiteSpace(subject) && toRows.Count + ccRows.Count + bccRows.Count + GroupCount == 0 && composerAtts.Count == 0;
 
+    /// Closing keeps the message: anything unsaved goes to Drafts (Discard is the bin button).
+    public void Close()
+    {
+        EndUploads();
+        KeepTyped();
+        CloseWindow();
+    }
+
+    /// The message is sent or thrown away: nothing of it is saved any more.
+    private void CloseWindow()
+    {
+        EndUploads(discard: true);
+        CancelAutosave();
+        dirtySince = null;
+        IsOpen = false;
+        showCustomScheduleModal = false;
+        ResolveConfirm(false);
+        IsOpenChanged.InvokeAsync(false);
+    }
+
     /// Call it while the message is still in the window. A message being sent looks after itself (MailComposer.Sending.cs).
     private void KeepTyped()
     {

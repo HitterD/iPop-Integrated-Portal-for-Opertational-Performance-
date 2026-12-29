@@ -612,26 +612,6 @@
         Minimize();
     }
 
-    /// Closing keeps the message: anything unsaved goes to Drafts (Discard is the bin button).
-    public void Close()
-    {
-        EndUploads();
-        KeepTyped();
-        CloseWindow();
-    }
-
-    /// The message is sent or thrown away: nothing of it is saved any more.
-    private void CloseWindow()
-    {
-        EndUploads(discard: true);
-        CancelAutosave();
-        dirtySince = null;
-        IsOpen = false;
-        showCustomScheduleModal = false;
-        ResolveConfirm(false);
-        IsOpenChanged.InvokeAsync(false);
-    }
-
     private void ToggleHead(string name) => headPop = headPop == name ? null : name;
 
     private void SetImportance(string val)
