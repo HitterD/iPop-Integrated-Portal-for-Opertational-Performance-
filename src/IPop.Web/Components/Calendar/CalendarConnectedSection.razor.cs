@@ -54,13 +54,6 @@ public partial class CalendarConnectedSection
         OpenForm(null);
     }
 
-    private async Task ChooseGoogleAsync()
-    {
-        if (info is { GoogleConfigured: false }) { Toasts.Show("Google Calendar is not configured by the administrator yet", ToastKind.Info); return; }
-        chooserOpen = false;
-        await ConnectGoogleAsync();
-    }
-
     /// "14 events" (or what a calendar says instead of a count).
     private static string Meta(ExtAccountInfo a, ExtCalendarInfo c) =>
         a.IsInvalid || !c.Selected ? "Not syncing" : c.Status == "pending" ? "Waiting for the first sync" : ExternalCalendarText.EventCount(c.Count);
@@ -169,8 +162,9 @@ public partial class CalendarConnectedSection
 
     private async Task DisconnectAsync(ExtAccountInfo a)
     {
+        var noWayBack = a.Provider == "google" ? " Google Calendar can't be added again after this." : "";
         if (!await Confirm.AskAsync($"Disconnect {a.ProviderLabel}?",
-            $"{a.AccountEmail} stops syncing and its events are removed from iPop. Nothing changes in {a.ProviderLabel}.", "Disconnect")) return;
+            $"{a.AccountEmail} stops syncing and its events are removed from iPop. Nothing changes in {a.ProviderLabel}.{noWayBack}", "Disconnect")) return;
         busy = true;
         try
         {

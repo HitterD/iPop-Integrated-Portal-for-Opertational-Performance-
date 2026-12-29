@@ -3,8 +3,9 @@
 
 @* Calendar settings › Connected calendars (settings v2, approved mockup calendar-settings-v2.html §2–§4): one card per account with each
    calendar's Google colour, event count, a Sync switch and a clear status (Synced / Pending / Failed + Try again / Off); a friendly
-   warning with "Keep one" when two holiday calendars are on; ONE "Connect calendar" button that offers Google or MDaemon (MDaemon opens
-   the numbered App Password steps). "New events are Private", Sync now and Disconnect stay per account. *@
+   warning with "Keep one" when two holiday calendars are on; ONE "Connect calendar" button that offers MDaemon only (it opens the
+   numbered App Password steps). Google is not offered (owner, 29 Dec 2026): an account already connected keeps its card with
+   Reconnect and Disconnect. "New events are Private", Sync now and Disconnect stay per account. *@
 
 @if (formOpen)
 {
@@ -26,12 +27,6 @@ else
                         <OverlayHook OnClose="CloseChooser" />
                         <div class="cs-connect-scrim" @onclick="CloseChooser"></div>
                         <div class="cs-ladder" role="menu" aria-label="Connect a calendar">
-                            <div class="div">Choose an account</div>
-                            <button type="button" class="o" role="menuitem" aria-disabled="@(info.GoogleConfigured ? "false" : "true")" @onclick="ChooseGoogleAsync">
-                                <span class="ic g"><i data-lucide="calendar-days"></i></span>
-                                <span><b>Google Calendar</b><small>@(info.GoogleConfigured ? "Sign in with Google, then pick the calendars to show in iPop." : "Not set up yet. Ask your administrator to turn it on.")</small></span>
-                                <i data-lucide="chevron-right" class="go"></i>
-                            </button>
                             <button type="button" class="o" role="menuitem" aria-disabled="@(info.MdaemonConfigured ? "false" : "true")" @onclick="ChooseMdaemon">
                                 <span class="ic m"><i data-lucide="mail"></i></span>
                                 <span><b>MDaemon</b><small>Use your office email with an App Password. Your normal mailbox password is never used.</small></span>
@@ -48,7 +43,7 @@ else
         }
         else if (info.Accounts.Count == 0)
         {
-            <div class="cs-group cs-cards"><div class="cs-row"><span class="cs-t"><b>No calendars connected yet</b><small>Select Connect calendar to add Google Calendar or MDaemon.</small></span></div></div>
+            <div class="cs-group cs-cards"><div class="cs-row"><span class="cs-t"><b>No calendars connected yet</b><small>Select Connect calendar to add your office calendar (MDaemon).</small></span></div></div>
         }
         else
         {

@@ -45,8 +45,9 @@ public partial class Calendar
         {
             case "connected": Toasts.Show("Google Calendar connected. Events show up in a moment.", ToastKind.Success); break;
             case "google-cancelled": Toasts.Show("Google sign-in was cancelled.", ToastKind.Info); break;
-            case "google-expired": Toasts.Show("That Google sign-in expired. Try Connect Google again.", ToastKind.Warning); break;
+            case "google-expired": Toasts.Show("That Google sign-in expired. Try Reconnect again.", ToastKind.Warning); break;
             case "google-error": Toasts.Show("Couldn't connect Google Calendar. Try again.", ToastKind.Error); break;
+            case "google-other-account": Toasts.Show("Sign in with the same Google account to reconnect. Nothing was changed.", ToastKind.Warning); break;
         }
     }
 

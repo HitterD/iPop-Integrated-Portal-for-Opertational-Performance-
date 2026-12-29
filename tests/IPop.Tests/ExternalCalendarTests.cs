@@ -48,6 +48,7 @@ public partial class ExternalCalendarTests
     private sealed class FakeGoogle : IGoogleCalendarClient
     {
         public bool Revoked { get; set; }
+        public string Account { get; set; } = "me@gmail.com";
         public List<ICalEvent> Events { get; set; } = [];
         public bool IsConfigured => true;
         public string AuthorizeUrl(string state, string codeChallenge) => "https://accounts.google.com/o/oauth2/v2/auth?state=" + state;
@@ -55,7 +56,7 @@ public partial class ExternalCalendarTests
         public Task<string> RefreshAsync(string refreshToken, CancellationToken ct) =>
             Revoked ? throw new ExternalAuthException("Google access was revoked or expired (invalid_grant)") : Task.FromResult("access");
         public Task<IReadOnlyList<GoogleCalendarInfo>> ListCalendarsAsync(string accessToken, CancellationToken ct) =>
-            Task.FromResult<IReadOnlyList<GoogleCalendarInfo>>([new("me@gmail.com", "me@gmail.com", true), new("family#x", "Family", false)]);
+            Task.FromResult<IReadOnlyList<GoogleCalendarInfo>>([new(Account, Account, true), new("family#x", "Family", false)]);
         public Task<IReadOnlyList<ICalEvent>> ListEventsAsync(string accessToken, string calendarId, DateTime f, DateTime t, CancellationToken ct) =>
             Task.FromResult<IReadOnlyList<ICalEvent>>(Events);
         public Task RevokeAsync(string token, CancellationToken ct) => Task.CompletedTask;
@@ -433,7 +434,9 @@ public partial class ExternalCalendarTests
         using var t = new TestDb();
         var me = t.AddUser("100");
         var google = new FakeGoogle();
-        var acc = await GoogleCalendarConnectEndpoints.SaveAsync(t.Db, Secrets(), me.Id, "1//refresh", await google.ListCalendarsAsync("a", default), default);
+        var calendars = await google.ListCalendarsAsync("a", default);
+        Assert.Null(await GoogleCalendarConnectEndpoints.SaveAsync(t.Db, Secrets(), me.Id, "1//refresh", calendars, default));   // no row: reconnect only
+        var acc = await GoogleCalendarConnectEndpoints.SaveAsync(t.Db, Secrets(), me.Id, "1//refresh", calendars, default, allowNew: true);
         Assert.Equal("me@gmail.com", acc!.AccountEmail);
         Assert.Equal("1//refresh", Secrets().Unprotect(acc.ProtectedSecret));
         var cals = ExternalCalendarSync.Calendars(acc);

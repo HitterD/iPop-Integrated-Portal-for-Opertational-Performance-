@@ -10,7 +10,9 @@ using Microsoft.Extensions.Caching.Memory;
 
 namespace IPop.Api.Endpoints;
 
-/// "Connect Google" (#110): OAuth 2.0 authorization code + PKCE (S256), calendar.readonly, offline access.
+/// Google sign-in (#110), reconnect only (owner, 29 Dec 2026): iPop offers no new Google connections, so both steps
+/// work only for a Google account the user already has here; Disconnect ends that for good.
+/// OAuth 2.0 authorization code + PKCE (S256), calendar.readonly, offline access.
 /// iPop signs in with a bearer token, so a browser redirect cannot carry it: /start is called with the token and
 /// returns Google's URL; the pending sign-in (state → user, code_verifier) lives 10 minutes in memory, single use,
 /// and is also bound to the browser that started it by an HttpOnly cookie, checked again on /callback.
@@ -18,17 +20,21 @@ public static class GoogleCalendarConnectEndpoints
 {
     public const string BindCookie = "ipop_gcal_bind";
     public const string CookiePath = "/api/calendar/connect/google";
+    public const string NoNewMessage = "Google Calendar can't be added any more. Connect your office calendar (MDaemon) instead.";
     private static readonly TimeSpan PendingTtl = TimeSpan.FromMinutes(10);
 
     public sealed record Pending(Guid UserId, string CodeVerifier, string BindHash);
 
     public static IEndpointRouteBuilder MapGoogleCalendarConnect(this IEndpointRouteBuilder app)
     {
-        app.MapGet("/api/calendar/connect/google/start", (HttpContext http, IGoogleCalendarClient google, IMemoryCache cache) =>
+        app.MapGet("/api/calendar/connect/google/start", async (HttpContext http, IPopDbContext db, IGoogleCalendarClient google,
+            IMemoryCache cache, CancellationToken ct) =>
         {
             if (ExternalCalendarEndpoints.Me(http) is not { } me) return Results.Unauthorized();
             if (!google.IsConfigured)
                 return Results.Json(new { code = "not_configured", message = ExternalCalendarEndpoints.NotConfiguredMessage }, statusCode: 409);
+            if (!await CanReconnectAsync(db, me, ct))
+                return Results.Json(new { code = "no_new_google", message = NoNewMessage }, statusCode: 403);
             var (state, verifier, challenge, bind) = NewPending();
             cache.Set(Key(state), new Pending(me, verifier, Hash(bind)), PendingTtl);
             http.Response.Cookies.Append(BindCookie, bind, new CookieOptions
@@ -54,7 +60,8 @@ public static class GoogleCalendarConnectEndpoints
                 if (string.IsNullOrEmpty(refresh)) return Results.Redirect(back + "google-error");
                 var calendars = await google.ListCalendarsAsync(access, ct);
                 var account = await SaveAsync(db, secrets, pending.UserId, refresh, calendars, ct);
-                if (account is null) return Results.Redirect(back + "google-error");
+                // Another Google account at the consent screen: nothing stored. Not revoked, a colleague may be connected with it.
+                if (account is null) return Results.Redirect(back + "google-other-account");
                 await sync.SyncAsync(account.Id, ct);
                 await MeetingEndpoints.NotifyCalendarChangedAsync(db, realtime, [pending.UserId], ct);
                 return Results.Redirect(back + "connected");
@@ -88,16 +95,22 @@ public static class GoogleCalendarConnectEndpoints
         return CryptographicOperations.FixedTimeEquals(Encoding.ASCII.GetBytes(Hash(bindCookie)), Encoding.ASCII.GetBytes(p.BindHash)) ? p : null;
     }
 
-    /// Upserts the Google account by its primary calendar id (the account email). Keeps earlier picks; the primary
-    /// calendar is picked on first connect.
+    /// Only someone who still has a Google account connected may sign in with Google again.
+    public static Task<bool> CanReconnectAsync(IPopDbContext db, Guid userId, CancellationToken ct) =>
+        db.ExternalCalendarAccounts.AnyAsync(a => a.UserId == userId && a.Provider == ExternalCalendarProviders.Google, ct);
+
+    /// Saves the Google account by its primary calendar id (the account email). Keeps earlier picks; the primary
+    /// calendar is picked on first connect. Without <paramref name="allowNew"/> (the callback) it only updates this
+    /// user's row for that very account and returns null otherwise.
     public static async Task<ExternalCalendarAccount?> SaveAsync(IPopDbContext db, ExternalCalendarSecrets secrets, Guid userId, string refreshToken,
-        IReadOnlyList<GoogleCalendarInfo> calendars, CancellationToken ct)
+        IReadOnlyList<GoogleCalendarInfo> calendars, CancellationToken ct, bool allowNew = false)
     {
         var primary = calendars.FirstOrDefault(c => c.Primary);
         if (primary is null) return null;
         var email = (primary.Id.Length > 320 ? primary.Id[..320] : primary.Id).Trim().ToLowerInvariant();
         var account = await db.ExternalCalendarAccounts.FirstOrDefaultAsync(a => a.UserId == userId && a.Provider == ExternalCalendarProviders.Google
             && a.AccountEmail == email, ct);
+        if (account is null && !allowNew) return null;
         var previous = account is null ? [] : ExternalCalendarSync.Calendars(account);
         var list = calendars.Select(c =>
         {
