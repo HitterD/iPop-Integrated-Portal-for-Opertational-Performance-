@@ -13,7 +13,7 @@ namespace IPop.Infrastructure.Meetings;
 /// Call these after the change is committed; a failure is logged and never fails what the person did.
 public static class MeetingNeeds
 {
-    private const string InvitedEvent = "meeting.invited";
+    internal const string InvitedEvent = "meeting.invited";
 
     /// A meeting's calendar row. Cancelling deletes the row, so it is read before.
     public sealed record EventOf(Guid MeetingId, Guid EventId);
