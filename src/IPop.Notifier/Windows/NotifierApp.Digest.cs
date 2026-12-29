@@ -49,7 +49,7 @@ public sealed partial class NotifierApp
             {
                 if (await current.InboxAsync("unread", page, 100, ct) is not { } p) break;
                 quiet.AddRange(p.Items.Where(i => d.Covers(SyncRow.Utc(i.At), state.DigestShownAt)
-                    && DigestText.Counted(i.QuietReason, muted, i.EventType, i.TargetUrl, i.Type)));
+                    && DigestText.Counted(i.QuietReason, muted, i.EventType, i.TargetUrl, i.Type, i.PushHeld)));
                 complete = p.Items.Count < 100 || quiet.Count >= d.Total
                     || (state.DigestShownAt is { } shown && p.Items.Min(i => SyncRow.Utc(i.At)) <= shown);
             }
