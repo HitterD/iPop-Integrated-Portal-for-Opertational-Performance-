@@ -3,6 +3,7 @@
 @inject IPop.Web.Services.MailService MailSvc
 @inject IPop.Web.Services.ToastService Toasts
 @using IPop.Web.Services
+@using System.Net.Http.Json
 
 @if (IsOpen)
 {
@@ -60,10 +61,18 @@
                         <div>Loading files…</div>
                     </div>
                 }
-                else if (loadError != null)
+                else if (problem is { } p)
                 {
-                    <div style="padding:20px;text-align:center;color:var(--danger);font-size:12.5px">
-                        @loadError
+                    <div class="fx-empty" role="status">
+                        <div class="fx-empty-art @p.Tone"><i data-lucide="@p.Icon"></i></div>
+                        <h2>@p.Heading</h2>
+                        @if (p.Body.Length > 0) { <p class="nas-why">@p.Body</p> }
+                        @if (p.Steps.Length > 0) { <ol class="nas-steps">@foreach (var step in p.Steps) { <li>@step</li> }</ol> }
+                        @if (p.Hint is { } hint) { <p>@hint</p> }
+                        @if (p.CanRetry)
+                        {
+                            <button type="button" class="fx-secondary" @onclick="LoadFolderAsync"><i data-lucide="refresh-cw"></i>Try again</button>
+                        }
                     </div>
                 }
                 else if (currentPath == "/")
@@ -96,7 +105,7 @@
                             @foreach (var it in items)
                             {
                                 var item = it;
-                                var isSel = selectedPaths.ContainsKey(item.Path);
+                                var isSel = selected.ContainsKey((server, item.Path));
                                 <div class="syno-file-item @(isSel ? "selected" : "")"
                                      @onclick="() => OnItemClick(item)">
                                     @if (item.IsDir)
@@ -129,13 +138,18 @@
 
             <div class="syno-picker-foot">
                 <span style="font-size:12px;color:var(--ink-2);margin-right:auto">
-                    @selectedPaths.Count file(s) selected
+                    @selected.Count file(s) selected@(SelectedBySite)
+                    @* A file picked on another site, or on one that stopped answering, has no checkbox to clear. *@
+                    @if (selected.Count > 0 && (problem is not null || SelectedBySite.Length > 0))
+                    {
+                        <button type="button" class="comp-btn" disabled="@downloading" @onclick="selected.Clear">Clear</button>
+                    }
                 </span>
                 <button type="button" class="comp-btn" @onclick="Close">Cancel</button>
                 <button type="button"
                         class="btn"
                         style="width:auto;margin:0"
-                        disabled="@(selectedPaths.Count == 0 || downloading)"
+                        disabled="@(selected.Count == 0 || downloading)"
                         @onclick="AttachSelectedFiles">
                     @(downloading ? "Attaching…" : "Attach Selected")
                 </button>
@@ -161,22 +175,32 @@
     private string currentPath = "/";
     private bool loading;
     private bool downloading;
-    private string? loadError;
+    private bool wasOpen;
+    private int loadNumber;
+    private NasPickerProblem? problem;
     private List<string>? shares;
     private List<SynoPickerItem> items = [];
-    private Dictionary<string, SynoPickerItem> selectedPaths = new();
+    // Keyed by site too: a pick on one NAS survives a look at another one.
+    private readonly Dictionary<(string Server, string Path), SynoPickerItem> selected = new();
+
+    private static string SiteName(string id) => id.ToUpperInvariant();
+
+    /// " (SPJ 1, KRW 2)" when some picks are not on the site shown, else empty.
+    private string SelectedBySite => selected.Keys.All(k => k.Server == server)
+        ? ""
+        : $" ({string.Join(", ", selected.Keys.GroupBy(k => k.Server).Select(g => $"{SiteName(g.Key)} {g.Count()}"))})";
 
     protected override async Task OnParametersSetAsync()
     {
-        if (IsOpen && shares is null && !loading)
-        {
-            await LoadFolderAsync();
-        }
+        var opened = IsOpen && !wasOpen;
+        wasOpen = IsOpen;
+        // Asked again on every opening: a listing kept from last time would look current while its NAS is down.
+        if (opened) await LoadFolderAsync();
     }
 
     private void Close()
     {
-        IsOpen = false;
+        IsOpen = wasOpen = false;
         IsOpenChanged.InvokeAsync(false);
     }
 
@@ -184,7 +208,6 @@
     {
         server = s;
         currentPath = "/";
-        selectedPaths.Clear();
         await LoadFolderAsync();
     }
 
@@ -196,34 +219,36 @@
 
     private async Task LoadFolderAsync()
     {
+        // A NAS that is down answers late: only the newest request may draw.
+        var number = ++loadNumber;
+        var (site, path) = (server, currentPath);
         loading = true;
-        loadError = null;
+        problem = null;
         shares = null;
         items = [];
         StateHasChanged();
 
+        NasPickerProblem? failed = null;
+        List<string>? newShares = null;
+        List<SynoPickerItem> newItems = [];
         try
         {
-            if (currentPath == "/")
-            {
-                shares = await Auth.GetAsync<List<string>>($"/api/files/shares?server={server}") ?? [];
-            }
-            else
-            {
-                var res = await Auth.GetAsync<List<SynoPickerItem>>($"/api/files?server={server}&path={Uri.EscapeDataString(currentPath)}");
-                items = res ?? [];
-            }
+            // Not Auth.GetAsync: it answers a NAS that is down with the previous listing, or with nothing.
+            var url = path == "/" ? $"/api/files/shares?server={site}" : $"/api/files?server={site}&path={Uri.EscapeDataString(path)}";
+            using var res = await Auth.SendAsync(HttpMethod.Get, url);
+            if (!res.IsSuccessStatusCode) failed = await NasPickerProblem.FromResponseAsync(res, SiteName(site));
+            else if (path == "/") newShares = await res.Content.ReadFromJsonAsync<List<string>>() ?? [];
+            else newItems = await res.Content.ReadFromJsonAsync<List<SynoPickerItem>>() ?? [];
         }
-        catch (Exception ex)
+        catch (Exception)
         {
-            loadError = ex.Message;
+            failed = NasPickerProblem.ForSite("ipop", SiteName(site));
         }
-        finally
-        {
-            loading = false;
-            StateHasChanged();
-            await JS.InvokeVoidAsync("ipop.icons");
-        }
+
+        if (number != loadNumber) return;
+        (problem, shares, items, loading) = (failed, newShares, newItems, false);
+        StateHasChanged();
+        await JS.InvokeVoidAsync("ipop.icons");
     }
 
     private void OnItemClick(SynoPickerItem item)
@@ -240,15 +265,13 @@
 
     private void ToggleSelect(SynoPickerItem item)
     {
-        if (selectedPaths.ContainsKey(item.Path))
-            selectedPaths.Remove(item.Path);
-        else
-            selectedPaths[item.Path] = item;
+        if (!selected.Remove((server, item.Path)))
+            selected[(server, item.Path)] = item;
     }
 
     private async Task AttachSelectedFiles()
     {
-        if (selectedPaths.Count == 0) return;
+        if (selected.Count == 0) return;
 
         downloading = true;
         StateHasChanged();
@@ -259,20 +282,22 @@
             // browser. One request per file keeps every call short.
             var uploaded = new List<MailAttachment>();
             var errors = new List<string>();
-            foreach (var path in selectedPaths.Keys.ToList())
+            var done = new List<(string Server, string Path)>();
+            foreach (var (pick, file) in selected.ToList())
             {
-                var (files, error) = await MailSvc.AttachFromNasAsync(server, [path]);
-                if (files is { Length: > 0 }) uploaded.AddRange(files);
-                else errors.Add(error ?? $"Could not attach {selectedPaths[path].Name}.");
+                var (files, error) = await MailSvc.AttachFromNasAsync(pick.Server, [pick.Path]);
+                if (files is { Length: > 0 }) { uploaded.AddRange(files); done.Add(pick); }
+                else errors.Add(error ?? $"Could not attach {file.Name}.");
             }
             if (uploaded.Count > 0)
             {
                 await OnFilesSelected.InvokeAsync(uploaded);
-                selectedPaths.Clear();
+                // The ones that failed stay picked, to try again when their NAS answers.
+                foreach (var pick in done) selected.Remove(pick);
                 Close();
             }
             if (errors.Count > 0)
-                Toasts.Show($"Could not attach selected files: {string.Join(" ", errors)}", uploaded.Count > 0 ? ToastKind.Warning : ToastKind.Error);
+                Toasts.Show($"Could not attach selected files: {string.Join(" ", errors.Distinct())}", uploaded.Count > 0 ? ToastKind.Warning : ToastKind.Error);
         }
         catch (Exception ex)
         {

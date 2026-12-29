@@ -67,6 +67,7 @@
   .syno-picker-head { flex-wrap: wrap; gap: 8px; }
   .syno-picker-foot { flex-wrap: wrap; gap: 8px; }
   .syno-row { min-height: 44px; }
+  .syno-picker-body .fx-secondary { height: 44px; padding: 0 22px; font-size: 14px; }
 
   /* ---------- Popups positioned by ipop.js (AppSelect, member/people pickers) ---------- */
   .app-select-pop, .member-picker-pop { max-width: calc(100vw - 16px); max-height: min(320px, 50dvh); }
