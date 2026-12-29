@@ -1,6 +1,7 @@
 // Editing a published News post with REAL input in Chromium, desktop and phone, against a real local API (nothing is stubbed):
 // the stored body opens complete (formatting, image, videos, attachment), Update without an edit stores exactly the same body,
 // typing and the toolbar add to it instead of replacing it, and Update stays disabled when the post or the editor cannot load.
+// Going straight from one post to another ("switch"): everything on the page and every save belongs to the post in the address.
 // Needs a throw-away stack (own Postgres + Redis, every external address on 127.0.0.1) and an Admin without MustChangePassword.
 // Run: BASE=http://127.0.0.1:5932 API=http://127.0.0.1:5931 NIK=... PASSWORD=... node tests/news-edit.browser.cjs
 // OUT=<dir> saves screenshots. ONLY=<regexp> picks steps, e.g. ONLY=phone or ONLY='desktop typing'.
@@ -88,6 +89,8 @@ async function main() {
         await page.locator('.nc-title').waitFor({ timeout: 60000 });
         await page.waitForFunction(() => document.querySelector('.nc-title')?.value, null, { timeout: 20000 });
         await page.waitForTimeout(1500);
+        const tour = page.locator('.tut-invite .tut-x');   // on a phone this card lies over the "Leave without saving?" sheet
+        if (await tour.count()) { await press('.tut-invite .tut-x'); await tour.waitFor({ state: 'detached' }); }
       };
       const update = async id => {
         await press(UPDATE);
@@ -203,6 +206,106 @@ async function main() {
       await open(id);
       assert.ok(await page.locator(UPDATE).isDisabled());
       assert.ok(await page.locator('.nc-conflict').count(), 'the author is told why');
+    });
+
+    // Straight from one composer to another: a real click on a link inside the app (no page load in between), or the browser's Back.
+    const link = async (page, press, path) => {
+      await page.evaluate(href => {
+        document.getElementById('go')?.remove();
+        const a = Object.assign(document.createElement('a'), { id: 'go', href, textContent: 'Go' });
+        a.style.cssText = 'position:fixed;left:50%;top:40%;z-index:99999;padding:14px;background:#fff';
+        document.body.append(a);
+      }, path);
+      await press('#go');
+      await page.evaluate(() => document.getElementById('go').remove());
+    };
+    const shows = (page, title) => page.waitForFunction(([t, u]) => document.querySelector('.nc-title')?.value === t && !document.querySelector(u).disabled, [title, UPDATE], { timeout: 15000 });
+    const leave = (page, yes) => page.locator('[role=dialog], [role=alertdialog], .modal').getByRole('button', { name: yes ? 'Leave' : 'Cancel', exact: true }).last()[phone ? 'tap' : 'click']();
+
+    await step('switch: the second post is shown and updated, the first is untouched', async ({ page, press, open, update }) => {
+      const a = await richPost('Switch A ' + name), b = await plainPost('Switch B ' + name), beforeA = await stored(a), beforeB = await stored(b);
+      await open(a);
+      await link(page, press, `/news/${b}/edit`);
+      await shows(page, 'Switch B ' + name);
+      const text = await page.locator(EDITOR).innerText();
+      assert.ok(text.includes('Second line') && !text.includes('Office move'), text.slice(0, 200));
+      assert.equal(await page.locator('.nc-att-list').count(), 0, "no attachment of the first post");
+      await page.locator('.nc-title').fill('Switch B2 ' + name);
+      await update(b);
+      assert.deepEqual(content(await stored(b)), { ...content(beforeB), title: 'Switch B2 ' + name });
+      assert.deepEqual(await stored(a), beforeA);
+    });
+
+    await step('switch: a late autosave of the first post stays in the first post', async ({ page, press, open, update }) => {
+      const a = await richPost('Late A ' + name), b = await richPost('Late B ' + name), beforeA = await stored(a), beforeB = await stored(b);
+      const puts = [];
+      let free; const held = new Promise(r => { free = r; });
+      await page.route('**/api/news/composer/drafts/*', async r => {
+        if (r.request().method() !== 'PUT') return r.continue();
+        puts.push(r.request().postDataJSON().snapshot);
+        if (puts.length === 1) await held;
+        await r.continue();
+      });
+      await open(a);
+      await typeAtEnd(page, press, ' from A');
+      for (let i = 0; i < 50 && !puts.length; i++) await page.waitForTimeout(100);
+      assert.equal(puts.length, 1, 'the autosave of A is under way');
+      await link(page, press, `/news/${b}/edit`);
+      await leave(page, true);
+      await shows(page, 'Late B ' + name);
+      await typeAtEnd(page, press, ' from B');
+      free();
+      await page.waitForTimeout(2500);
+      await update(b);
+      assert.equal(puts[0].title, 'Late A ' + name);
+      for (const p of puts.slice(1)) assert.ok(p.title === 'Late B ' + name && !p.body.includes('from A'), JSON.stringify(p).slice(0, 300));
+      assert.equal((await stored(b)).body, beforeB.body.replace('Last words', 'Last words from B'));
+      assert.deepEqual(await stored(a), beforeA);
+      const draftA = (await api('GET', '/api/news/composer/drafts')).items.find(d => d.postId === a);
+      assert.ok(draftA.snapshot.body.includes('Last words from A') && !draftA.snapshot.body.includes('from B'), "A's draft holds A's text only");
+    });
+
+    await step('switch: unsaved changes ask first, Cancel keeps them', async ({ page, press, open }) => {
+      const a = await richPost('Guard A ' + name), b = await richPost('Guard B ' + name);
+      await page.route('**/api/news/composer/drafts/*', r => r.request().method() === 'PUT' ? r.abort() : r.continue());
+      await open(a);
+      await page.locator('.nc-title').fill('Guard A typed ' + name);
+      await link(page, press, `/news/${b}/edit`);
+      await leave(page, false);
+      assert.ok(page.url().endsWith(`/news/${a}/edit`), page.url());
+      assert.equal(await page.locator('.nc-title').inputValue(), 'Guard A typed ' + name);
+    });
+
+    await step('switch: Update is off while the second post loads and when it fails', async ({ page, press, open }) => {
+      const a = await richPost('Off A ' + name), b = await richPost('Off B ' + name);
+      await open(a);
+      let free; const held = new Promise(r => { free = r; });
+      await page.route('**/api/news/composer/drafts', async r => {
+        if (r.request().method() !== 'POST') return r.continue();
+        await held;
+        await r.fulfill({ status: 500, body: '' });
+      });
+      await link(page, press, `/news/${b}/edit`);
+      await page.waitForTimeout(800);
+      assert.ok(await page.locator(UPDATE).isDisabled(), 'off while loading');
+      assert.equal(await page.locator('.nc-title').inputValue(), '');
+      free();
+      await page.locator('.nc-conflict').waitFor();
+      assert.ok(await page.locator(UPDATE).isDisabled(), 'off after the failure');
+    });
+
+    await step('switch: to a new post, and Back to the edit', async ({ page, press, open }) => {
+      const a = await richPost('New A ' + name), before = await stored(a);
+      await open(a);
+      await link(page, press, '/news/new');
+      await page.locator('.nc-tt h1', { hasText: 'New post' }).waitFor();
+      await shows(page, '');
+      assert.equal((await page.locator(EDITOR).innerText()).trim(), '');
+      assert.equal(await page.locator('.nc-att-list').count(), 0);
+      await page.goBack();
+      await shows(page, 'New A ' + name);
+      assert.ok((await page.locator(EDITOR).innerText()).includes('Office move'));
+      assert.deepEqual(await stored(a), before);
     });
     await ctx.close();
   }

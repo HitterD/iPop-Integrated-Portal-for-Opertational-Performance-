@@ -203,6 +203,7 @@ public partial class NewsCompose
 
     private void EnterConflict(string? code)
     {
+        if (disposed) return;   // the author is on another post by now: its page must not show this warning
         conflict = true;
         conflictCopy = code == "version_conflict";
         saveState = NewsSaveState.Conflict;
