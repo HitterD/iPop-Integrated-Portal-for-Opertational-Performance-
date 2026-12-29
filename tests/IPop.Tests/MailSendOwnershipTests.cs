@@ -25,10 +25,12 @@ public sealed partial class MailSendOwnershipTests
         public TaskCompletionSource? DraftGate { get; set; }
         public bool DraftsFail { get; set; }
         public Guid? DeletedDraft { get; set; }
+        public bool Offline { get; set; }
         public Guid NewDraftId { get; } = Guid.NewGuid();
 
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage req, CancellationToken ct)
         {
+            if (Offline) throw new HttpRequestException("no connection");
             var path = req.RequestUri!.AbsolutePath;
             var text = req.Content is null ? "" : await req.Content.ReadAsStringAsync(ct);
             lock (calls) calls.Add(new(req.Method.Method, path, text == "" ? default : JsonDocument.Parse(text).RootElement.Clone()));

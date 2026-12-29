@@ -2497,6 +2497,13 @@ window.ipop = {
       const st = this._eds[id];
       return st ? st.ed.value : "";
     },
+    /** What the 200 ms wait of "change" has not reported yet (the window is closing); null: nothing. */
+    pendingHtml(id) {
+      const st = this._eds[id];
+      if (!st || st.ed.value === st.lastValue) return null;
+      this._pinMargins(st.ed);
+      return st.ed.value;
+    },
     focus(id) {
       const st = this._eds[id];
       if (st) this._focus(st);

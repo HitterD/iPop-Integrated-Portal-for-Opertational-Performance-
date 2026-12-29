@@ -48,9 +48,15 @@ public partial class MailComposer
         if (slot.Id is { } draftId)
         {
             slot.Id = null;
-            await MailSvc.DiscardDraftAsync(draftId);
+            try { await MailSvc.DiscardDraftAsync(draftId); }
+            catch (Exception ex)
+            {
+                // No connection. The window closes all the same: nothing typed in it would be saved any more.
+                Console.Error.WriteLine($"mail draft not removed: {ex}");
+                Toasts.Show("The draft could not be removed. You can delete it from Drafts.", ToastKind.Warning);
+            }
         }
-        if (mine == session) Close();
+        if (mine == session) CloseWindow();
         await OnDiscard.InvokeAsync();
     }
 }

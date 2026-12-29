@@ -426,10 +426,8 @@
     {
         // One composer at a time: whatever was unsaved goes to Drafts before it is replaced.
         EndUploads();
-        if (IsOpen && dirtySince is not null) _ = SaveDraftCoreAsync();
-        CancelAutosave();
+        KeepTyped();
         session++;
-        dirtySince = null;
         _ = ClearUnloadStashAsync();
         draftSlot = new DraftSlot(); // the old message's in-flight save keeps its own slot
         inReplyToId = null;
@@ -540,6 +538,8 @@
             return;
         }
         if (RefuseWhileBeingSent(draft.Id)) return;
+        var typed = TakeBackTyped(draft.Id);
+        if (typed is not null) draft = typed(draft);
         KeepUnsavedApart(draft.Id);
         ResetState();
         editingDraftId = draft.Id;
@@ -571,6 +571,7 @@
             forwardAtts = x.ForwardAtts ?? [];
         }
         Show();
+        if (typed is not null) OnContentChanged(); // not in Drafts yet
     }
 
     /// Composer-only state a draft carries (the server stores it as-is).
@@ -615,8 +616,16 @@
     public void Close()
     {
         EndUploads();
-        if (dirtySince is not null) _ = SaveDraftCoreAsync();
+        KeepTyped();
+        CloseWindow();
+    }
+
+    /// The message is sent or thrown away: nothing of it is saved any more.
+    private void CloseWindow()
+    {
+        EndUploads(discard: true);
         CancelAutosave();
+        dirtySince = null;
         IsOpen = false;
         showCustomScheduleModal = false;
         ResolveConfirm(false);
@@ -1082,7 +1091,7 @@
 
     private void OnContentChanged()
     {
-        if (!IsOpen || sending) return;
+        if (!IsOpen || sending || draftSlot.Discarded) return;
         editVersion++;
         dirtySince ??= DateTime.UtcNow;
         CancelAutosave();
@@ -1133,7 +1142,7 @@
         // A save during "Sending…" (Close, navigation) would leave a ghost draft next to the sent mail.
         if (sending) return;
         if (dirtySince is null) return;
-        if (string.IsNullOrWhiteSpace(subject) && IsBodyEmpty(body) && toRows.Count + ccRows.Count + bccRows.Count + GroupCount == 0 && composerAtts.Count == 0)
+        if (OnlyBody && IsBodyEmpty(body))
         {
             dirtySince = null;
             return;

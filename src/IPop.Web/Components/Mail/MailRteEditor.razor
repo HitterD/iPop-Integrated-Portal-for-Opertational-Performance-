@@ -539,6 +539,13 @@
         catch (InvalidOperationException) { return lastSyncedValue; }
     }
 
+    /// What was typed in the last moments and has not reached Value yet; null: nothing. Ask before the editor goes away.
+    public async Task<string?> PendingHtmlAsync()
+    {
+        try { return await JS.InvokeAsync<string?>("ipop.rte.pendingHtml", id); }
+        catch (Exception ex) when (ex is JSException or JSDisconnectedException or InvalidOperationException) { return null; }
+    }
+
     private bool disposed;
 
     public async ValueTask DisposeAsync()
