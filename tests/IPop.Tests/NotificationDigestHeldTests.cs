@@ -170,6 +170,24 @@ public sealed class NotificationDigestHeldTests : IDisposable
         if (inThread) await ChatMentionNeeds.MarkThreadReadAsync(t.Verify(), null, me.Id, room.Id, m.ThreadParentId!.Value, m.CreatedAt, null);
         else t.AddSettings(me.Id, room.Id, s => s.LastReadMessageAt = m.CreatedAt);
         Assert.Equal("", await Summary());
+        // The Notifier recounts a summary that had to wait from the inbox: there the line stays unread.
+        var row = Assert.Single(await Inbox());
+        Assert.Equal((false, null, null), (row.IsRead, row.PushHeld, row.QuietReason));
+    }
+
+    [Fact]
+    public async Task Inbox_LeavesPushHeldOut_OnlyForTheMentionThatWasRead()
+    {
+        Busy();
+        var read = await Mention();
+        t.AddSettings(me.Id, room.Id, s => s.LastReadMessageAt = read.CreatedAt);
+        var unread = await Mention();
+        await Publish("ticket.assigned", "/tickets/" + Guid.NewGuid());
+        var rows = await Inbox();
+        Assert.Null(rows.Single(r => r.TargetUrl!.EndsWith(read.Id.ToString())).PushHeld);
+        Assert.Equal("busy", rows.Single(r => r.TargetUrl!.EndsWith(unread.Id.ToString())).PushHeld);
+        Assert.Equal("busy", rows.Single(r => r.EventType == "ticket.assigned").PushHeld);
+        Assert.Equal("Mentions 1 · iDesk 1", await Summary());
     }
 
     // ── 2. Other modules while Busy ──
@@ -269,6 +287,19 @@ public sealed class NotificationDigestHeldTests : IDisposable
         await ChatMentionNeeds.MarkThreadReadAsync(t.Verify(), null, me.Id, room.Id, parent.Id, DateTime.UtcNow.AddSeconds(5), null);
         await Reply(parent);
         Assert.Empty(await Inbox());
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ThreadReply_InAChatThatWasClearedOrDeleted_IsNotInTheSummary(bool clear)
+    {
+        Busy();
+        await Reply(t.AddMessage(room.Id, rina.Id, "parent"));
+        var chat = new ChatService(t.Verify());
+        Assert.True((clear ? await chat.ClearRoomHistoryAsync(me.Id, room.Id, default) : await chat.DeleteRoomForMeAsync(me.Id, room.Id, default)).Success);
+        Assert.True((await Inbox()).Single().IsRead);
+        Assert.Equal("", await Summary());
     }
 
     [Fact]

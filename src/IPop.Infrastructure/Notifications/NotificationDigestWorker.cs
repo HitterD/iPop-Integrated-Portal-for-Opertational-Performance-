@@ -50,8 +50,8 @@ public sealed class NotificationDigestWorker(IServiceScopeFactory scopes, INotif
             .Where(d => d.QuietReason != null && NotificationQuiet.InSummary.Contains(d.QuietReason) && d.DeliveredAt != null && d.DeliveredAt > oldest && d.DeliveredAt <= now
                 && d.User.IsActive && zones.Contains(d.User.TimeZoneId ?? ""))
             .Select(d => new { d.UserId, Zone = d.User.TimeZoneId ?? "", At = d.DeliveredAt!.Value, d.Request.EventType, d.Request.TargetUrl }).ToListAsync(ct);
-        var seen = await SeenMentionsAsync(db, rows.Where(r => r.EventType == "chat.mention").Select(r => (r.UserId, r.TargetUrl)).ToList(), ct);
-        rows.RemoveAll(r => PushDispatcher.JumpOf(r.TargetUrl) is { } message && seen.Contains((r.UserId, message)));
+        var seen = await SeenMentions.AmongAsync(db, rows.Where(r => r.EventType == "chat.mention").Select(r => (r.UserId, r.TargetUrl)).ToList(), ct);
+        rows.RemoveAll(r => seen.Contains((r.UserId, r.TargetUrl)));
         if (rows.Count == 0) return 0;
 
         // Something must have been waiting when the slot began. Otherwise one mail held back at 08:05 would pop up as a summary
@@ -87,19 +87,6 @@ public sealed class NotificationDigestWorker(IServiceScopeFactory scopes, INotif
         }
         if (sent > 0) push.Notify();
         return sent;
-    }
-
-    /// Reading the chat does not mark the mention's own line as read (that is for the list), but it is no news any more. Read: the
-    /// same as in ChatMentionNeeds, in its thread or by the room's read position.
-    private static async Task<HashSet<(Guid User, Guid Message)>> SeenMentionsAsync(IPopDbContext db, List<(Guid User, string? Url)> mentions, CancellationToken ct)
-    {
-        var messages = mentions.Select(m => PushDispatcher.JumpOf(m.Url)).OfType<Guid>().Distinct().ToList();
-        if (messages.Count == 0) return [];
-        var people = mentions.Select(m => m.User).Distinct().ToList();
-        return (await db.ChatMentions.AsNoTracking()
-            .Where(m => messages.Contains(m.MessageId) && people.Contains(m.UserId) && (m.ReadAt != null
-                || db.ChatRoomUserSettings.Any(s => s.UserId == m.UserId && s.RoomId == m.Message.RoomId && s.LastReadMessageAt >= m.Message.CreatedAt)))
-            .Select(m => new { m.UserId, m.MessageId }).ToListAsync(ct)).Select(m => (m.UserId, m.MessageId)).ToHashSet();
     }
 
     /// Takes the slot for this person and queues the push in one transaction, so it goes out once and is not lost.

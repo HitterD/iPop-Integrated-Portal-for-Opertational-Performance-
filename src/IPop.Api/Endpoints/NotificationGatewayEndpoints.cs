@@ -636,7 +636,7 @@ public static partial class NotificationGatewayEndpoints
         string? Sound = null, string? QuietReason = null, bool HideContent = false,
         // "dm" or "group" for a row that leads to a chat room: the kind of chat, also once the text is gone.
         string? RoomType = null,
-        // "quiet_hours" or "busy": only the push was held back. In the 08:00/13:00 summary, but no reason not to pop up.
+        // "quiet_hours" or "busy": only the push was held back. In the 08:00/13:00 summary, but no reason not to pop up. Null for a mention read in the chat.
         string? PushHeld = null);
 
     public record SnoozeNotificationRequest(DateTime? Until = null, double? Hours = null);
