@@ -36,7 +36,7 @@ namespace IPop.Tests;
 
 /// Inviting people really puts them on the meeting, rings them when it is running, and being invited is enough to walk in
 /// (owner decisions 5, 6, 7 and 16 of 2026-12-29), through the real endpoints.
-public sealed class MeetingInviteRingTests
+public sealed partial class MeetingInviteRingTests
 {
     // ── who gets in without a passcode (every way in) ────────────────────────────
 
@@ -345,7 +345,7 @@ public sealed class MeetingInviteRingTests
 
     // ── host ────────────────────────────────────────────────────────────────────
 
-    private sealed class Host(WebApplication app, HttpClient client, TestDb t, FakeRoomAdmin liveKit, RecordingHub hub, HashSet<Guid> noCalls) : IAsyncDisposable
+    private sealed partial class Host(WebApplication app, HttpClient client, TestDb t, FakeRoomAdmin liveKit, RecordingHub hub, HashSet<Guid> noCalls) : IAsyncDisposable
     {
         public TestDb T { get; } = t;
         public RecordingHub Hub { get; } = hub;
@@ -379,9 +379,9 @@ public sealed class MeetingInviteRingTests
             s.AddSingleton<PushQueue>();
             s.AddSingleton<IPermissionEvaluator>(new Permissions(noCalls));
             s.AddSingleton<IHubContext<CallHub>>(hub);
-            s.AddSingleton(NullService.Of<IRealtime>());
+            s.AddSingleton<IRealtime>(new RecordingRealtime());
             s.AddSingleton(NullService.Of<IMeetingRecordingService>());
-            s.AddSingleton(NullService.Of<INotificationNeeds>());
+            s.AddScoped<INotificationNeeds>(sp => new NotificationNeeds(sp.GetRequiredService<IPopDbContext>(), NullLogger<NotificationNeeds>.Instance, sp.GetRequiredService<IRealtime>()));
             s.AddScoped<INotificationGatewayService>(sp => new NotificationGatewayService(sp.GetRequiredService<IPopDbContext>(), new Hasher(),
                 NullLogger<NotificationGatewayService>.Instance, new Quiet(), new PushQueue()));
             s.AddRateLimiter(MeetingInviteEndpoints.AddRateLimit);

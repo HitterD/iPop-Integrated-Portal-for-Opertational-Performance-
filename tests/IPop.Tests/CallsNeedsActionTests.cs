@@ -115,6 +115,38 @@ public sealed class CallsNeedsActionTests
         Assert.Empty(h.Open(h.Andi));
     }
 
+    /// The Notifier closes the invitation's popup only when the row is not unread any more.
+    [Theory]
+    [InlineData("calls")]
+    [InlineData("calendar")]
+    [InlineData("series")]
+    [InlineData("following")]
+    public async Task Cancelling_reads_the_invitations_but_not_the_cancellation_or_another_meeting(string from)
+    {
+        await using var h = await Host.StartAsync();
+        h.T.Db.CalendarDelegates.Add(new CalendarDelegate { Id = Guid.NewGuid(), OwnerId = h.Andi.Id, DelegateId = h.Budi.Id, Level = DelegateLevel.Full, CreatedAt = DateTime.UtcNow, UpdatedAt = DateTime.UtcNow });
+        h.T.Db.SaveChanges();
+        var ev = await h.PostAsync("/api/calendar/events", h.Org, Event("Evaluation", from is "series" or "following" ? "D;C:3" : null, h.Andi));
+        await h.PostAsync("/api/meetings", h.Org, Meeting("Other", null, h.Andi));
+        List<string> Unread(User u, string word)
+        {
+            using var db = h.T.Verify();
+            return [.. db.NotificationDeliveries.Where(d => d.UserId == u.Id && d.Request.Title.Contains(word)).Where(NotificationViews.Unread).Select(d => d.Request.EventType)];
+        }
+        Assert.Equal(["meeting.invited"], Unread(h.Andi, "Evaluation"));
+        Assert.Equal(["meeting.invited"], Unread(h.Budi, "Evaluation"));   // forwarded to the assistant
+
+        var id = ev.GetProperty("id").GetGuid();
+        if (from == "calls") await h.PostAsync($"/api/meetings/{ev.GetProperty("meetingId").GetGuid()}/cancel", h.Org, new { });
+        else await h.SendAsync(HttpMethod.Delete, $"/api/calendar/events/{id}" + (from == "series" ? "?scope=all" : from == "following" ? "?scope=following" : ""), h.Org);
+
+        Assert.Equal(["meeting.cancelled"], Unread(h.Andi, "Evaluation"));
+        Assert.Empty(Unread(h.Budi, "Evaluation"));
+        Assert.Equal(["meeting.invited"], Unread(h.Andi, "Other"));
+        using var after = h.T.Verify();
+        Assert.Contains(after.PushJobs, j => j.Kind == "close");   // tells every device, and takes toasts away
+    }
+
     [Fact]
     public async Task Deleting_part_of_a_series_closes_only_the_invitations_of_the_cancelled_dates()
     {

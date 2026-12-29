@@ -169,6 +169,18 @@ public class GroupCallNativeTests
         Assert.Empty(Invocations(ctx, "ipopNative.callEnded"));
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task The_server_hears_that_I_am_in_the_meeting_only_when_the_media_connected(bool connected)
+    {
+        var posts = new List<string>();
+        using var ctx = Context(out var calls, posts: posts);
+        ctx.JSInterop.Setup<bool>("ipopGroupCall.join", _ => true).SetResult(connected);
+        await calls.JoinMeetingAsync("weekly-ict");
+        Assert.Equal(connected, posts.Contains($"/api/meeting-rooms/meetings/{MeetingId}/entered"));
+    }
+
     [Fact]
     public async Task Meeting_closed_by_the_server_ends_call_mode_once()
     {
@@ -206,11 +218,11 @@ public class GroupCallNativeTests
         await (Task)m.Invoke(calls, args)!;
     }
 
-    private static BunitContext Context(out CallState calls, bool joinOk = true)
+    private static BunitContext Context(out CallState calls, bool joinOk = true, List<string>? posts = null)
     {
         var ctx = new BunitContext();
         ctx.JSInterop.Mode = JSRuntimeMode.Loose;
-        var http = new HttpClient(new Api(joinOk), disposeHandler: true) { BaseAddress = new Uri("http://localhost/") };
+        var http = new HttpClient(new Api(joinOk, posts), disposeHandler: true) { BaseAddress = new Uri("http://localhost/") };
         var js = ctx.JSInterop.JSRuntime;
         calls = new CallState(new AuthState(http, js), http, js);
         return ctx;
@@ -218,11 +230,12 @@ public class GroupCallNativeTests
 
     /// POST /api/calls/group/{chat} and /api/calls/{id}/join answer the room with LiveKit media (join 404s when
     /// refused); heartbeat / GET keep it live; signal answers it ended; /api/meetings/join/weekly-ict = a meeting.
-    private sealed class Api(bool joinOk) : HttpMessageHandler
+    private sealed class Api(bool joinOk, List<string>? posts) : HttpMessageHandler
     {
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
         {
             var path = request.RequestUri!.AbsolutePath;
+            if (request.Method == HttpMethod.Post) posts?.Add(path);
             object? body = null;
             if (request.Method == HttpMethod.Post && path == $"/api/calls/group/{ChatId}") body = Room();
             else if (request.Method == HttpMethod.Post && path == $"/api/calls/{CallId}/join" && joinOk) body = Room();

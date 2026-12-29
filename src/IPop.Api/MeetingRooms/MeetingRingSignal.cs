@@ -49,14 +49,32 @@ public sealed class MeetingRingSignal(IPopDbContext db, MeetingRings rings, IHub
         }
     }
 
+    /// The person answered outside the ring card (Notifications, Calls, Calendar, mail, the Notifier): nobody rings on for it.
+    public static Task RepliedAsync(HttpContext http, Guid userId, Guid meetingId, bool declined, CancellationToken ct) =>
+        Of(http) is { } signal ? signal.SettleAsync(userId, meetingId, declined ? MeetingRingEvents.Declined : MeetingRingEvents.Replied, ct) : Task.CompletedTask;
+
+    /// The person's browser is connected to the meeting: who had not answered yet has now said yes (any other answer stays),
+    /// and the invitation is dealt with on every device. A join that never connected does not come here.
+    public async Task EnteredAsync(Guid userId, Guid meetingId, CancellationToken ct)
+    {
+        var now = DateTime.UtcNow;
+        var accepted = await db.MeetingAttendees.Where(a => a.MeetingId == meetingId && a.UserId == userId && a.RsvpStatus == "pending")
+            .ExecuteUpdateAsync(s => s.SetProperty(a => a.RsvpStatus, "accept").SetProperty(a => a.RespondedAt, now).SetProperty(a => a.RespondedById, (Guid?)null), ct);
+        await MeetingNeeds.SettledAsync(db, needs, realtime, meetingId, userId, log);
+        push.Notify();
+        if (accepted > 0) await MeetingEndpoints.NotifyMeetingChangedAsync(db, realtime, meetingId, [userId], ct);
+    }
+
+    private Task InAsync(Guid userId, Guid meetingId, CancellationToken ct) => SettleAsync(userId, meetingId, MeetingRingEvents.Joined, ct);
+
     /// Also without an open ring: the banner of a ring they missed closes on every device.
-    private async Task InAsync(Guid userId, Guid meetingId, CancellationToken ct)
+    private async Task SettleAsync(Guid userId, Guid meetingId, string reason, CancellationToken ct)
     {
         try
         {
-            var ended = await rings.EndAsync(userId, meetingId, MeetingRingEvents.Joined, ct);
+            var ended = await rings.EndAsync(userId, meetingId, reason, ct);
             await TellAsync(ended, ct);
-            if (ended.Count == 0) await hub.Clients.Group($"user:{userId}").SendAsync(MeetingRingEvents.Ended, new MeetingRingEndedDto(Guid.Empty, meetingId, MeetingRingEvents.Joined), ct);
+            if (ended.Count == 0) await hub.Clients.Group($"user:{userId}").SendAsync(MeetingRingEvents.Ended, new MeetingRingEndedDto(Guid.Empty, meetingId, reason), ct);
         }
         catch (Exception e) when (!ct.IsCancellationRequested) { log.LogWarning(e, "Meeting {Meeting}: closing a ring failed", meetingId); }
     }
@@ -85,9 +103,10 @@ public sealed class MeetingRingSignal(IPopDbContext db, MeetingRings rings, IHub
     public async Task DeclineMeetingAsync(Guid userId, Guid meetingId, CancellationToken ct)
     {
         var answered = await MeetingEndpoints.ApplyRsvpAsync(db, meetingId, userId, "decline", null, ct);
-        await EndAsync(userId, meetingId, MeetingRingEvents.Declined, ct);
+        await SettleAsync(userId, meetingId, MeetingRingEvents.Declined, ct);
         if (answered != MeetingEndpoints.RsvpResult.Applied) return;   // taken off the meeting meanwhile
-        await MeetingNeeds.AnsweredAsync(db, needs, meetingId, userId, log);
+        await MeetingNeeds.SettledAsync(db, needs, realtime, meetingId, userId, log);
+        push.Notify();
         await MeetingEndpoints.NotifyMeetingChangedAsync(db, realtime, meetingId, [userId], ct);
     }
 

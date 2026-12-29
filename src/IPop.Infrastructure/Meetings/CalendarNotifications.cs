@@ -1,3 +1,4 @@
+using IPop.Application.Notifications;
 using IPop.Core.Entities;
 using IPop.Infrastructure.Notifications;
 using IPop.Infrastructure.Persistence;
@@ -85,10 +86,16 @@ public static class CalendarNotifications
     // ---------------------------------------------------------------- the event is gone
 
     /// A meeting was cancelled or deleted. Call before its calendar rows are gone. The cancellation notice itself stays readable.
+    /// Its invitations, also those forwarded to assistants, are read: the Notifier closes a popup only when its row is not unread.
     public static async Task StageMeetingDeletedAsync(IPopDbContext db, Guid meetingId, IReadOnlyCollection<Guid> people, CancellationToken ct)
     {
-        await StageDeletedAsync(db, await CopiesAsync(db, people, await LinksAsync(db, meetingId, ct), await ReminderKeysAsync(db, meetingId, people, ct), ct), ct);
+        var copies = await CopiesAsync(db, people, await LinksAsync(db, meetingId, ct), await ReminderKeysAsync(db, meetingId, people, ct), ct);
+        await StageDeletedAsync(db, copies, ct);   // loads the requests too
         await NotificationCleanup.StageMessageDeletedAsync(db, ClientSlug, $"{ForwardPrefix}{meetingId:N}", ct);
+        var now = DateTime.UtcNow;
+        foreach (var d in copies.Where(d => d.Request.EventType == MeetingNeeds.InvitedEvent).Concat(await KeyedAsync(db, $"{ForwardPrefix}{meetingId:N}", ct))
+            .Where(d => d.Status is not (NotificationStatus.Read or NotificationStatus.Acknowledged)))
+            (d.Status, d.ReadAt, d.UpdatedAt) = (NotificationStatus.Read, d.ReadAt ?? now, now);
         await MeetingRooms.MeetingRings.StageEndedAsync(db, [meetingId], null, IPop.Application.MeetingRooms.MeetingRingEvents.Cancelled, ct);
     }
 

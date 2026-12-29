@@ -1,14 +1,14 @@
 namespace IPop.Application.Notifications;
 
 /// One ring of a meeting that is going on: one person, 30 seconds (Calls & Meetings owns the rows).
-/// <paramref name="EndReason"/>: joined | declined | cancelled | removed. A missed ring need not be written down: it is over once
+/// <paramref name="EndReason"/>: joined | declined | replied | cancelled | removed. A missed ring need not be written down: it is over once
 /// <paramref name="ExpiresAt"/> has passed, with no end and no reason ("expired" means the same).
 public sealed record MeetingRing(Guid Id, Guid MeetingId, Guid UserId, string MeetingTitle, string RoomName, string FromName,
     DateTime StartedAt, DateTime ExpiresAt, DateTime? EndedAt = null, string? EndReason = null)
 {
     public bool IsLive(DateTime now) => EndedAt is null && ExpiresAt > now;
     /// Over because the person or the meeting settled it, so no invitation toast has to follow. Missed: it follows.
-    public bool IsSettled => EndReason is "joined" or "declined" or "cancelled" or "removed";
+    public bool IsSettled => EndReason is "joined" or "declined" or "replied" or "cancelled" or "removed";
 }
 
 /// Read side for the push worker, implemented by Calls & Meetings. Always the saved state, never a cache.

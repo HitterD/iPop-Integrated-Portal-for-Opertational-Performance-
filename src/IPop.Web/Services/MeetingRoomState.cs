@@ -136,6 +136,7 @@ public sealed partial class MeetingRoomState : IAsyncDisposable
                 return ("connect_failed", []);
             }
             _ = RememberVisitAsync(dto);
+            if (MeetingOf(dto) is { } meeting) _ = calls.TellMeetingEnteredAsync(meeting);
             _ = LoadTitleAsync(dto.Key);
             _ = LoadChatAsync();
             _ = RefreshCamerasAsync();

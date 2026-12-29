@@ -63,6 +63,14 @@ public static class MeetingInviteEndpoints
             else return Results.BadRequest();
             return Results.NoContent();
         });
+
+        // The browser is connected to the meeting (room or voice): the invitation is dealt with. Only ever the caller's own.
+        g.MapPost("/meetings/{id:guid}/entered", async (Guid id, HttpContext http, IPopDbContext db, MeetingRingSignal signal, CancellationToken ct) =>
+        {
+            if (await MeetingRoomEndpoints.UserIdAsync(http, db, ct) is not { } me) return Results.Unauthorized();
+            await signal.EnteredAsync(me, id, ct);
+            return Results.NoContent();
+        });
         return g;
     }
 

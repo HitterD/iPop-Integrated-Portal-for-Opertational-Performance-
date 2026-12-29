@@ -31,5 +31,7 @@ public static class MeetingRingEvents
 {
     public const string Ring = "meetingRing", Ended = "meetingRingEnded", Answered = "meetingRingAnswered";
     public const string Joined = "joined", Declined = "declined", Cancelled = "cancelled", Removed = "removed";
+    /// Said yes or maybe without going in (Notifications, Calendar, mail…).
+    public const string Replied = "replied";
     public static readonly TimeSpan Lasts = TimeSpan.FromSeconds(30);
 }
