@@ -84,6 +84,8 @@ public sealed class RingFeed(IPopClient api) : IAsyncDisposable
         next.On<JsonElement>("callStateChanged", room => { if (api.UserId is { } me && MeetingRing.IsMyCall(room, me)) CallStarted?.Invoke(); });
         // Also sent to this user's connections; nothing to do with them here ("Answered" is for the inviter's web tab).
         next.On<JsonElement>("meetingRingAnswered", _ => { });
+        // For the web tab on this PC ("sounding" reports come back to all of the person's connections).
+        next.On<JsonElement>("meetingRingSounding", _ => { });
         next.On<JsonElement>("webrtcSignalReceived", _ => { });
         next.On("callEnded", () => { });
         next.Reconnected += _ => RefreshAsync();
