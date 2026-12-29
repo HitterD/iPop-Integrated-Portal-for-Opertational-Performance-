@@ -306,6 +306,10 @@ public sealed partial class ChatService : IChatService
         return null;
     }
 
+    /// Always the third argument of ILike with EscapeLikePattern: without it EF sends ESCAPE '', the \ is then ordinary text and
+    /// a search for %, _ or \ is wrong.
+    private const string LikeEscape = @"\";
+
     private static string EscapeLikePattern(string query)
         => $"%{query.Trim().Replace(@"\", @"\\").Replace("%", @"\%").Replace("_", @"\_")}%";
 }

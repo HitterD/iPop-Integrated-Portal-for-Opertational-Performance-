@@ -43,12 +43,7 @@ public static class ChatUserEndpoints
             if (string.IsNullOrWhiteSpace(q) || q.Trim().Length < 2)
                 return Results.Json(new { code = "search_query_too_short", message = "Search query must be at least 2 characters." }, statusCode: 422);
 
-            var term = q.Trim();
-            var pat = $"%{EscapeLike(term)}%";
-
-            var users = await db.Users.AsNoTracking()
-                .Where(u => u.IsActive &&
-                    (EF.Functions.ILike(u.Name, pat) || EF.Functions.ILike(u.Email, pat)))
+            var users = await MatchNameOrEmail(db.Users.AsNoTracking().Where(u => u.IsActive), q)
                 .OrderBy(u => u.Name)
                 .Take(20)
                 .Select(u => new { u.Id, u.Nik, u.Name, u.Email, u.PhotoPath })
@@ -70,10 +65,7 @@ public static class ChatUserEndpoints
                 .Where(u => u.IsActive && u.Id != userId.Value);
 
             if (!string.IsNullOrWhiteSpace(q))
-            {
-                var pat = $"%{EscapeLike(q.Trim())}%";
-                query = query.Where(u => EF.Functions.ILike(u.Name, pat) || EF.Functions.ILike(u.Email, pat));
-            }
+                query = MatchNameOrEmail(query, q);
 
             var now = DateTime.UtcNow;
             var rows = await query
@@ -128,6 +120,13 @@ public static class ChatUserEndpoints
             var status = IPop.Core.Presence.PresenceStatus.ComputeStatusWithLeave(u.PresenceLastSeenAt, u.PresenceManualStatus, DateTime.UtcNow, u.PresenceIsIdle, onLeave);
             return Results.Ok(ShapeProfile(u, manager, status, ChatEndpoints.CanSeePositions(http), backOn));
         });
+    }
+
+    /// The escape character must be named: without it EF sends ESCAPE '' and the \ from EscapeLike is ordinary text.
+    internal static IQueryable<Core.Entities.User> MatchNameOrEmail(IQueryable<Core.Entities.User> users, string q)
+    {
+        var pat = $"%{EscapeLike(q.Trim())}%";
+        return users.Where(u => EF.Functions.ILike(u.Name, pat, @"\") || EF.Functions.ILike(u.Email, pat, @"\"));
     }
 
     private static string EscapeLike(string query) =>
