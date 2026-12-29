@@ -462,11 +462,11 @@ public sealed partial class ChatService
             .Concat(HiddenRoomIds(userId));
 
         var roomsByName = db.ChatRooms
-            .Where(r => memberRoomIds.Contains(r.Id) && r.IsActive && !archivedIds.Contains(r.Id) && r.Name != null && EF.Functions.ILike(r.Name, pattern));
+            .Where(r => memberRoomIds.Contains(r.Id) && r.IsActive && !archivedIds.Contains(r.Id) && r.Name != null && EF.Functions.ILike(r.Name, pattern, LikeEscape));
 
         var roomsByMember = db.ChatRooms
             .Where(r => memberRoomIds.Contains(r.Id) && r.IsActive && !archivedIds.Contains(r.Id) &&
-                r.Members.Any(m => m.LeftAt == null && EF.Functions.ILike(m.User.Name, pattern)));
+                r.Members.Any(m => m.LeftAt == null && EF.Functions.ILike(m.User.Name, pattern, LikeEscape)));
 
         var combinedQuery = roomsByName.Union(roomsByMember);
         var totalCount = await combinedQuery.CountAsync(ct);
@@ -557,7 +557,7 @@ public sealed partial class ChatService
         var messagesQuery = db.ChatMessages
             .AsNoTracking()
             .Where(m => m.RoomId == roomId && m.ThreadParentId == null && !m.IsDeleted
-                && EF.Functions.ILike(m.Content, pattern)
+                && EF.Functions.ILike(m.Content, pattern, LikeEscape)
                 && !m.Content.Contains(ChatSearchPrivacy.VoteListMarker));   // a poll's voter list (old rows hold NIKs) is never searchable
         messagesQuery = ExcludeCleared(messagesQuery, userId);
 
@@ -586,7 +586,7 @@ public sealed partial class ChatService
         var messagesQuery = db.ChatMessages
             .AsNoTracking()
             .Where(m => m.ThreadParentId == null && !m.IsDeleted
-                && EF.Functions.ILike(m.Content, pattern)
+                && EF.Functions.ILike(m.Content, pattern, LikeEscape)
                 && !m.Content.Contains(ChatSearchPrivacy.VoteListMarker)   // a poll's voter list (old rows hold NIKs) is never searchable
                 && db.ChatRoomMembers.Any(mm => mm.RoomId == m.RoomId && mm.UserId == userId && mm.LeftAt == null));
 

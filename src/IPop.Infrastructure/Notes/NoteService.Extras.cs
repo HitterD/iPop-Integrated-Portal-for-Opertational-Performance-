@@ -41,6 +41,7 @@ public sealed partial class NoteService
         {
             Id = Guid.NewGuid(), PageId = pageId, State = page.YState, Title = page.Title, Name = clean, NamedById = userId,
             Contributors = page.PendingContributors ?? userId.ToString(), CreatedAt = DateTime.UtcNow,
+            Origin = NoteVersionOrigins.Auto,   // the name is what protects it; without the name it is an ordinary version
         };
         db.NoteVersions.Add(v);
         if (!await db.NoteUpdates.AsNoTracking().AnyAsync(u => u.PageId == pageId, ct))

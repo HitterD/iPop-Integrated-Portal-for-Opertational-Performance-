@@ -39,6 +39,27 @@ public static class CalendarNotifications
         StageRemove(db, rows);
     }
 
+    /// The same for one person and many meetings at once (they left a chat group with a long series): their notifications are read once.
+    public static async Task StageRemovedAsync(IPopDbContext db, IReadOnlyCollection<Guid> meetings, Guid person, CancellationToken ct)
+    {
+        if (meetings.Count == 0) return;
+        var links = (await db.CalendarEvents.AsNoTracking().Where(e => e.MeetingId != null && meetings.Contains(e.MeetingId.Value)).Select(e => e.Id).ToListAsync(ct))
+            .Select(id => $"/calendar?event={id}").Concat(meetings.Select(id => $"/calls?tab=scheduled&meeting={id}")).ToHashSet();
+        var keys = (await db.MeetingReminders.AsNoTracking().Where(r => r.UserId == person && meetings.Contains(r.MeetingId)).Select(r => r.Id).ToListAsync(ct))
+            .Select(id => $"{ClientSlug}-reminder-{id:N}").ToHashSet();
+        var mine = await db.NotificationDeliveries.Include(d => d.Request)
+            .Where(d => d.UserId == person && d.Request.Client.ClientId == ClientSlug && d.Request.EventType != CancelledType).ToListAsync(ct);
+        // A link with more query ("&date=") names the same event: every id has the same length.
+        var rows = mine.Where(d => keys.Contains(d.Request.IdempotencyKey)
+            || (d.Request.TargetUrl is { } url && (links.Contains(url) || links.Any(l => url.StartsWith(l + "&", StringComparison.Ordinal))))).ToList();
+        var (prefix, owner) = ($"{ClientSlug}-{ForwardPrefix}", $"-{person:N}-");
+        var forwards = meetings.Select(id => $"{prefix}{id:N}{owner}").ToList();
+        rows.AddRange((await db.NotificationDeliveries.Include(d => d.Request)
+            .Where(d => d.Request.Client.ClientId == ClientSlug && d.Request.IdempotencyKey.StartsWith(prefix) && d.Request.IdempotencyKey.Contains(owner)).ToListAsync(ct))
+            .Where(d => forwards.Any(f => d.Request.IdempotencyKey.StartsWith(f, StringComparison.Ordinal))));
+        StageRemove(db, rows);
+    }
+
     /// <paramref name="delegateId"/> may no longer act for <paramref name="ownerId"/>: the invitations forwarded to them go.
     /// <paramref name="sharingEnded"/>: nothing is shared with them any more, so the notices that it was go too.
     public static async Task StageDelegateLostAsync(IPopDbContext db, Guid ownerId, Guid delegateId, bool sharingEnded, CancellationToken ct)

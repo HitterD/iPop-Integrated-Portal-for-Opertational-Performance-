@@ -563,22 +563,35 @@ export async function mount(el, opts) {
 
   // ── Snapshots (fold the update tail into the stored state) ──────────────
   let snapping = false;
+  let keepNext = false; // the next snapshot is the page right before or after a restore: the server always keeps it as a version
   const scheduleSnapshot = debounce(() => snapshot(), SNAPSHOT_IDLE_MS);
   async function snapshot() {
-    if (!canEdit || snapping || !unmerged.size || destroyed || refused) return;
+    if (!canEdit || snapping || (!unmerged.size && !keepNext) || destroyed || refused) return;
     snapping = true;
+    const kept = keepNext;
     const ids = [...unmerged];
     const { done, total } = countTodos(editor.state.doc);
     try {
       const r = await api(`/api/notes/${pageId}/snapshot`, { method: 'POST', json: {
         state: b64(Y.encodeStateAsUpdate(ydoc)), baseVersion: version, mergedUpdateIds: ids,
-        plainText: editor.getText({ blockSeparator: '\n' }), todoDone: done, todoTotal: total, todoDue: todoDueItems(editor.state.doc), todoTasks: todoTaskItems(editor.state.doc), linksTo: pageLinkIds(editor.state.doc),
+        plainText: editor.getText({ blockSeparator: '\n' }), todoDone: done, todoTotal: total, todoDue: todoDueItems(editor.state.doc), todoTasks: todoTaskItems(editor.state.doc), linksTo: pageLinkIds(editor.state.doc), restore: kept,
       } });
-      if (r.ok) { version = (await r.json()).version; ids.forEach(i => unmerged.delete(i)); }
+      if (r.ok) { if (kept) keepNext = false; version = (await r.json()).version; ids.forEach(i => unmerged.delete(i)); }
       else if (r.status === 403 || r.status === 404) stopEditing(r.status === 404 ? 'not_found' : 'forbidden');
       else if (r.status === 409) await refetch(); // someone else compacted first; take theirs and retry later
     } catch { /* retried on the next edit */ }
     snapping = false;
+  }
+  // Stores the page as it is now as a version that is never cleaned up. False when the server did not confirm it in time.
+  async function snapshotKept() {
+    keepNext = true;
+    scheduleSnapshot.cancel();
+    for (let i = 1; keepNext && !refused && !destroyed; i++) {
+      await snapshot(); // may have to wait for a save that is already running, or for someone else's (409)
+      if (!keepNext || i === 8 || hub.state !== signalR.HubConnectionState.Connected) break;
+      await new Promise(r => setTimeout(r, i * 250));
+    }
+    return !keepNext;
   }
 
   // ── Make task(s) from stickies ─────────────────────────────────────────
@@ -1223,8 +1236,12 @@ export async function mount(el, opts) {
     currentState() { return b64(Y.encodeStateAsUpdate(ydoc)); },
     focus() { if (!closing) editor.commands.focus('start'); },
     scrollToBlock(id) { if (!closing && id) seekBlock(String(id)); },
-    restore(state) {
+    async restore(state) {
       if (closing || !canEdit) return;
+      // "The current version stays in the history": without that copy the page is not replaced.
+      await flush();
+      if (!await snapshotKept()) { keepNext = false; scheduleSnapshot(); throw new Error('version not saved'); }
+      if (closing || refused) return;
       const tmp = new Y.Doc();
       Y.applyUpdate(tmp, unb64(state));
       ydoc.transact(() => {
@@ -1232,6 +1249,8 @@ export async function mount(el, opts) {
         restoreScenes(ydoc, tmp);
       });
       tmp.destroy();
+      await flush();
+      if (!await snapshotKept()) scheduleSnapshot(); // still marked: the next save that gets through keeps it
     },
     async flushNow() { await flush(); scheduleSnapshot.cancel(); await snapshot(); },
     async destroy() {

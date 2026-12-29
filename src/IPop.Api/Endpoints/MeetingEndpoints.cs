@@ -36,8 +36,10 @@ public static partial class MeetingEndpoints
                 case CreateResult.InvalidKind: return KindError(KindResult.InvalidKind);
                 case CreateResult.RoomRequired: return KindError(KindResult.RoomRequired);
             }
+            var gone = await GroupEventAccess.RecheckCreatedAsync(db, meetingId, ct);
+            invited = invited.Except(gone).ToList();
             await MeetingNeeds.InvitedByMailAsync(db, NeedsOf(http), meetingId!.Value, invited, NotifyLog(http));
-            await NotifyMeetingChangedAsync(db, realtime, meetingId!.Value, [], ct);
+            await NotifyMeetingChangedAsync(db, realtime, meetingId!.Value, gone, ct);
             var dto = await LoadMeetingDto(meetingId!.Value, userId.Value, db, ct);
             // A mail invitation (SourceMailId) already notified its recipients through mail.new; a hall room still sends the
             // invite so the room password reaches them.
@@ -143,7 +145,7 @@ public static partial class MeetingEndpoints
                     {
                         Id = Guid.NewGuid(), MeetingId = meeting.Id, UserId = uid, Required = true,
                         RsvpStatus = uid == userId.Value ? "accept" : "pending",
-                        RespondedAt = uid == userId.Value ? DateTime.UtcNow : null,
+                        RespondedAt = uid == userId.Value ? DateTime.UtcNow : null, FromGroup = uid != userId.Value,
                     });
                 }
                 // Pengingat per peserta (30 menit sebelum) — diproses MeetingReminderWorker.
@@ -165,7 +167,7 @@ public static partial class MeetingEndpoints
             };
             db.CalendarEvents.Add(ev);
             await db.SaveChangesAsync(ct);
-            if (meetingId is { } mid) await NotifyMeetingChangedAsync(db, realtime, mid, [], ct);
+            if (meetingId is { } mid) await NotifyMeetingChangedAsync(db, realtime, mid, await GroupEventAccess.RecheckCreatedAsync(db, mid, ct), ct);
             else await NotifyCalendarChangedAsync(db, realtime, [userId.Value], ct);
             return Results.Ok(new CalendarEventDto(ev.Id, ev.Title, ev.StartAt, ev.EndAt, ev.Type, ev.MeetingId, ev.RoomId));
         });
@@ -509,11 +511,13 @@ public static partial class MeetingEndpoints
         if (req.RoomId is { } attendeeRoomId)
             attendeeIds.AddRange(await db.ChatRoomMembers.AsNoTracking()
                 .Where(m => m.RoomId == attendeeRoomId && m.LeftAt == null).Select(m => m.UserId).ToListAsync(ct));
+        var fromGroup = attendeeIds.Count;
         if (req.AttendeeIds is { Count: > 0 })
             attendeeIds.AddRange(await db.Users.Where(u => req.AttendeeIds.Contains(u.Id) && u.IsActive).Select(u => u.Id).ToListAsync(ct));
         if (req.AttendeeNiks is { Count: > 0 })   // keys: NIK (old callers) or user id
             attendeeIds.AddRange(await CalendarPersonKey.IdsAsync(db, req.AttendeeNiks, activeOnly: true, ct));
         attendeeIds.Add(userId);
+        var direct = attendeeIds.Skip(fromGroup).ToHashSet();
         attendeeIds = attendeeIds.Distinct().ToList();
         foreach (var uid in attendeeIds)
         {
@@ -522,7 +526,7 @@ public static partial class MeetingEndpoints
                 Id = Guid.NewGuid(), MeetingId = meeting.Id, UserId = uid,
                 Required = uid == userId || (req.RequiredIds?.Contains(uid) ?? true),
                 RsvpStatus = uid == userId ? "accept" : "pending",
-                RespondedAt = uid == userId ? DateTime.UtcNow : null,
+                RespondedAt = uid == userId ? DateTime.UtcNow : null, FromGroup = !direct.Contains(uid),
             });
         }
 
@@ -620,8 +624,6 @@ public static partial class MeetingEndpoints
         return (RoomPasswordResult.Applied, next);
     }
 
-    public record RoomPasswordDto(string Password);
-
     public enum UpdateResult { Applied, NotFound, Forbidden, InvalidTitle, InvalidRange, Cancelled, RoomBooked, InvalidKind, RoomRequired, InvalidRoomRange }
 
     /// Organizer-only edit: fields, attendee list (by NIK; organizer always stays), calendar
@@ -677,11 +679,12 @@ public static partial class MeetingEndpoints
         m.Agenda = string.IsNullOrWhiteSpace(req.Agenda) ? null : req.Agenda.Trim();
         if (req.ReminderMinutes is not null) m.ReminderMinutes = req.ReminderMinutes > 0 ? req.ReminderMinutes : null;
 
+        var left = await GroupEventAccess.StageMovedAsync(db, m, ct);
         var added = new List<Guid>();
         var attendeeIds = m.Attendees.Select(a => a.UserId).ToHashSet();
         if (req.AttendeeNiks is not null)
         {
-            var wanted = await CalendarPersonKey.IdsAsync(db, req.AttendeeNiks, activeOnly: false, ct);   // NIK or user id
+            var wanted = (await CalendarPersonKey.IdsAsync(db, req.AttendeeNiks, activeOnly: false, ct)).Except(left).ToList();   // NIK or user id
             wanted.Add(userId);
             attendeeIds = wanted.ToHashSet();
             var removed = m.Attendees.Where(a => !attendeeIds.Contains(a.UserId)).ToList();
@@ -692,7 +695,7 @@ public static partial class MeetingEndpoints
             }
             foreach (var uid in wanted.Distinct().Where(uid => m.Attendees.All(a => a.UserId != uid)).ToList())
             {
-                var att = new MeetingAttendee { Id = Guid.NewGuid(), MeetingId = m.Id, UserId = uid, Required = true, RsvpStatus = "pending" };
+                var att = new MeetingAttendee { Id = Guid.NewGuid(), MeetingId = m.Id, UserId = uid, Required = true, RsvpStatus = "pending", FromGroup = false };
                 db.MeetingAttendees.Add(att);
                 m.Attendees.Add(att);
                 added.Add(uid);
