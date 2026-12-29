@@ -2355,6 +2355,68 @@ namespace IPop.Infrastructure.Persistence.Migrations
                     b.ToTable("ImportantOnlyOverrides");
                 });
 
+            modelBuilder.Entity("IPop.Core.Entities.KeptEdit", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTime?>("ClosedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("DocKey")
+                        .IsRequired()
+                        .HasMaxLength(128)
+                        .HasColumnType("character varying(128)");
+
+                    b.Property<DateTime?>("OpenedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("Path")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<string>("Reason")
+                        .IsRequired()
+                        .HasMaxLength(24)
+                        .HasColumnType("character varying(24)");
+
+                    b.Property<DateTime>("RefusedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("Server")
+                        .IsRequired()
+                        .HasMaxLength(16)
+                        .HasColumnType("character varying(16)");
+
+                    b.Property<string>("State")
+                        .IsRequired()
+                        .HasMaxLength(16)
+                        .HasColumnType("character varying(16)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("DocKey")
+                        .IsUnique();
+
+                    b.ToTable("KeptEdits");
+                });
+
+            modelBuilder.Entity("IPop.Core.Entities.KeptEditAuthor", b =>
+                {
+                    b.Property<Guid>("KeptEditId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("UserId")
+                        .HasColumnType("uuid");
+
+                    b.HasKey("KeptEditId", "UserId");
+
+                    b.HasIndex("UserId");
+
+                    b.ToTable("KeptEditAuthor");
+                });
+
             modelBuilder.Entity("IPop.Core.Entities.Mail", b =>
                 {
                     b.Property<Guid>("Id")
@@ -8513,6 +8575,23 @@ namespace IPop.Infrastructure.Persistence.Migrations
                         .IsRequired();
                 });
 
+            modelBuilder.Entity("IPop.Core.Entities.KeptEditAuthor", b =>
+                {
+                    b.HasOne("IPop.Core.Entities.KeptEdit", null)
+                        .WithMany("Authors")
+                        .HasForeignKey("KeptEditId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.HasOne("IPop.Core.Entities.User", "User")
+                        .WithMany()
+                        .HasForeignKey("UserId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("User");
+                });
+
             modelBuilder.Entity("IPop.Core.Entities.Mail", b =>
                 {
                     b.HasOne("IPop.Core.Entities.Mail", "InReplyTo")
@@ -10445,6 +10524,11 @@ namespace IPop.Infrastructure.Persistence.Migrations
             modelBuilder.Entity("IPop.Core.Entities.DirGroup", b =>
                 {
                     b.Navigation("Members");
+                });
+
+            modelBuilder.Entity("IPop.Core.Entities.KeptEdit", b =>
+                {
+                    b.Navigation("Authors");
                 });
 
             modelBuilder.Entity("IPop.Core.Entities.Mail", b =>

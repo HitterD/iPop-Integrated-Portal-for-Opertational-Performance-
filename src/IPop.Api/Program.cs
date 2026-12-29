@@ -487,6 +487,7 @@ builder.Services.AddHostedService<IPop.Infrastructure.Notifications.Notification
 builder.Services.AddHostedService<NotificationFocusBackfill>();
 builder.Services.AddHostedService<IPop.Infrastructure.Files.FileOperationWorker>();
 builder.Services.AddHostedService<IPop.Infrastructure.Files.FileOperationRetentionWorker>();
+builder.Services.AddHostedService<KeptEditCleanupWorker>();
 // Files audit rows are queued by the endpoints and saved in batches, off the folder-open path (audit item 62, F-3).
 builder.Services.AddSingleton<IPop.Infrastructure.Files.FileAuditQueue>();
 builder.Services.AddSingleton<IPop.Api.Endpoints.BulkZipStore>();
@@ -661,6 +662,7 @@ app.MapApproval();
 app.MapFiles();
 app.MapFileAdmin();
 app.MapOnlyOffice();
+app.MapKeptEdits();
 app.MapChat();
 app.MapChatGroupSettings();
 // Group photos: random 128-bit file names, served without auth so <img> tags work.

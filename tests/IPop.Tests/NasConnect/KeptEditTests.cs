@@ -1,0 +1,372 @@
+using System.Net;
+using System.Net.Http.Json;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using IPop.Api.Endpoints;
+using IPop.Application.Realtime;
+using IPop.Core.Entities;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging.Abstractions;
+using Xunit;
+using static IPop.Tests.NasConnect.OnlyOfficeAccountTests;
+
+namespace IPop.Tests.NasConnect;
+
+/// The edits of an ONLYOFFICE save that did not reach the NAS: who hears about it, who may download the copy, and how
+/// long it stays. Real endpoints with a fake DSM and a fake Document Server on 127.0.0.1.
+public class KeptEditTests
+{
+    private const string Url = "/api/onlyoffice/kept-edits";
+
+    /// A document from /home whose last save is refused because the user moved to another account.
+    private static async Task<(Office O, JsonElement Doc, KeptEditDto Item)> RefusedAsync()
+    {
+        var o = await Office.StartAsync();
+        await o.S.SignIn("old");
+        var doc = await o.OpenAsync(HomeDoc);
+        await o.S.SignIn("new");
+        Assert.False(await o.SaveAsync(doc, 2, o.S.Me));
+        return (o, doc, Assert.Single(await ListAsync(o, o.S.Me)));
+    }
+
+    private static async Task<List<KeptEditDto>> ListAsync(Office o, Guid user)
+    {
+        o.Be(user);
+        return (await o.Http.GetFromJsonAsync<List<KeptEditDto>>(Url))!;
+    }
+
+    private static async Task<KeptEditDto> GetAsync(Office o, Guid id) => (await o.Http.GetFromJsonAsync<KeptEditDto>($"{Url}/{id}"))!;
+
+    private static async Task<(HttpStatusCode Status, string Code)> DownloadCodeAsync(Office o, Guid id)
+    {
+        var res = await o.Http.GetAsync($"{Url}/{id}/download");
+        return (res.StatusCode, (await res.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("code").GetString()!);
+    }
+
+    private static async Task ChangeAsync(Office o, Action<KeptEdit> change)
+    {
+        await using var db = o.S.H.Tdb.Verify();
+        change(await db.KeptEdits.SingleAsync());
+        await db.SaveChangesAsync();
+    }
+
+    private static Task<int> CleanAsync(Office o) =>
+        new KeptEditCleanupWorker(o.Services.GetRequiredService<IServiceScopeFactory>(), NullLogger<KeptEditCleanupWorker>.Instance).RunOnceAsync(default);
+
+    [Fact]
+    public async Task The_editor_downloads_the_copy_without_touching_the_nas()
+    {
+        var (o, _, item) = await RefusedAsync();
+        await using var __ = o;
+        Assert.Equal(("a.docx", "spj", "/home", "account_changed", "available", false),
+            (item.FileName, item.Server, item.Folder, item.Reason, item.State, item.SharedEdit));
+        Assert.Equal(TimeSpan.FromDays(30), item.ExpiresAt - item.RefusedAt);
+        var nasCalls = o.S.Calls.Count;
+
+        var res = await o.Http.GetAsync($"{Url}/{item.Id}/download");
+
+        Assert.Equal(HttpStatusCode.OK, res.StatusCode);
+        Assert.Equal(Edited, await res.Content.ReadAsStringAsync());
+        Assert.Equal("a.docx", res.Content.Headers.ContentDisposition?.FileName);
+        Assert.Contains("no-store", res.Headers.CacheControl?.ToString());
+        Assert.Equal(nasCalls, o.S.Calls.Count);
+    }
+
+    /// The key of the refused session is stored: the file on the NAS may have another date (so another key) by now.
+    [Fact]
+    public async Task The_copy_is_found_when_the_document_has_another_key()
+    {
+        var (o, doc, item) = await RefusedAsync();
+        await using var _ = o;
+        o.S.Reply = call => call == "List.getinfo"
+            ? """{"success":true,"data":{"files":[{"path":"/x","additional":{"size":8,"time":{"mtime":1765009999}}}]}}""" : null;
+        await o.S.SignIn("old");
+        Assert.NotEqual(Office.Key(doc), Office.Key(await o.OpenAsync(HomeDoc)));
+
+        Assert.Equal(HttpStatusCode.OK, (await o.Http.GetAsync($"{Url}/{item.Id}/download")).StatusCode);
+    }
+
+    [Fact]
+    public async Task Someone_else_gets_nothing()
+    {
+        var (o, _, item) = await RefusedAsync();
+        await using var __ = o;
+
+        Assert.Empty(await ListAsync(o, o.Colleague));
+        Assert.Equal(HttpStatusCode.NotFound, (await o.Http.GetAsync($"{Url}/{item.Id}")).StatusCode);
+        Assert.Equal((HttpStatusCode.NotFound, "not_found"), await DownloadCodeAsync(o, item.Id));
+        Assert.DoesNotContain(o.Pushes.Sent, p => p.Event == RealtimeEvents.EditsKept && p.Nik != "99701");
+    }
+
+    /// A long session: the header would be too long, so the Document Server signs it with an empty history and only the token in
+    /// the body names everyone. The body counts only when it is signed and about the same callback.
+    [Theory]
+    [InlineData("signed", true)]
+    [InlineData("not signed", false)]
+    [InlineData("other secret", false)]
+    [InlineData("other document", false)]
+    [InlineData("other status", false)]
+    public async Task Everyone_who_typed_is_known_from_the_signed_body_when_the_header_is_shortened(string body, bool known)
+    {
+        await using var o = await Office.StartAsync();
+        await o.S.SignIn("old");
+        var doc = await o.OpenAsync(HomeDoc);
+        await o.S.SignIn("new");
+        var (key, life) = (Office.Key(doc), TimeSpan.FromMinutes(5));
+        JsonObject Callback(string k, int status, params Guid[] typed) => new()
+        {
+            ["status"] = status, ["key"] = k, ["url"] = "http://docs/cache/files/data/output.docx", ["users"] = new JsonArray(o.Colleague.ToString()),
+            ["history"] = typed.Length == 0 ? new JsonObject() : new JsonObject { ["changes"] =
+                new JsonArray(typed.Select(t => (JsonNode)new JsonObject { ["user"] = new JsonObject { ["id"] = t.ToString() } }).ToArray()) },
+        };
+        var full = Callback(body == "other document" ? "another-key" : key, body == "other status" ? 6 : 2, o.S.Me, o.Colleague);
+        var token = OnlyOfficeJwt.Sign(full, body == "other secret" ? "another-secret-another-secret-another" : Secret, DateTimeOffset.UtcNow, life);
+        if (body != "not signed") full["token"] = token;
+        using var req = new HttpRequestMessage(HttpMethod.Post, Office.CallbackUrl(doc)) { Content = JsonContent.Create(full) };
+        req.Headers.Authorization = new("Bearer", OnlyOfficeJwt.Sign(new JsonObject { ["payload"] = Callback(key, 2) }, Secret, DateTimeOffset.UtcNow, life));
+
+        Assert.Equal(HttpStatusCode.OK, (await o.Http.SendAsync(req)).StatusCode);
+
+        foreach (var editor in new[] { o.S.Me, o.Colleague }) Assert.Equal(known ? 1 : 0, (await ListAsync(o, editor)).Count);
+    }
+
+    /// Someone else opens the document from the copy, may press Save, and closes it: that does not make the edits theirs.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Opening_the_copy_gives_no_right_to_download_it(bool pressedSave)
+    {
+        var (o, doc, item) = await RefusedAsync();
+        await using var _ = o;
+        await ChangeAsync(o, k => k.RefusedAt = DateTime.UtcNow.AddDays(-20));
+        o.Pushes.Sent.Clear();
+
+        if (pressedSave) Assert.False(await o.SaveAsync(doc, 6, o.Colleague));
+        Assert.False(await o.SaveAsync(doc, 2, o.Colleague));
+
+        Assert.Empty(await ListAsync(o, o.Colleague));
+        Assert.Equal((HttpStatusCode.NotFound, "not_found"), await DownloadCodeAsync(o, item.Id));
+        Assert.Empty(o.Pushes.Sent.Where(p => p.Event == RealtimeEvents.EditsKept));
+        var mine = Assert.Single(await ListAsync(o, o.S.Me));
+        Assert.Equal((item.Id, "available", false), (mine.Id, mine.State, mine.SharedEdit));
+        Assert.True(mine.RefusedAt > DateTime.UtcNow.AddMinutes(-5));   // the copy is new, so its 30 days start again
+    }
+
+    [Fact]
+    public async Task Nothing_is_remembered_when_nobody_typed()
+    {
+        await using var o = await Office.StartAsync();
+        await o.S.SignIn("old");
+        var doc = await o.OpenAsync(HomeDoc);
+        await o.S.SignIn("new");
+        Assert.False(await o.SaveAsync(doc, 2));
+        Assert.Empty(await ListAsync(o, o.S.Me));
+    }
+
+    /// The API was restarting when the document was closed.
+    [Theory]
+    [InlineData("")]
+    [InlineData("/download")]
+    public async Task A_copy_is_found_when_the_callback_on_closing_was_lost(string call)
+    {
+        await using var o = await Office.StartAsync();
+        await o.S.SignIn("old");
+        var doc = await o.OpenAsync(HomeDoc);
+        await o.S.SignIn("new");
+        Assert.False(await o.SaveAsync(doc, 6, o.S.Me));
+        var item = Assert.Single(await ListAsync(o, o.S.Me));
+        Assert.Equal("editing", (await GetAsync(o, item.Id)).State);
+        o.Copies[Office.Key(doc)] = Edited;
+
+        for (var i = 0; i < 2; i++) Assert.Equal(HttpStatusCode.OK, (await o.Http.GetAsync($"{Url}/{item.Id}{call}")).StatusCode);
+
+        Assert.Equal("available", Assert.Single(await ListAsync(o, o.S.Me)).State);
+        Assert.Equal(["editing", "available"], o.Pushes.Sent.Where(p => p.Event == RealtimeEvents.EditsKept).Select(p => ((KeptEditDto)p.Payload!).State));
+    }
+
+    /// Opened by someone who has signed out since; the one who typed simply may not write there.
+    [Fact]
+    public async Task The_reason_is_the_one_of_the_person_who_typed()
+    {
+        await using var o = await Office.StartAsync();
+        await o.S.SignIn("old");
+        await o.SignInColleagueAsync("budi");
+        var doc = await o.OpenAsync(SharedDoc);
+        await o.S.Svc().ClearCredentialAsync(o.S.Me, "spj", default);
+        o.S.Reply = call => call == "CheckPermission.write" ? """{"success":false,"error":{"code":105}}""" : null;
+
+        Assert.False(await o.SaveAsync(doc, 2, o.Colleague));
+
+        Assert.Equal("no_access", Assert.Single(await ListAsync(o, o.Colleague)).Reason);
+    }
+
+    /// Everyone who typed, not only the last editor; not someone who only had the link.
+    [Fact]
+    public async Task Everyone_who_edited_a_shared_document_may_download_it()
+    {
+        await using var o = await Office.StartAsync();
+        await o.S.SignIn("old");
+        var doc = await o.OpenAsync(SharedDoc);
+        o.S.Reply = call => call == "CheckPermission.write" ? """{"success":false,"error":{"code":105}}""" : null;
+
+        Assert.False(await o.SaveAsync(doc, 2, o.Colleague, o.Stranger));   // opened by me, but the others typed
+
+        foreach (var editor in new[] { o.Colleague, o.Stranger })
+        {
+            var item = Assert.Single(await ListAsync(o, editor));
+            Assert.Equal(("signed_out", true), (item.Reason, item.SharedEdit));   // neither of them has a NAS account here
+            Assert.Equal(HttpStatusCode.OK, (await o.Http.GetAsync($"{Url}/{item.Id}/download")).StatusCode);
+        }
+        Assert.Empty(await ListAsync(o, o.S.Me));
+        Assert.Equal(["99702", "99703"], o.Pushes.Sent.Where(p => p.Event == RealtimeEvents.EditsKept).Select(p => p.Nik).Order());
+    }
+
+    [Fact]
+    public async Task Each_step_is_told_once_and_names_no_account_or_person()
+    {
+        await using var o = await Office.StartAsync();
+        await o.S.SignIn("oldaccount");
+        var doc = await o.OpenAsync(HomeDoc);
+        await o.S.SignIn("newaccount");
+
+        for (var i = 0; i < 3; i++) Assert.False(await o.SaveAsync(doc, 6, o.S.Me));   // Save, Save, Save
+        var open = Assert.Single(await ListAsync(o, o.S.Me));
+        Assert.Equal("editing", open.State);
+        Assert.Equal((HttpStatusCode.Conflict, "copy_not_ready"), await DownloadCodeAsync(o, open.Id));
+        for (var i = 0; i < 2; i++) Assert.False(await o.SaveAsync(doc, 2, o.S.Me));   // closed; opened and closed again
+
+        var told = o.Pushes.Sent.Where(p => p.Event == RealtimeEvents.EditsKept).Select(p => (KeptEditDto)p.Payload!).ToList();
+        Assert.Equal(["editing", "available"], told.Select(t => t.State));
+        Assert.All(told, t => Assert.Equal(open.Id, t.Id));
+        var json = JsonSerializer.Serialize(told) + await o.Http.GetStringAsync(Url);
+        Assert.DoesNotContain("account\"", json);
+        Assert.DoesNotContain("oldaccount", json);
+        Assert.DoesNotContain("newaccount", json);
+        Assert.DoesNotContain("User 9970", json);
+    }
+
+    [Fact]
+    public async Task Signing_out_of_the_nas_is_another_reason()
+    {
+        await using var o = await Office.StartAsync();
+        await o.S.SignIn("old");
+        var doc = await o.OpenAsync(HomeDoc);
+        await o.S.Svc().ClearCredentialAsync(o.S.Me, "spj", default);
+        Assert.False(await o.SaveAsync(doc, 2, o.S.Me));
+        Assert.Equal("signed_out", Assert.Single(await ListAsync(o, o.S.Me)).Reason);
+    }
+
+    [Fact]
+    public async Task Edits_the_nas_failed_to_store_are_kept_too()
+    {
+        await using var o = await Office.StartAsync();
+        await o.S.SignIn("old");
+        var doc = await o.OpenAsync(HomeDoc);
+        o.S.Reply = call => call == "Upload.upload" ? """{"success":false,"error":{"code":1800}}""" : null;
+        Assert.False(await o.SaveAsync(doc, 2, o.S.Me));
+        Assert.Equal("nas_error", Assert.Single(await ListAsync(o, o.S.Me)).Reason);
+    }
+
+    [Fact]
+    public async Task After_a_good_save_there_is_nothing_left_to_fetch()
+    {
+        var (o, _, item) = await RefusedAsync();
+        await using var __ = o;
+        await o.S.SignIn("old");
+        var again = await o.OpenAsync(HomeDoc);
+        Assert.True(await o.SaveAsync(again, 6, o.S.Me));
+        Assert.Equal("available", (await GetAsync(o, item.Id)).State);   // the Document Server drops its copy on closing
+        Assert.True(await o.SaveAsync(again, 2, o.S.Me));
+
+        Assert.Empty(await ListAsync(o, o.S.Me));
+        Assert.Equal("saved", (await GetAsync(o, item.Id)).State);
+        Assert.Equal((HttpStatusCode.Gone, "copy_saved"), await DownloadCodeAsync(o, item.Id));
+    }
+
+    /// The earlier edits are on the NAS; the new copy belongs to those who typed since.
+    [Fact]
+    public async Task A_new_refusal_after_a_good_save_starts_over()
+    {
+        await using var o = await Office.StartAsync();
+        await o.S.SignIn("old");
+        var doc = await o.OpenAsync(HomeDoc);
+        await o.S.SignIn("new");
+        Assert.False(await o.SaveAsync(doc, 2, o.S.Me, o.Colleague));
+        await o.S.SignIn("old");
+        Assert.True(await o.SaveAsync(doc, 2, o.S.Me));
+        await o.S.SignIn("new");
+        o.Pushes.Sent.Clear();
+
+        Assert.False(await o.SaveAsync(doc, 2, o.S.Me));
+
+        Assert.Equal("available", Assert.Single(await ListAsync(o, o.S.Me)).State);
+        Assert.Empty(await ListAsync(o, o.Colleague));
+        Assert.Equal(["99701"], o.Pushes.Sent.Where(p => p.Event == RealtimeEvents.EditsKept).Select(p => p.Nik));
+    }
+
+    [Fact]
+    public async Task A_copy_that_is_gone_is_said_so()
+    {
+        var (o, _, item) = await RefusedAsync();
+        await using var __ = o;
+        o.Copies.Clear();
+        Assert.Equal((HttpStatusCode.Conflict, "copy_not_ready"), await DownloadCodeAsync(o, item.Id));   // may still be on its way
+        await ChangeAsync(o, k => k.RefusedAt = DateTime.UtcNow.AddHours(-1));
+
+        Assert.Equal((HttpStatusCode.Gone, "copy_missing"), await DownloadCodeAsync(o, item.Id));
+        Assert.Equal("missing", (await GetAsync(o, item.Id)).State);
+        Assert.Empty(await ListAsync(o, o.S.Me));
+    }
+
+    [Fact]
+    public async Task A_document_server_that_does_not_answer_is_not_a_missing_copy()
+    {
+        var (o, _, item) = await RefusedAsync();
+        await using var __ = o;
+        await ChangeAsync(o, k => k.RefusedAt = DateTime.UtcNow.AddHours(-1));
+        o.Down = true;
+        Assert.Equal((HttpStatusCode.ServiceUnavailable, "document_server_unavailable"), await DownloadCodeAsync(o, item.Id));
+        Assert.Equal("available", (await GetAsync(o, item.Id)).State);
+        o.Down = false;
+        Assert.Equal(HttpStatusCode.OK, (await o.Http.GetAsync($"{Url}/{item.Id}/download")).StatusCode);
+    }
+
+    [Fact]
+    public async Task The_clean_up_removes_a_copy_after_30_days_and_only_that_one()
+    {
+        var (o, doc, item) = await RefusedAsync();
+        await using var __ = o;
+        o.Copies["another-ipop"] = "staging shares this Document Server";
+        await ChangeAsync(o, k => { k.RefusedAt = DateTime.UtcNow.AddDays(-29); k.OpenedAt = null; });
+        Assert.Equal(0, await CleanAsync(o));
+        await ChangeAsync(o, k => k.RefusedAt = DateTime.UtcNow.AddDays(-31));
+
+        Assert.Equal(1, await CleanAsync(o));
+
+        Assert.Equal(["another-ipop"], o.Copies.Keys);
+        Assert.Equal((HttpStatusCode.Gone, "copy_expired"), await DownloadCodeAsync(o, item.Id));
+        await ChangeAsync(o, k => k.ClosedAt = DateTime.UtcNow.AddDays(-91));
+        await CleanAsync(o);
+        Assert.Equal((HttpStatusCode.NotFound, "not_found"), await DownloadCodeAsync(o, item.Id));
+    }
+
+    [Theory]
+    [InlineData("open")]
+    [InlineData("just opened")]
+    [InlineData("server down")]
+    public async Task The_clean_up_leaves_a_document_in_use_alone(string state)
+    {
+        var (o, doc, _) = await RefusedAsync();
+        await using var __ = o;
+        await ChangeAsync(o, k => { k.RefusedAt = DateTime.UtcNow.AddDays(-31); k.OpenedAt = null; });
+        if (state == "open") o.Open.Add(Office.Key(doc));
+        if (state == "just opened") { await o.S.SignIn("old"); await o.OpenAsync(HomeDoc); }
+        if (state == "server down") o.Down = true;
+
+        Assert.Equal(0, await CleanAsync(o));
+
+        Assert.Single(o.Copies);
+        Assert.Equal("available", Assert.Single(await ListAsync(o, o.S.Me)).State);
+    }
+}
