@@ -1,0 +1,73 @@
+@implements IDisposable
+@inject MeetingRoomState Rooms
+@inject PhoneState Phone
+@inject ToastService Toasts
+
+@* The one line about sound in a Meeting Room, most urgent first: the browser blocks everyone's sound, my microphone did not
+   open or gives no sound (cause, what to do, a button), "You're muted" (js/meeting-audio.js heard a voice while the mic is
+   off). While the meeting is minimized nobody sees it, so a new problem is a normal toast. *@
+@if (Rooms.SoundBlocked)
+{
+    <div class="mx-muted mx-alert" data-alert="sound">
+        <span class="ic"><i data-lucide="volume-x"></i></span>
+        <div class="t"><b>You can't hear the others yet</b><small>Your browser paused the meeting's sound.</small></div>
+        <button type="button" class="mx-un" @onclick="Rooms.ResumeSoundAsync"><i data-lucide="volume-2"></i>Turn on sound</button>
+    </div>
+}
+else if (Rooms.MicProblem is { } why)
+{
+    var (title, fix) = Text(why);
+    <div class="mx-muted mx-alert" data-alert="@why" @key="why">
+        <span class="ic"><i data-lucide="@(why == "asking" ? "mic" : "mic-off")"></i></span>
+        <div class="t"><b>@title</b><small>@fix</small></div>
+        @if (why == "silent") { <button type="button" class="mx-un" @onclick="OnChooseMic"><i data-lucide="settings"></i>Choose microphone</button> }
+        else if (why != "asking") { <button type="button" class="mx-un" @onclick="Rooms.ToggleMicAsync"><i data-lucide="rotate-cw"></i>Try again</button> }
+        <button type="button" class="x" aria-label="Dismiss" @onclick="Rooms.DismissMicProblemAsync"><i data-lucide="x"></i></button>
+    </div>
+}
+else if (Rooms.MutedPrompt)
+{
+    <div class="mx-muted">
+        <span class="ic"><i data-lucide="mic-off"></i></span>
+        <div class="t"><b>You're muted<span class="mx-wave" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span></b><small>Looks like you are talking.@(Phone.IsPhone ? "" : " Others cannot hear you.")</small></div>
+        <button type="button" class="mx-un" @onclick="Rooms.ToggleMicAsync"><i data-lucide="mic"></i>Unmute</button>
+        <button type="button" class="x" aria-label="Dismiss" @onclick="Rooms.DismissMutedPromptAsync"><i data-lucide="x"></i></button>
+    </div>
+}
+
+@code {
+    /// "Choose microphone" on a silent one: the overlay opens Meeting settings.
+    [Parameter] public EventCallback OnChooseMic { get; set; }
+
+    private string? told;
+
+    /// What went wrong and what to do about it. Also used by the prep screen.
+    public static (string Title, string Fix) Text(string code) => code switch
+    {
+        "asking" => ("Allow your microphone", "Choose Allow in the question at the top of your browser."),
+        "dismissed" => ("Your microphone isn't allowed yet", "Press Try again, then choose Allow. You can still listen."),
+        "denied" => ("Your microphone is blocked", "Click the icon left of the web address, allow Microphone, then try again."),
+        "system" => ("Your computer blocks the microphone", "Allow it for your browser in the computer's privacy settings, then try again."),
+        "none" => ("No microphone found", "Plug in a headset or microphone, then try again. You can still listen."),
+        "busy" => ("Your microphone is in use", "Close the other app that uses it, like Teams or Zoom, then try again."),
+        "insecure" => ("The microphone can't be used here", "Open iPop with https:// in the address. You can still listen."),
+        "silent" => ("We hear nothing from your microphone", "Check the mute button on your headset or laptop, or choose another one."),
+        _ => ("Your microphone couldn't start", "Try again, or choose another microphone in Meeting settings."),
+    };
+
+    protected override void OnInitialized() => Rooms.Changed += OnChanged;
+
+    private void OnChanged()
+    {
+        var now = Rooms.SoundBlocked ? "sound" : Rooms.MicProblem;
+        if (now != told && now is not null && Rooms.Minimized)
+        {
+            var (title, fix) = now == "sound" ? ("You can't hear the others yet", "Click anywhere in iPop to turn on the meeting's sound.") : Text(now);
+            Toasts.Show($"{title}. {fix}", ToastKind.Warning);
+        }
+        told = now;
+        _ = InvokeAsync(StateHasChanged);
+    }
+
+    public void Dispose() => Rooms.Changed -= OnChanged;
+}

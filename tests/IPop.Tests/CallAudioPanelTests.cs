@@ -159,7 +159,7 @@ public class CallAudioPanelTests
         Assert.Equal("DIV", row.TagName);
         Assert.Equal("true", row.GetAttribute("aria-disabled"));
         Assert.Empty(group.QuerySelectorAll("[role=radio]"));
-        Assert.Contains("remembered on this iPhone", cut.Find(".callx-audio-sheet .ph-note").TextContent);
+        Assert.Contains("Used until this call ends.", cut.Find(".callx-audio-sheet .ph-note").TextContent);
     }
 
     [Fact]
@@ -172,7 +172,7 @@ public class CallAudioPanelTests
 
         Assert.Empty(cut.FindAll(".callx-audio-sheet"));
         Assert.Contains("has-audio-pop", cut.Find(".callx-window").ClassName);
-        Assert.Contains("Remembered on this computer.", cut.Find(".callx-controls .callx-audio-pop").TextContent);
+        Assert.Contains("The next one starts on your computer's default.", cut.Find(".callx-controls .callx-audio-pop").TextContent);
         Assert.Equal(6, cut.FindAll(".callx-audio-pop [role=radio]").Count);
 
         // keyboard: focus moves into the dropdown when it opens and back to the Audio button when it closes

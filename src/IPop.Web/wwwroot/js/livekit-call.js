@@ -17,6 +17,7 @@
         outputSupported: () => typeof HTMLMediaElement !== 'undefined' && 'setSinkId' in HTMLMediaElement.prototype
     };
     const devices = () => window.ipopCallDevices || NO_DEVICES;
+    let unlock = null;   // the browser blocks the sound: a click anywhere turns it on
     let reportTimer = null;
     let levelTimer = null;
     let lastReport = '';
@@ -103,12 +104,30 @@
         if (dotnet) dotnet.invokeMethodAsync('OnGroupConnectionState', s).catch(() => { });
     }
 
+    let lastError = '';
     function error(msg) {
+        lastError = msg;
         if (dotnet) dotnet.invokeMethodAsync('OnGroupError', msg).catch(() => { });
+    }
+
+    const SOUND_BLOCKED = 'Click anywhere on the page to turn on call audio.';
+    function soundBlocked(r) {
+        if (unlock) return;
+        error(SOUND_BLOCKED);
+        window.ipopClientError?.audio?.('group-play', 'NotAllowedError');
+        unlock = () => { r.startAudio().then(() => dropUnlock(true)).catch(() => { }); };
+        for (const type of ['click', 'keydown']) document.addEventListener(type, unlock, true);
+    }
+    function dropUnlock(tell) {
+        if (!unlock) return;
+        for (const type of ['click', 'keydown']) document.removeEventListener(type, unlock, true);
+        unlock = null;
+        if (tell && lastError === SOUND_BLOCKED) error('');   // the line goes away with the problem
     }
 
     function micError(e) {
         const n = e?.name || '';
+        window.ipopClientError?.audio?.('group-mic', n);
         if (n === 'NotAllowedError' || n === 'SecurityError') return 'Microphone access was denied. Allow the microphone in your browser to talk.';
         if (n === 'NotFoundError' || n === 'OverconstrainedError') return 'No microphone found. You can only listen.';
         if (n === 'NotReadableError') return 'The microphone is being used by another app.';
@@ -123,6 +142,7 @@
         lastReport = '';
         const prev = room;
         room = null;
+        dropUnlock(false);
         if (mic) { try { mic.stop(); } catch { } mic = null; }
         if (prev) { try { await prev.disconnect(); } catch { } }
         if (audioHost) { audioHost.querySelectorAll('audio').forEach(a => a.remove()); }
@@ -160,7 +180,9 @@
             .on(E.SignalReconnecting, () => state('reconnecting'))
             .on(E.Reconnected, () => { state('connected'); schedule(); })
             .on(E.AudioPlaybackStatusChanged, () => {
-                if (!next.canPlaybackAudio) error('Click anywhere on the page to turn on call audio.');
+                // LiveKit says "fine" as soon as one person plays; people who joined before the click may still be silent.
+                const silent = !!audioHost && [...audioHost.querySelectorAll('audio')].some(a => a.paused);
+                if (next.canPlaybackAudio && !silent) dropUnlock(true); else if (mine === ticket) soundBlocked(next);
             })
             .on(E.Disconnected, reason => {
                 if (room !== next) return;
@@ -207,21 +229,21 @@
 
     async function setMuted(muted) {
         if (!room) return;
-        try { await room.localParticipant.setMicrophoneEnabled(!muted); } catch (e) { error(micError(e)); }
+        try { await room.localParticipant.setMicrophoneEnabled(!muted); if (!muted) devices().refresh?.(); } catch (e) { error(micError(e)); }
         schedule();
     }
 
     // Called by call-devices.js (picker, headset hot-swap): true = applied, false = the device couldn't be used.
     async function setInputDevice(id) {
         if (!room) return true;
-        try { return (await room.switchActiveDevice('audioinput', id || 'default')) !== false; }
+        try { return await devices().moveRoom(room, 'audioinput', id); }
         catch (e) { log('input switch failed', e); return false; }
     }
 
     async function setOutputDevice(id) {
         if (!room) return true;
         try {
-            if ((await room.switchActiveDevice('audiooutput', id || 'default')) === false) return false;
+            if (!(await devices().moveRoom(room, 'audiooutput', id))) return false;
             const els = audioHost ? [...audioHost.querySelectorAll('audio')] : [];
             await Promise.all(els.filter(a => a.setSinkId).map(a => a.setSinkId(id || '')));
             return true;
