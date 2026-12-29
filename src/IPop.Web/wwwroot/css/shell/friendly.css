@@ -142,19 +142,24 @@
     overflow: visible; transition: opacity .2s;
   }
   .shell .sidebar .nav-glide.out { pointer-events: none; }
-  /* Concave curves where the tab meets the panel, drawn as a quarter-circle cut-out so nothing
-     spills past the tab. The upper one shrinks when the panel's own corner is close (first item). */
+  /* Concave curves where the tab meets the panel, drawn as a quarter-circle cut-out. Both take one size
+     (the tab's own radius, less only if the panel's corner is closer). Layout positions land between
+     device pixels at 125%/150%, so a tab that only touched its neighbours let the green show as hairlines:
+     the curves overlap the tab by 1px, and the tab (so its curves too) is 2px wider than micro.js sets it;
+     the menu clips that at the panel's edge. */
+  .shell .sidebar .nav-glide { box-sizing: content-box; padding-right: 2px; }
   .shell .sidebar .nav-glide::before, .shell .sidebar .nav-glide::after {
+    --c: var(--tab-curve, 18px);
     content: ""; position: absolute; right: 0; pointer-events: none;
+    width: calc(var(--c) + 2px); height: calc(var(--c) + 1px);
   }
   .shell .sidebar .nav-glide::before {
-    --c: var(--tab-curve, 24px);
-    width: var(--c); height: var(--c); top: calc(-1 * var(--c));
+    top: calc(-1 * var(--c));
     background: radial-gradient(circle at 0 0, transparent calc(var(--c) - 0.5px), var(--panel) var(--c));
   }
   .shell .sidebar .nav-glide::after {
-    width: 24px; height: 24px; bottom: -24px;
-    background: radial-gradient(circle at 0 100%, transparent 23.5px, var(--panel) 24px);
+    bottom: calc(-1 * var(--c));
+    background: radial-gradient(circle at 0 100%, transparent calc(var(--c) - 0.5px), var(--panel) var(--c));
   }
   .main-panel { transition: border-top-left-radius .25s cubic-bezier(.2, .8, .2, 1); }
 
@@ -277,10 +282,11 @@
   [data-theme="dark"] .v6-topbar .tb-spacer::before { opacity: .13; }
   [data-theme="dark"] .shell .sidebar::after { opacity: .1; }
   /* The open-page tab: a panel-coloured wash over the tile leaves a soft trace of gold at the end
-     that runs into the content panel; the label side stays plain. */
+     that runs into the content panel; the label side stays plain. It is gone again where the curves
+     start, so the tab and its curves are the same colour. */
   .shell .sidebar .nav-glide {
     background:
-      linear-gradient(90deg, var(--panel) 42%, color-mix(in srgb, var(--panel) 84%, transparent) 100%),
+      linear-gradient(90deg, var(--panel) 42%, color-mix(in srgb, var(--panel) 84%, transparent) calc(100% - 36px), var(--panel) calc(100% - 20px)),
       url("../../img/brand/batik-kopi-oval.svg") 0 50% / 44px 44px repeat,
       var(--panel);
   }

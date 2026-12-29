@@ -206,7 +206,7 @@ window.ipopMicro = (() => {
   }
 
   // The panel's rounded top-left corner and the tab's upper curve compete for the same spot when
-  // the open page is the first menu item: shrink the corner and the curve to the room between them.
+  // the open page is the first menu item: shrink the corner (and, if still short of room, both curves) to the room between them.
   function shapePanelCorner(item) {
     const panel = document.querySelector('.main-panel');
     if (!panel) return;
@@ -214,7 +214,7 @@ window.ipopMicro = (() => {
     const r = item.getBoundingClientRect(), view = scroller ? scroller.getBoundingClientRect() : r;
     // Scrolled out of sight: the tab is gone, so the panel keeps its full corner.
     const gap = r.bottom <= view.top || r.top >= view.bottom ? 99 : Math.max(r.top, view.top) - panel.getBoundingClientRect().top;
-    const curve = Math.max(0, Math.min(24, gap));
+    const curve = Math.max(0, Math.min(18, gap));
     const corner = Math.max(0, Math.min(26, gap - curve));
     const root = document.documentElement.style;
     root.setProperty('--tab-curve', curve + 'px');
