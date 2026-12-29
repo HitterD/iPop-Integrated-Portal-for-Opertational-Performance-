@@ -11,6 +11,7 @@ public static class NotificationRules
         var e = Clean(eventType);
         if (e == "chat.emergency") return NotificationTags.NameOf(NotificationTag.Urgent);
         if (e is "memo.mandatory" or "memo.reminder" or "approval.requested") return NotificationTags.NameOf(NotificationTag.Sign);
+        if (e == KeptEditNotice.EventType) return null;   // the person's own work, not news
         return e == "memo.published" || e.StartsWith("news.") || e.StartsWith("system.") || e.StartsWith("files.")
             ? NotificationTags.NameOf(NotificationTag.Info) : null;
     }

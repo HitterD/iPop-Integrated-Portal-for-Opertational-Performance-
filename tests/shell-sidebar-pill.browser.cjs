@@ -71,6 +71,8 @@ const measure = page => page.evaluate(() => {
   const label = i => i.querySelector('.lbl');
   return {
     actives: actives.map(i => i.getAttribute('href')),
+    glideTransform: getComputedStyle(glide).transform,
+    curves: ['::before', '::after'].map(p => ({ width: getComputedStyle(glide, p).width, height: getComputedStyle(glide, p).height })),
     glide: box(glide), glideOpacity: +getComputedStyle(glide).opacity, glideBg, frameBg, collapsed,
     items: items.map(i => ({ href: i.getAttribute('href'), box: box(i), active: i.classList.contains('active'),
       labelColor: getComputedStyle(label(i)).color, labelVisible: label(i).getBoundingClientRect().width > 0 })),
@@ -85,6 +87,11 @@ function check(m, where) {
   assert.equal(m.actives.length, 1, `${where}: exactly one active link (got ${m.actives})`);
   const a = m.items.find(i => i.active), g = m.glide;
   assert.ok(m.glideOpacity === 1, `${where}: the tab is visible`);
+  // Item 931: placed by `top`, not transform, or its edges are anti-aliased into grey lines at 125%/150%.
+  assert.equal(m.glideTransform, 'none', `${where}: the resting tab is not transformed`);
+  // Item 931: same curve above and below, and the tab runs past the menu's edge so no hairline shows at 125%/150%.
+  assert.deepEqual(m.curves[0], m.curves[1], `${where}: upper and lower curve are the same size`);
+  assert.ok(g.right >= m.scroller.right + 1, `${where}: the tab runs past the menu edge (${g.right} vs ${m.scroller.right})`);
   const centre = (b) => (b.top + b.bottom) / 2;
   assert.ok(Math.abs(centre(g) - centre(a.box)) <= 2, `${where}: tab centre ${centre(g).toFixed(1)} vs ${a.href} centre ${centre(a.box).toFixed(1)}`);
   const overlap = Math.min(g.bottom, a.box.bottom) - Math.max(g.top, a.box.top);
@@ -220,6 +227,10 @@ async function scenario(browser, { theme, xmas }) {
         assert.ok(r.scrollTop > 0, `${name} short window ${label}: the menu scrolled (scrollTop ${r.scrollTop})`);
         assert.ok(r.top >= 0 && r.bottom >= 0, `${name} short window ${label}: active link fully in view (${JSON.stringify(r)})`);
         check(await measure(p3), `${name} short window ${label}`);
+        // Item 931: the last row scrolls to the very end, or the "More" fade and button stay on top of its tab.
+        if (label === 'Admin settings') {
+          assert.ok(!await p3.evaluate(() => document.querySelector('.sidebar .nav-wrap').classList.contains('can-down')), `${name} short window: nothing left below the last row`);
+        }
         await shot(p3, `${name}-short-${route.slice(1)}`);
       } finally { await c3.close(); }
     }

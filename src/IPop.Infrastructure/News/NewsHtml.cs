@@ -171,6 +171,13 @@ public static partial class NewsHtml
         return Regex.Replace(text, @"\s+", " ").Trim();
     }
 
+    /// True when a reader would see nothing: an emptied editor still stores "&lt;p&gt;&lt;br&gt;&lt;/p&gt;".
+    public static bool IsBlank(string? body, string? bodyFormat) =>
+        ToPlainText(body, bodyFormat).Length == 0
+        && (string.IsNullOrWhiteSpace(body) || (!ReferencesMedia(body)
+            && !body.Contains(YoutubeAttribute, StringComparison.OrdinalIgnoreCase)
+            && !body.Contains(VideoUrlAttribute, StringComparison.OrdinalIgnoreCase)));
+
     /// True when the body carries any canonical internal media reference.
     public static bool ReferencesMedia(string? body) =>
         !string.IsNullOrEmpty(body) && body.Contains(MediaAttribute, StringComparison.OrdinalIgnoreCase);

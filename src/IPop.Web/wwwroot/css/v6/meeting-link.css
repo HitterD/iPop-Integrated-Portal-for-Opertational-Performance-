@@ -64,7 +64,7 @@
 .ml-dev-k { display:flex; align-items:center; gap:8px; font-size:14px; font-weight:600; color:var(--ink); }
 .ml-dev-k .lucide { width:16px; height:16px; color:var(--ink-2); }
 .ml-dev-v { display:flex; flex-direction:column; gap:8px; min-width:0; }
-.ml-meter { display:block; background:color-mix(in srgb, var(--ink) 14%, transparent); }
+.ml-meter { display:block; flex:none; background:color-mix(in srgb, var(--ink) 14%, transparent); }
 .ml-note { display:flex; align-items:center; justify-content:space-between; gap:10px; min-height:32px; font-size:13px; line-height:1.35; color:var(--ink-3); }
 .ml-note .ok { color:var(--success); font-weight:600; }
 .ml-note .bad { color:var(--ink-2); }

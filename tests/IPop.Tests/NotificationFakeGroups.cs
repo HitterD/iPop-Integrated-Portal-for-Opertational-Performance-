@@ -28,12 +28,14 @@ internal class FakeRow
     public string? RoomType { get; init; }
     public List<string> Tags { get; init; } = [];
     public string? Needs { get; init; }
+    public DateTime? NeedsUntil { get; init; }
 
     public object Latest => new
     {
         id = Id, type = Type, title = Title, body = Body, source = Source, at = At, isRead = IsRead, priority = Priority,
         targetUrl = TargetUrl, snoozedUntil = SnoozedUntil, actorId = ActorId, actorName = ActorName, eventType = EventType,
         category = Category, roomType = RoomType, doneAt = IsDone ? At : (DateTime?)null,
+        needs = Needs, needsUntil = NeedsUntil,
     };
 }
 

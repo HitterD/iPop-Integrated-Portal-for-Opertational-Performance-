@@ -29,8 +29,10 @@ public partial class NotificationState
     /// Opening a room means its messages are being read — drop that room's card.
     public void ClearChatBanner(Guid roomId) => DismissChatPopup(roomId);
 
-    private void AddBanner(ShellNotificationItem item, bool stays = false)
+    private void AddBanner(ShellNotificationItem item, bool stays = false, Guid? keptEdit = null)
     {
+        // A newer copy of the same document: one card, not two that stay.
+        if (keptEdit is not null && _activeBanners.FirstOrDefault(b => b.KeptEdit == keptEdit) is { } older) DismissBanner(older.Id);
         while (_activeBanners.Count >= 3)
         {
             // The oldest that would leave by itself anyway; one that stays (the summary) is not pushed out by newer ones.
@@ -38,7 +40,7 @@ public partial class NotificationState
             DismissBanner(oldest.Id);
         }
 
-        var banner = new ShellNotificationBanner(item.Id, item) { Stays = stays };
+        var banner = new ShellNotificationBanner(item.Id, item) { Stays = stays, KeptEdit = keptEdit };
         _activeBanners.Add(banner);
         BannersChanged?.Invoke();
 
