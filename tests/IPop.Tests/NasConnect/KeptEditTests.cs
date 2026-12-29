@@ -229,26 +229,6 @@ public class KeptEditTests
         Assert.Null(Assert.Single(await ListAsync(o, o.S.Me)).DownloadedAt);
     }
 
-    /// Only the document that opens from the copy: with another account "/home/a.docx" is another file, and a changed file opens itself.
-    [Fact]
-    public async Task The_editor_is_told_when_the_document_opens_from_its_copy()
-    {
-        static bool Unsaved(JsonElement config) => config.TryGetProperty("hasUnsavedEdits", out var u) && u.GetBoolean();
-        await using var o = await Office.StartAsync();
-        await o.S.SignIn("old");
-        var doc = await o.OpenAsync(HomeDoc);
-        Assert.False(Unsaved(doc));
-        await o.S.SignIn("new");
-        Assert.False(await o.SaveAsync(doc, 2, o.S.Me));
-
-        Assert.False(Unsaved(await o.OpenAsync(HomeDoc)));
-        await o.S.SignIn("old");
-        var again = await o.OpenAsync(HomeDoc);
-        Assert.True(Unsaved(again));
-        Assert.True(await o.SaveAsync(again, 2, o.S.Me));
-        Assert.False(Unsaved(await o.OpenAsync(HomeDoc)));
-    }
-
     /// Opened by someone who has signed out since; the one who typed simply may not write there.
     [Fact]
     public async Task The_reason_is_the_one_of_the_person_who_typed()
@@ -319,6 +299,26 @@ public class KeptEditTests
         await o.S.Svc().ClearCredentialAsync(o.S.Me, "spj", default);
         Assert.False(await o.SaveAsync(doc, 2, o.S.Me));
         Assert.Equal("signed_out", Assert.Single(await ListAsync(o, o.S.Me)).Reason);
+    }
+
+    /// Only the document that opens from the copy: with another account "/home/a.docx" is another file, and a changed file opens itself.
+    [Fact]
+    public async Task The_editor_is_told_when_the_document_opens_from_its_copy()
+    {
+        static bool Unsaved(JsonElement config) => config.TryGetProperty("hasUnsavedEdits", out var u) && u.GetBoolean();
+        await using var o = await Office.StartAsync();
+        await o.S.SignIn("old");
+        var doc = await o.OpenAsync(HomeDoc);
+        Assert.False(Unsaved(doc));
+        await o.S.SignIn("new");
+        Assert.False(await o.SaveAsync(doc, 2, o.S.Me));
+
+        Assert.False(Unsaved(await o.OpenAsync(HomeDoc)));
+        await o.S.SignIn("old");
+        var again = await o.OpenAsync(HomeDoc);
+        Assert.True(Unsaved(again));
+        Assert.True(await o.SaveAsync(again, 2, o.S.Me));
+        Assert.False(Unsaved(await o.OpenAsync(HomeDoc)));
     }
 
     [Fact]
