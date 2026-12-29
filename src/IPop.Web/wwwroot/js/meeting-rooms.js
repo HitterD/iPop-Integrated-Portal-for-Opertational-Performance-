@@ -285,7 +285,10 @@
       .on(E.ParticipantNameChanged, changed)
       .on(E.ParticipantAttributesChanged, changed)
       .on(E.RoomMetadataChanged, (m) => ref.invokeMethodAsync('OnRoomMetadata', m || '{}').catch(() => {}))
-      .on(E.ConnectionStateChanged, (s) => { if (['connected', 'reconnecting'].includes(String(s))) ref.invokeMethodAsync('OnRoomState', String(s)).catch(() => {}); })
+      .on(E.ConnectionStateChanged, (s) => {
+        const state = String(s) === 'signalReconnecting' ? 'reconnecting' : String(s);
+        if (['connected', 'reconnecting'].includes(state)) ref.invokeMethodAsync('OnRoomState', state).catch(() => {});
+      })
       .on(E.Disconnected, () => teardown(current, false))
       .on(E.ParticipantPermissionsChanged, async (_prev, p) => {
         if (p !== room.localParticipant) return;
@@ -365,7 +368,7 @@
     const oldRef = ref, oldOpts = opts;
     room = null; ref = null; opts = null; lastVideoAllowed = null;
     shareChanging = null; cameraChanging = null; mutedSpeech = false; cameraCount = 0;
-    micProblem = null; micOpening = null; soundBlocked = false; dropUnlock();
+    micProblem = null; micOpening = null; micChanging = false; soundBlocked = false; dropUnlock();
     audio()?.watchMuted(false);
     audio()?.stopSilence?.();
     [...remoteAudio.keys()].forEach(detachAudio);
@@ -381,6 +384,17 @@
 
   async function leave() { await teardown(room, true); }
 
+  /// The first Unmute opens the microphone here and not inside LiveKit: the browser's question can be answered after the person
+  /// has left, and a microphone nobody owns would stay on.
+  async function openUnmuted(r) {
+    const mic = await LK().createLocalAudioTrack(r.options.audioCaptureDefaults);
+    if (room !== r) { mic.stop(); return false; }
+    try { await r.localParticipant.publishTrack(mic, audio()?.publishOptions()); }
+    catch (e) { mic.stop(); throw e; }
+    if (room !== r) { mic.stop(); return false; }
+    return true;
+  }
+
   async function setMic(on) {
     if (!room) return false;
     const current = room;
@@ -393,9 +407,12 @@
     const asking = on ? setTimeout(async () => {
       if ((await audio()?.micPermission?.()) === 'prompt' && micChanging && room === current) tellMic('asking');
     }, 600) : 0;
-    try { await current.localParticipant.setMicrophoneEnabled(on, undefined, audio()?.publishOptions()); }
-    catch (e) { micChanging = false; clearTimeout(asking); await micFailed(e, current); return false; }
-    finally { micChanging = false; clearTimeout(asking); }
+    try {
+      const has = current.localParticipant.getTrackPublication(LK().Track.Source.Microphone);
+      if (on && !has) { if (!(await openUnmuted(current))) return false; }
+      else await current.localParticipant.setMicrophoneEnabled(on, undefined, audio()?.publishOptions());
+    } catch (e) { if (room === current) micChanging = false; clearTimeout(asking); await micFailed(e, current); return false; }
+    finally { if (room === current) micChanging = false; clearTimeout(asking); }
     if (room !== current) return false;
     ref?.invokeMethodAsync('OnMicProblem', null).catch(() => {});
     micProblem = null;

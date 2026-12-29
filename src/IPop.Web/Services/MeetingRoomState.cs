@@ -88,6 +88,8 @@ public sealed partial class MeetingRoomState : IAsyncDisposable
         joining = true;
         try
         {
+            // Another room's link or button never ends the meeting I am in without asking.
+            if (Room is { } here && ConfirmLeave is { } ask && !await ask(here.Name)) return ("stay", []);
             if (Room is not null) await LeaveAsync();
             MeetingRoomJoinDto? dto;
             try
@@ -130,6 +132,7 @@ public sealed partial class MeetingRoomState : IAsyncDisposable
                 Raise();
                 return ("connect_failed", []);
             }
+            _ = RememberVisitAsync(dto);
             _ = LoadTitleAsync(dto.Key);
             _ = LoadChatAsync();
             _ = RefreshCamerasAsync();
@@ -179,6 +182,7 @@ public sealed partial class MeetingRoomState : IAsyncDisposable
         finally
         {
             leaving = false;
+            await ForgetVisitAsync();
             await NativeCallAsync(null);   // after the media is closed, like CallState
             // Whatever the browser did, the old room must not linger (JoinAsync's room switch relies on it).
             Clear();
@@ -292,6 +296,7 @@ public sealed partial class MeetingRoomState : IAsyncDisposable
             else if (!takeover && !leaving && was is "connected" or "reconnecting")
                 toasts?.Show($"You were disconnected from {room.Name}.", ToastKind.Warning);
             Clear();
+            _ = ForgetVisitLaterAsync();
             // Each booking has its own media session: at the takeover everyone leaves the old one, including people
             // invited to the next booking too. Those are carried into the successor's session instead of dropped.
             if (takeover) _ = RejoinSuccessorAsync(room);

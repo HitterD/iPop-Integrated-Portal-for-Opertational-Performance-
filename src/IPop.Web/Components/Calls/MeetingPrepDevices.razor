@@ -147,11 +147,13 @@
     {
         micStarting = true; micProblem = null; heard = quietLong = false;
         var run = ++micRun;
+        var asked = micId;
         MicCheck? r = null;
-        await Quietly(async () => r = await JS.InvokeAsync<MicCheck>("ipopAudio.startMicTest", micId));
+        await Quietly(async () => r = await JS.InvokeAsync<MicCheck>("ipopAudio.startMicTest", asked));
         micStarting = false;
         if (disposed) { await Quietly(() => JS.InvokeVoidAsync("ipopAudio.stopMicTest").AsTask()); return; }
         MicOn = r?.Ok == true;
+        if (asked != micId) { await StartMicAsync(); return; }   // another one was chosen while this one opened
         if (!MicOn) { micProblem = r?.Why ?? "error"; return; }
         await RefreshAsync();      // names appear once the microphone is allowed
         _ = ListenAsync(run);

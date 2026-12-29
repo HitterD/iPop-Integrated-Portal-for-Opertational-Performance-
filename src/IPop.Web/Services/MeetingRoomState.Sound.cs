@@ -13,7 +13,8 @@ public record CameraChoice(string Id, string Label, string Facing, bool On);
 /// and js/meeting-audio.js; this part only asks for it and keeps what the overlay draws.
 public sealed partial class MeetingRoomState
 {
-    private bool mutedTalking, micToggling;
+    private bool mutedTalking;
+    private IPop.Application.MeetingRooms.MeetingRoomJoinDto? micTogglingIn;   // per visit: a question left open in one meeting never blocks Unmute in the next
 
     /// Why others can't hear me: a code of js/meeting-audio.js micProblem, "asking" (the browser's question is open) or
     /// "silent" (the microphone is on but gives no sound). Null = nothing to say. The person stays in as a listener.
@@ -50,16 +51,17 @@ public sealed partial class MeetingRoomState
     /// Mute / Unmute, and "Try again" after a problem. One at a time: the browser's question can stay open for a while.
     public async Task ToggleMicAsync()
     {
-        if (Room is not { } room || micToggling) return;
-        micToggling = true;
+        if (Room is not { } room || ReferenceEquals(micTogglingIn, room)) return;
+        micTogglingIn = room;
         try
         {
             if (!MicOn && MicProblem != "asking") MicProblem = null;
             var on = await js.InvokeAsync<bool>("ipopRooms.setMic", !MicOn);
-            if (ReferenceEquals(Room, room)) MicOn = on;
+            if (!ReferenceEquals(Room, room)) return;
+            MicOn = on;
             Raise();
         }
-        finally { micToggling = false; }
+        finally { if (ReferenceEquals(micTogglingIn, room)) micTogglingIn = null; }
     }
 
     /// The local check heard a voice while the mic is muted. Cleared by unmuting, so it can never stay up on an open mic.

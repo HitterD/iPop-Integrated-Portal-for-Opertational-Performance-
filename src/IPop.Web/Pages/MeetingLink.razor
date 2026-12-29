@@ -185,6 +185,7 @@
             or MeetingLinkState.OldPasscode or "wrong" or "not_invited" or "too_many_attempts") { await LoadAsync(); return; }
         joinError = error switch
         {
+            "busy" or "stay" => null,
             "room_full" => "This room is full (20 people).",
             "in_call" => "You're on a call. Hang up first, then join.",
             "room_locked" => "The room is locked. Only invited people can join.",

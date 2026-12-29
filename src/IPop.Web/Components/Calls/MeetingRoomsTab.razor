@@ -289,7 +289,7 @@
                 case "in_call": Toasts.Show("Leave your current call first.", ToastKind.Warning); break;
                 case "not_invited": Toasts.Show(RemovedText, ToastKind.Warning); break;
                 case "room_locked": Toasts.Show(LockedText, ToastKind.Warning); break;
-                case "busy": break;
+                case "busy" or "stay": break;
                 case "unknown_room": Toasts.Show("That room does not exist.", ToastKind.Error); break;
                 default: Toasts.Show("The meeting server is not reachable right now.", ToastKind.Error); break;
             }
@@ -358,7 +358,7 @@
                 case "in_call": pwError = "Leave your current call first."; break;
                 case "not_invited": pwError = RemovedText; break;
                 case "room_locked": pwError = LockedText; break;
-                case "busy": break;
+                case "busy" or "stay": break;
                 default: pwError = "The meeting server is not reachable right now."; break;
             }
         }
