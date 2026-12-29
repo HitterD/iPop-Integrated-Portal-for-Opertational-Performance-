@@ -48,11 +48,13 @@ public sealed class RemoteAuthHost : IAsyncDisposable
         s.AddSingleton<ILiveKitTokenService, LiveKitTokenService>();
         s.AddSingleton<IPop.Application.Auth.IPasswordHasher, Argon2PasswordHasher>();
         s.AddSignalR();
+        s.AddSingleton<IPop.Api.Notifier.NotifierReleases>();
         foreach (var type in new[]
                  {
                      typeof(IPop.Infrastructure.Calls.ILiveKitRoomAdmin), typeof(IPop.Application.Notifications.INotificationGatewayService),
                      typeof(IPop.Application.Attachments.IAttachmentStore), typeof(IPop.Application.Documents.IWordDocumentService),
                      typeof(IPop.Application.Documents.IPresentationService), typeof(IPop.Application.Documents.ISpreadsheetService),
+                     typeof(IPop.Application.Auth.ITokenService), typeof(IPop.Application.Auth.IAuthWorkflow),
                  })
             s.AddSingleton(type, Noop.For(type));
         s.AddAuthentication("test").AddScheme<AuthenticationSchemeOptions, TestAuth>("test", _ => { });
@@ -70,6 +72,7 @@ public sealed class RemoteAuthHost : IAsyncDisposable
         app.MapRemoteAdmin();
         app.MapRemoteMachines();
         app.MapNotifier();
+        IPop.Api.Notifier.NotifierLinkEndpoints.MapNotifierLink(app);
         await app.StartAsync();
         var url = app.Urls.First();
         return new RemoteAuthHost(app, new HttpClient { BaseAddress = new Uri(url) });
