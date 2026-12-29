@@ -54,10 +54,6 @@
                             }
                             <span class="thr-sp"></span>
                             <span class="thr-sr">
-                                @if (FromEpop)
-                                {
-                                    <span class="thr-arc" title="Imported from EPop"><i data-lucide="archive"></i></span>
-                                }
                                 <time class="thr-time" title="@FullStamp(m.ReceivedAt)">@HeadStamp(m.ReceivedAt)</time>
                                 @Acts(m, body)
                             </span>
@@ -122,7 +118,6 @@
                     <span class="thr-when">
                         @if (ShowsReceipts(m)) { <MailReceiptTick MailId="m.Id" /> }
                         @if (m.HasAttachment) { <i data-lucide="paperclip" class="thr-clip" title="Has attachment"></i> }
-                        @if (FromEpop) { <span class="thr-arc" title="Imported from EPop"><i data-lucide="archive"></i></span> }
                         <time class="thr-time" title="@FullStamp(m.ReceivedAt)">@ShortStamp(m.ReceivedAt)</time>
                     </span>
                     @Acts(m, body)

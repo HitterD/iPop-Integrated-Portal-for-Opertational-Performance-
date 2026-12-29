@@ -359,12 +359,16 @@ public sealed partial class MailService(IPopDbContext db, INotificationGatewaySe
     // Folder queries
     // ──────────────────────────────────────────────────────────────────────────
 
-    public Task<PagedResult<MailSummaryDto>> GetFolderAsync(Guid userId, MailFolder folder, int page, int pageSize, MailSearchRequest? search = null, CancellationToken ct = default)
-        => string.IsNullOrWhiteSpace(search?.Tag)
-            ? GetFolderPageAsync(userId, folder, page, pageSize, search, null, ct)
-            : GetTaggedFolderAsync(userId, folder, page, pageSize, search, ct);
+    public async Task<PagedResult<MailSummaryDto>> GetFolderAsync(Guid userId, MailFolder folder, int page, int pageSize, MailSearchRequest? search = null, CancellationToken ct = default)
+    {
+        var own = new Dictionary<Guid, OwnMail>();
+        var result = string.IsNullOrWhiteSpace(search?.Tag)
+            ? await GetFolderPageAsync(userId, folder, page, pageSize, search, null, own, ct)
+            : await GetTaggedFolderAsync(userId, folder, page, pageSize, search, own, ct);
+        return await WithOwnRowsAsync(result, own, userId, ct);
+    }
 
-    private async Task<PagedResult<MailSummaryDto>> GetFolderPageAsync(Guid userId, MailFolder folder, int page, int pageSize, MailSearchRequest? search, TagScope? tag, CancellationToken ct)
+    private async Task<PagedResult<MailSummaryDto>> GetFolderPageAsync(Guid userId, MailFolder folder, int page, int pageSize, MailSearchRequest? search, TagScope? tag, Dictionary<Guid, OwnMail> own, CancellationToken ct)
     {
         if (page < 1) page = 1;
         if (pageSize < 1) pageSize = 20;
@@ -443,17 +447,21 @@ public sealed partial class MailService(IPopDbContext db, INotificationGatewaySe
         if (tag is not null) query = query.Where(r => EF.Functions.Like(r.Mail.Subject.ToLower(), tag.Like));
         var totalCount = tag is null ? await query.CountAsync(ct) : tag.Total ?? await TagTotalAsync(query, tag, ct);
 
+        // Scheduled lists what leaves first on top; every other list is newest first.
+        var bySendTime = IsScheduledList(folder, search);
         var cursor = ListCursor.Parse(search?.After);
-        if (cursor is { } c0) query = After(query, c0);
+        if (cursor is { } c0) query = bySendTime ? AfterScheduled(query, c0) : After(query, c0);
 
         // A row shows a 120-character snippet, so only a bounded prefix of the body is read (never the whole HTML,
         // which can be megabytes) and only the columns the summary uses; nothing here is tracked or written back.
-        var items = await query
-            .OrderByDescending(r => r.IsPinned)
-            .ThenByDescending(r => r.Mail.SentAt ?? r.Mail.CreatedAt)
-            // Tie-breaker: a scheduled batch shares one SentAt, and without a unique key Skip/Take
-            // could repeat or drop a message between "Load more" pages.
-            .ThenByDescending(r => r.MailId)
+        // Tie-breaker MailId: a scheduled batch shares one SentAt, and without a unique key Skip/Take
+        // could repeat or drop a message between "Load more" pages.
+        var ordered = bySendTime
+            ? query.OrderByDescending(r => r.IsPinned).ThenBy(r => r.Mail.ScheduledAt ?? r.Mail.CreatedAt).ThenBy(r => r.MailId)
+            : query.OrderByDescending(r => r.IsPinned).ThenByDescending(r => r.Mail.SentAt ?? r.Mail.CreatedAt).ThenByDescending(r => r.MailId);
+        // False = EF leaves the own-mail columns out of the SQL altogether, so the Inbox pays nothing for them.
+        var ownRows = folder != MailFolder.Inbox || !string.IsNullOrWhiteSpace(search?.Label);
+        var items = await ordered
             .Skip(cursor is null ? (page - 1) * pageSize : 0)
             .Take(pageSize + 1)   // one extra row only tells whether there is a next page
             .Select(r => new
@@ -462,10 +470,27 @@ public sealed partial class MailService(IPopDbContext db, INotificationGatewaySe
                 Row = new MailRow(r.Mail.Id, r.Mail.SenderId, r.Mail.Sender.Name, r.Mail.Sender.Nik, r.Mail.Subject,
                     r.Mail.Body.Substring(0, SnippetSourceChars), r.Mail.SentAt, r.Mail.CreatedAt, r.Mail.HasAttachment,
                     r.Mail.ThreadCount, r.Mail.ThreadRootId, r.Mail.InReplyToId, r.Mail.Importance, r.Mail.ScheduledAt),
+                // Mail I wrote (MailService.OwnRows): null, and not even looked up, on everyone else's.
+                Status = ownRows && r.Mail.SenderId == userId && r.Folder != "inbox" ? r.Mail.Status : null,
+                r.Mail.RecipientCount,
+                Groups = ownRows && r.Mail.SenderId == userId && r.Folder != "inbox" ? r.Mail.RecipientGroupsJson : null,
+                Draft = ownRows && r.Mail.SenderId == userId && r.Folder != "inbox" && r.Mail.Status == "draft" ? r.Mail.DraftState : null,
+                // One value, in index order (MailId, UserId): stops at the first typed To person instead of reading and sorting
+                // every recipient; the name then comes by key. A projected object would make EF number the whole table (ROW_NUMBER).
+                FirstTo = ownRows && r.Mail.SenderId == userId && r.Folder != "inbox"
+                    ? db.Users.Where(u => u.Id == db.MailRecipients
+                        .Where(x => x.MailId == r.MailId && x.RecipientType == "to" && !x.ViaGroup && x.UserId != userId)
+                        .OrderBy(x => x.UserId).Select(x => (Guid?)x.UserId).FirstOrDefault()).Select(u => u.Name).FirstOrDefault()
+                    : null,
+                Since = ownRows && r.Mail.SenderId == userId && r.Folder != "inbox"
+                    ? db.AppSettings.Where(s => s.Key == MailReceipts.TrackedSinceKey).Select(s => s.ValueJson).FirstOrDefault()
+                    : null,
             })
             .ToListAsync(ct);
         var hasMore = items.Count > pageSize;
         if (hasMore) items.RemoveAt(pageSize);
+        foreach (var r in items.Where(r => r.Status is not null))
+            own[r.MailId] = new OwnMail(r.MailId, r.Status!, r.Row.SentAt, r.RecipientCount, r.Groups, r.Draft, r.FirstTo, r.Since);
 
         // Label per surat pada halaman ini (satu query untuk seluruh halaman).
         var mailIds = items.Select(r => r.MailId).ToList();
@@ -485,7 +510,7 @@ public sealed partial class MailService(IPopDbContext db, INotificationGatewaySe
             Folder = r.Folder,
         }).ToList();
         var last = hasMore ? items[^1] : null;
-        var next = last is null ? null : new ListCursor(last.IsPinned, last.Row.SentAt ?? last.Row.CreatedAt, last.MailId).Encode();
+        var next = last is null ? null : new ListCursor(last.IsPinned, bySendTime ? last.Row.ScheduledAt ?? last.Row.CreatedAt : last.Row.SentAt ?? last.Row.CreatedAt, last.MailId).Encode();
         return new PagedResult<MailSummaryDto>(dtos, totalCount, page, pageSize, next);
     }
 
@@ -596,7 +621,7 @@ public sealed partial class MailService(IPopDbContext db, INotificationGatewaySe
             // The reader always makes the cut, so a mass-mail recipient past the first 50 still reads "you and N others".
             .OrderBy(r => r.UserId == userId && r.RecipientType != "from" ? 0 : 1)
             .ThenBy(r => r.RecipientType == "to" ? 0 : r.RecipientType == "cc" ? 1 : r.RecipientType == "bcc" ? 2 : 3)
-            .ThenBy(r => r.CreatedAt)
+            .ThenBy(r => r.CreatedAt).ThenBy(r => r.UserId)   // one send = one CreatedAt: the list row names the same first person
             .Take(MailLimits.DetailRecipients + 1)
             .Include(r => r.User)
             .ToListAsync(ct);

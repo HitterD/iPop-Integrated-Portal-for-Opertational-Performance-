@@ -1,25 +1,29 @@
 @using IPop.Application.Mail
 @*
-    The sidebar "Tags" section (mockup docs/mockups/mail-tags.html): official tags (locked, set by Admin) and "My tags",
-    each with its unread Inbox count. Click = filter the open list by that tag; click again = clear. Presentational:
-    Mail.razor owns the filter. The phone has its own versions: Phone/Mail/MailTagSheetSection and MailTagStrip.
+    The sidebar "Tags" section: rows like the folders above it (colour dot + name) with the unread Inbox count, official
+    tags first, then "My tags" when there are any. The heading folds it; a tag the list is filtered by stays visible.
+    Click = filter the open list by that tag; click again = clear. Presentational: Mail.razor owns the filter. The phone
+    has its own versions: Phone/Mail/MailTagSheetSection and MailTagStrip.
 *@
 @if (Official.Count > 0 || Mine.Count > 0 || OnManage.HasDelegate)
 {
-    <div class="mlx-tsec mtag-sec-h">Tags
+    <div class="mlx-tsec mtag-sec-h">
+        <button type="button" class="mtag-fold" aria-expanded="@(Folded ? "false" : "true")" @onclick="OnFold">Tags<i data-lucide="chevron-down"></i></button>
         @if (OnManage.HasDelegate)
         {
             <button type="button" class="mlx-ib" title="My tags" aria-label="Manage my tags" @onclick="OnManage"><i data-lucide="plus"></i></button>
         }
     </div>
-    @if (Official.Count > 0)
+    @if (Folded)
     {
-        <div class="mtag-sub"><i data-lucide="lock"></i>Official · set by Admin</div>
-        @foreach (var t in Official) { @Row(t) }
+        @foreach (var t in Official.Concat(Mine).Where(IsOn)) { @Row(t) }
     }
-    <div class="mtag-sub"><i data-lucide="user"></i>My tags</div>
-    @if (Mine.Count == 0) { <div class="mlx-empty">No tags of your own</div> }
-    @foreach (var t in Mine) { @Row(t) }
+    else
+    {
+        @foreach (var t in Official) { @Row(t) }
+        @if (Mine.Count > 0) { <div class="mtag-mine">My tags</div> }
+        @foreach (var t in Mine) { @Row(t) }
+    }
 }
 
 @code {
@@ -30,14 +34,18 @@
     [Parameter] public string? Active { get; set; }
     [Parameter] public EventCallback<string> OnPick { get; set; }
     [Parameter] public EventCallback OnManage { get; set; }
+    [Parameter] public bool Folded { get; set; }
+    [Parameter] public EventCallback OnFold { get; set; }
+
+    private bool IsOn(MailTagDto t) => string.Equals(Active, t.Name, StringComparison.OrdinalIgnoreCase);
 
     private RenderFragment Row(MailTagDto t) => __builder =>
     {
-        var on = string.Equals(Active, t.Name, StringComparison.OrdinalIgnoreCase);
+        var on = IsOn(t);
         var n = Unread.GetValueOrDefault(t.Id);
         <button type="button" class="mlx-tn mtag-tn @(on ? "on" : "")" aria-pressed="@(on ? "true" : "false")"
                 title="@(n > 0 ? $"{n} unread in Inbox" : "No unread mail")" @onclick="() => OnPick.InvokeAsync(t.Name)">
-            <MailTagChip Tag="t" />
+            <span class="mlx-ldot" style="background:@t.Color"></span><span class="lbl">@t.Name</span>
             @if (n > 0) { <span class="mlx-n">@n.ToString("N0")</span> }
         </button>
     };

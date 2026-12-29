@@ -1,16 +1,18 @@
 @using IPop.Application.Mail
-@using IPop.Web.Components.Mail
-@* Phone Mailboxes sheet: the Tags section, same rows as the Labels group above it. Mail.razor owns the filter. *@
-<div class="ph-sec m-mail-lbls-h"><span>Tags</span>
+@* Phone Mailboxes sheet: the Tags section, rows like the folders (colour dot + name); the heading folds it. Mail.razor
+   owns the filter. *@
+<div class="ph-sec m-mail-lbls-h">
+    <button type="button" class="mtag-fold" aria-expanded="@(Folded ? "false" : "true")" @onclick="OnFold">Tags<i data-lucide="chevron-down"></i></button>
     @if (OnManage.HasDelegate) { <button type="button" class="ph-ib" aria-label="Manage my tags" @onclick="OnManage"><i data-lucide="plus"></i></button> }
 </div>
-<div class="ph-group m-mail-lbls">
-    @if (Official.Count > 0) { <p class="m-mail-none mtag-subh"><i data-lucide="lock"></i>Official · set by Admin</p> }
-    @foreach (var t in Official) { @Row(t) }
-    <p class="m-mail-none mtag-subh"><i data-lucide="user"></i>My tags</p>
-    @if (Mine.Count == 0) { <p class="m-mail-none">No tags of your own yet</p> }
-    @foreach (var t in Mine) { @Row(t) }
-</div>
+@if (!Folded && Official.Count + Mine.Count > 0)
+{
+    <div class="ph-group m-mail-lbls m-mail-tags">
+        @foreach (var t in Official) { @Row(t) }
+        @if (Mine.Count > 0) { <p class="mtag-mine">My tags</p> }
+        @foreach (var t in Mine) { @Row(t) }
+    </div>
+}
 
 @code {
     [Parameter] public IReadOnlyList<MailTagDto> Official { get; set; } = [];
@@ -19,14 +21,16 @@
     [Parameter] public string? Active { get; set; }
     [Parameter] public EventCallback<string> OnPick { get; set; }
     [Parameter] public EventCallback OnManage { get; set; }
+    [Parameter] public bool Folded { get; set; }
+    [Parameter] public EventCallback OnFold { get; set; }
 
     private RenderFragment Row(MailTagDto t) => __builder =>
     {
         var on = string.Equals(Active, t.Name, StringComparison.OrdinalIgnoreCase);
         var n = Unread.GetValueOrDefault(t.Id);
         <button type="button" class="ph-row @(on ? "on" : "")" aria-pressed="@(on ? "true" : "false")" @onclick="() => OnPick.InvokeAsync(t.Name)">
-            <MailTagChip Large="true" Tag="t" />
-            <span class="ph-row-main"></span>
+            <span class="ph-row-lead"><span class="mlx-ldot" style="background:@t.Color"></span></span>
+            <span class="ph-row-main"><span class="ph-row-title">@t.Name</span></span>
             @if (n > 0) { <span class="ph-row-meta">@n.ToString("N0")</span> }
         </button>
     };

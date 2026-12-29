@@ -4,7 +4,8 @@
     One message row in the list (mockup mail-layout-outlook.html v3). Compact = 2 lines: sender · count · meta · time /
     subject — preview · label chips. Comfortable = 3 lines: sender / subject · chips / preview.
     Label chips sit right-aligned: the first two, then +N. The first chip's name stays readable when the list is narrow
-    (the text truncates instead); "Arsip EPop" is the archive icon by the time, never a chip. Classes are mlr-* only.
+    (the text truncates instead); "Arsip EPop" is not shown on a row. Mail I wrote shows who it went to ("To: Name +2")
+    and its read state (MailRowReceipt). Classes are mlr-* only.
 *@
 <div class="mlr @(Item.IsRead ? "" : "unread") @(Selected ? "sel" : "") @(Checked ? "checked" : "") @(Comfortable ? "mlr-comfy" : "") @(Item.IsPinned ? "pinned" : "") @ExtraClass"
      role="listitem" data-mail-row="@Item.Id" aria-selected="@(Checked ? "true" : "false")" aria-current="@(Selected ? "true" : null)"
@@ -20,13 +21,13 @@
         <div class="mlr-line mlr-l1">
             @if (Item.IsPinned) { <span class="mlr-pin" title="Pinned to top"><i data-lucide="pin"></i></span> }
             @if (Item.Importance == "high") { <span class="mlr-imp" title="High importance"><i data-lucide="alert-circle"></i></span> }
-            <span class="mlr-from">@Text(MailReceiptView.TitleCase(Item.SenderName))</span>
+            @if (Item.To is { } to) { @Recipients(to) } else { <span class="mlr-from">@Text(MailReceiptView.TitleCase(Item.SenderName))</span> }
             @if (Item.ThreadCount > 1) { <span class="mlr-cnt">@Item.ThreadCount</span> }
             <span class="mlr-meta">
                 @if (Item.IsMuted) { <span title="Thread muted"><i data-lucide="bell-off"></i></span> }
                 @if (Item.IsStarred) { <span class="mlr-star" title="Starred"><i data-lucide="star"></i></span> }
                 @if (Item.HasAttachment) { <span title="Has attachment"><i data-lucide="paperclip"></i></span> }
-                @if (MailEpop.IsImported(Item.Labels)) { <span class="mlr-arc" title="Imported from EPop" aria-label="Imported from EPop"><i data-lucide="archive"></i></span> }
+                <MailRowReceipt Read="Item.Read" />
                 <span class="mlr-time">@Time</span>
             </span>
             @if (Actions is not null)
@@ -73,6 +74,20 @@
         if (Parsed.Tags.Count == 0) return;
         <span class="mtags">@foreach (var t in Parsed.Tags) { <MailTagChip Tag="t" /> }</span>
     };
+
+    private RenderFragment Recipients(MailRowTo to) => __builder =>
+    {
+        <span class="mlr-from mlr-to">
+            @if (to.Name is null && to.More == 0) { <span class="none">No recipients yet</span> }
+            else
+            {
+                <span class="k">To:</span><span class="nm">@if (to.Name is { } name) { @Text(MailRecipientLine.GroupTitle(name)) } else { <text>@People(to.More)</text> }</span>
+                @if (to.Name is not null && to.More > 0) { <span class="mo">+@to.More.ToString("N0", System.Globalization.CultureInfo.InvariantCulture)</span> }
+            }
+        </span>
+    };
+
+    private static string People(int n) => n == 1 ? "1 person" : $"{n.ToString("N0", System.Globalization.CultureInfo.InvariantCulture)} people";
 
     private RenderFragment Text(string? s) => Highlight is null ? b => b.AddContent(0, s) : Highlight(s);
 
