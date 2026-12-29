@@ -41,6 +41,7 @@
             <button type="button" class="callx-btn callx-ghost" @onclick="PlayTone"><i data-lucide="volume-2"></i> Play test tone</button>
         </section>
 
+        <p class="callx-test-note">This is only a test. Calls and meetings use your computer's default microphone and speaker; to use another one, choose it under Audio during the call.</p>
         <div class="callx-dialog-foot">
             <button type="button" class="callx-btn callx-accept" @onclick="Close">Done</button>
         </div>
@@ -91,6 +92,7 @@
 
     private List<AppOption> InputOptions => devices.Inputs.Count == 0
         ? [new AppOption("", "No microphone detected yet")]
+        : AudioPanel.Unnamed(devices.Inputs) ? [new AppOption("", "Default microphone (not allowed yet)")]
         : devices.Inputs.Select(d => new AppOption(d.Id, d.Label)).ToList();
 
     private List<AppOption> OutputOptions => devices.Outputs.Count == 0

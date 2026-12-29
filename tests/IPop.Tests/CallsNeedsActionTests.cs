@@ -131,6 +131,39 @@ public sealed class CallsNeedsActionTests
         Assert.Empty(h.Open(h.Andi));
     }
 
+    private sealed class SeriesRealtime : IRealtime
+    {
+        public System.Collections.Concurrent.ConcurrentQueue<(string Nik, string Event, object? Payload)> Sent { get; } = [];
+        public Task ToAllAsync(string evt, object? payload = null, CancellationToken ct = default) => Task.CompletedTask;
+        public Task ToGroupAsync(string group, string evt, object? payload = null, CancellationToken ct = default) => Task.CompletedTask;
+        public Task ToUserAsync(string nik, string evt, object? payload = null, CancellationToken ct = default) { Sent.Enqueue((nik, evt, payload)); return Task.CompletedTask; }
+        public Task ToUsersAsync(IEnumerable<string> niks, string evt, object? payload = null, CancellationToken ct = default)
+        { foreach (var n in niks) Sent.Enqueue((n, evt, payload)); return Task.CompletedTask; }
+    }
+
+    /// The banner of a missed ring and the ring itself look again on meetingChanged; for a series it names no meeting.
+    [Theory]
+    [InlineData("following", true)]
+    [InlineData("all", true)]
+    [InlineData("following", false)]
+    [InlineData("all", false)]
+    public async Task Changing_or_deleting_a_series_tells_everyone_in_it_also_who_was_taken_off(string scope, bool delete)
+    {
+        var realtime = new SeriesRealtime();
+        await using var h = await Host.StartAsync(realtime: realtime);
+        var first = (await h.PostAsync("/api/calendar/events", h.Org, Event("Daily", "D;C:3", h.Andi))).GetProperty("id").GetGuid();
+        realtime.Sent.Clear();
+        if (delete) await h.SendAsync(HttpMethod.Delete, $"/api/calendar/events/{first}?scope={scope}", h.Org);
+        else await h.PutAsync($"/api/calendar/events/{first}?scope={scope}", h.Org, new { title = "Daily", startAt = At, endAt = At.AddHours(1), attendeeIds = new[] { h.Budi.Id } });
+        foreach (var who in delete ? new[] { h.Org, h.Andi } : [h.Org, h.Andi, h.Budi])
+        {
+            Assert.Contains((who.Nik, RealtimeEvents.MeetingChanged, (object?)Guid.Empty), realtime.Sent);
+            Assert.Contains(realtime.Sent, s => s.Nik == who.Nik && s.Event == RealtimeEvents.CalendarChanged);
+        }
+        using var db = h.T.Verify();
+        if (!delete) Assert.DoesNotContain(db.MeetingAttendees, a => a.UserId == h.Andi.Id);
+    }
+
     // ---------------------------------------------------------------- the meeting moves
 
     [Theory]
@@ -412,7 +445,7 @@ public sealed class CallsNeedsActionTests
         public static NotificationGatewayService Gateway(IPopDbContext db) =>
             new(db, new Hasher(), NullLogger<NotificationGatewayService>.Instance, new Quiet(), new PushQueue());
 
-        public static async Task<Host> StartAsync(INotificationNeeds? needs = null)
+        public static async Task<Host> StartAsync(INotificationNeeds? needs = null, IRealtime? realtime = null)
         {
             var t = new TestDb();
             var b = WebApplication.CreateBuilder();
@@ -423,7 +456,7 @@ public sealed class CallsNeedsActionTests
             b.Services.AddScoped<INotificationGatewayService>(sp => Gateway(sp.GetRequiredService<IPopDbContext>()));
             b.Services.AddScoped<INotificationNeeds>(sp => needs ?? new NotificationNeeds(sp.GetRequiredService<IPopDbContext>(), NullLogger<NotificationNeeds>.Instance));
             b.Services.AddSingleton<IPermissionEvaluator, AllowAll>();
-            b.Services.AddSingleton(NullService.Of<IRealtime>());
+            b.Services.AddSingleton(realtime ?? NullService.Of<IRealtime>());
             b.Services.AddSingleton(NullService.Of<IPop.Application.MeetingRooms.IMeetingRecordingService>());
             b.Services.AddSingleton<ILiveKitTokenService, FakeLiveKit>();
             b.Services.AddSignalR();

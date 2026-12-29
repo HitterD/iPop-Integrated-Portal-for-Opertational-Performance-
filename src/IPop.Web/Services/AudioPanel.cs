@@ -29,11 +29,16 @@ public record AudioPanel(
             return Routes!.Select(r => new Row(r.Id, RouteIcon(r.Type), RouteTitle(r), RouteSub(r.Type), r.Active)).ToList();
         if (IsIos || !OutputSupported) return [];
         if (Outputs.Count == 0) return [new Row("", "volume-2", "System default", null, true)];
+        if (Unnamed(Outputs)) return [new Row("", "volume-2", "Default speaker", null, true)];
         return Outputs.Select(o => DeviceRow(o, "volume-2", (OutputId ?? "") == o.Id)).ToList();
     }
 
+    /// Before the microphone is allowed the browser lists one device without a name: not something to pick, only "the default".
+    public static bool Unnamed(List<AudioDevice> list) => list.Count > 0 && list.All(d => d.Id == "" && NamelessRx.IsMatch(d.Label));
+    private static readonly Regex NamelessRx = new(@"^(Microphone|Speaker) \d+$", RegexOptions.CultureInvariant);
+
     public List<Row> MicrophoneRows() =>
-        Inputs.Select(i => DeviceRow(i, "mic", (InputId ?? "") == i.Id)).ToList();
+        Unnamed(Inputs) ? [new Row("", "mic", "Default microphone", "Not allowed yet", true)] : Inputs.Select(i => DeviceRow(i, "mic", (InputId ?? "") == i.Id)).ToList();
 
     /// The Audio button's icon: where sound goes now.
     public string Icon

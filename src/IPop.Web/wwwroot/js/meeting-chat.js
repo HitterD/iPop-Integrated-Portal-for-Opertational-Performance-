@@ -159,7 +159,8 @@
         document.addEventListener('click', swallow, { capture: true, once: true });
         document.addEventListener('pointerup', () => setTimeout(() => document.removeEventListener('click', swallow, true), 60), { once: true });
         navigator.vibrate?.(10);
-        ref.invokeMethodAsync('OnHold', line.dataset.mcHold).catch(() => {});
+        ref.invokeMethodAsync('OnHold', line.dataset.mcHold)
+          .then(() => requestAnimationFrame(() => root.querySelector('.mc-menu')?.scrollIntoView({ block: 'nearest' }))).catch(() => {});
       }, 450);
     });
     root.addEventListener('pointermove', e => { if (Math.hypot(e.clientX - x, e.clientY - y) > 10) cancel(); });

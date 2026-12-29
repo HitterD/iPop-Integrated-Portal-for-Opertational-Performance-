@@ -22,6 +22,7 @@
                 <div class="m-meet-name">
                     <b>@room.Name</b>
                     @if (Rooms.Locked) { <span class="m-meet-locked" role="status"><i data-lucide="lock"></i>Locked</span> }
+                    @if (Rooms.Reconnecting) { <span class="m-meet-locked mr-reconn" role="status"><i data-lucide="wifi-off"></i>Reconnecting…</span> }
                 </div>
                 @if (Recording) { <span class="m-meet-rec" role="status">REC</span> }
                 <button type="button" class="mx-gear" aria-label="Meeting settings" aria-haspopup="dialog" aria-expanded="@(audioOpen ? "true" : "false")" @onclick="OpenSettings"><i data-lucide="settings"></i></button>
@@ -37,6 +38,7 @@
                 {
                     <span class="mr-locked" role="status" title="Only invited people can join"><i data-lucide="lock"></i>Locked</span>
                 }
+                @if (Rooms.Reconnecting) { <span class="mr-locked mr-reconn" role="status"><i data-lucide="wifi-off"></i>Reconnecting…</span> }
             </div>
             @if (Rooms.RecordingServer is { } srv)
             {
@@ -462,11 +464,24 @@
         Phone.Changed += OnPhoneChanged;
         Rooms.Changed += OnChanged;
         Rooms.Notice += OnNotice;
+        Rooms.ConfirmLeave = room => Confirm.AskAsync($"Leave {room}?", $"You're in a meeting in {room}. Joining another one takes you out of it.", "Leave and join", false);
         tick = new(_ => { if (Rooms.Room is not null && !Rooms.Minimized) _ = InvokeAsync(TickAsync); }, null, 1000, 1000);
+    }
+
+    /// The page was reloaded in the middle of a meeting.
+    private async Task OfferRejoinAsync()
+    {
+        if (await Rooms.LostVisitAsync() is not { } visit) return;
+        Toasts.ShowUndo($"You left {visit.Name} when the page reloaded.", async () =>
+        {
+            var (error, _) = await Rooms.JoinMeetingAsync(visit.Key, visit.MeetingId);
+            if (error is not (null or "busy" or "stay")) Toasts.Show($"Couldn't get back into {visit.Name}. Open the meeting in Calls & Meetings.", ToastKind.Warning);
+        }, "Rejoin", 30000, "video");
     }
 
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
+        if (firstRender) _ = OfferRejoinAsync();
         if (Rooms.Room is null) return;
         if (focusInvite && inviteOpen)
         {
@@ -579,6 +594,7 @@
         Phone.Changed -= OnPhoneChanged;
         Rooms.Changed -= OnChanged;
         Rooms.Notice -= OnNotice;
+        Rooms.ConfirmLeave = null;
         CancelIsland();
         toastCts?.Cancel(); toastCts?.Dispose();
         tick?.Dispose();

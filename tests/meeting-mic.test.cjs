@@ -26,12 +26,11 @@ function harness({ permission = 'granted', open = async () => {} } = {}) {
     constructor(options) {
       this.options = options; this.handlers = {}; this.remoteParticipants = new Map(); this.metadata = '';
       const pubs = new Map(), lp = this.localParticipant = {
-        identity: 'me', permissions: { canPublish: true, canPublishSources: [] }, isMicrophoneEnabled: false, getTrackPublication: s => pubs.get(s),
+        identity: 'me', permissions: { canPublish: true, canPublishSources: [] }, get isMicrophoneEnabled() { const p = pubs.get(S.Microphone); return !!p && !p.isMuted; }, getTrackPublication: s => pubs.get(s),
         publishTrack: async t => { steps.push(t.isMuted ? 'publish muted' : 'PUBLISH OPEN'); pubs.set(S.Microphone, { track: t, get isMuted() { return t.isMuted; } }); },
         setMicrophoneEnabled: async on => {
           if (on && !pubs.has(S.Microphone)) { await env.open(); const t = micTrack(); pubs.set(S.Microphone, { track: t, get isMuted() { return t.isMuted; } }); }
           if (pubs.has(S.Microphone)) pubs.get(S.Microphone).track.isMuted = !on;
-          lp.isMicrophoneEnabled = on;
         },
       };
       env.room = this;
@@ -113,6 +112,44 @@ for (const [name, message, permission, code] of [
   h.env.open = async () => {};
   assert.equal(await h.api.setMic(true), true);
   assert.equal(h.last('OnMicProblem'), null);
+});
+
+test('the first Unmute opens the microphone itself and publishes it once', async () => {
+  const h = harness({ permission: 'prompt' });
+  await h.api.join('ws://x', 't', h.ref, {});
+  await settle();
+  assert.equal(await h.api.setMic(true), true);
+  assert.deepEqual(h.steps, ['PUBLISH OPEN']);
+  assert.equal(await h.api.setMic(false), false);
+  assert.equal(await h.api.setMic(true), true);
+  assert.deepEqual(h.steps, ['PUBLISH OPEN'], 'later ones only mute and unmute');
+});
+
+for (const next of [false, true]) test(`left while the browser asked, then Allow: the microphone goes off at once${next ? ', also from inside the next meeting' : ''}`, async () => {
+  let release; const h = harness({ permission: 'prompt', open: () => new Promise(r => { release = r; }) });
+  await h.api.join('ws://x', 't', h.ref, {});
+  await settle();
+  const on = h.api.setMic(true);
+  await settle();
+  await h.api.leave();
+  if (next) { await h.api.join('ws://x', 't2', h.ref, {}); await settle(); }
+  const answer = release;
+  answer();
+  assert.equal(await on, false);
+  assert.deepEqual(h.steps, ['stop']);
+  if (!next) return;
+  h.env.open = async () => {};
+  assert.equal(await h.api.setMic(true), true, 'Unmute works in the next meeting');
+  assert.deepEqual(h.steps, ['stop', 'PUBLISH OPEN']);
+});
+
+test('a dropped connection is told as "reconnecting", also when only the signal is lost', async () => {
+  const h = harness();
+  await h.api.join('ws://x', 't', h.ref, {});
+  for (const [state, said] of [['signalReconnecting', 'reconnecting'], ['connected', 'connected'], ['reconnecting', 'reconnecting']]) {
+    h.env.room.handlers[sdk.RoomEvent.ConnectionStateChanged](state);
+    assert.equal(h.last('OnRoomState'), said);
+  }
 });
 
 test('a microphone that fails while joining is told too', async () => {

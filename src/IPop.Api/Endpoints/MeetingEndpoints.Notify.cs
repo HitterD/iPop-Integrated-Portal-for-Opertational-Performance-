@@ -133,6 +133,20 @@ public static partial class MeetingEndpoints
         catch { /* realtime is a hint */ }
     }
 
+    /// Many meetings of a repeating series changed or went at once: calendarChanged, and meetingChanged that names none of them
+    /// (lists, a ring and the banner of a missed one ask again).
+    public static async Task NotifySeriesChangedAsync(IPopDbContext db, IRealtime realtime, IEnumerable<Guid> userIds, CancellationToken ct)
+    {
+        try
+        {
+            var niks = await NiksAsync(db, userIds, ct);
+            if (niks.Count == 0) return;
+            await realtime.ToUsersAsync(niks, RealtimeEvents.MeetingChanged, Guid.Empty, ct);
+            await realtime.ToUsersAsync(niks, RealtimeEvents.CalendarChanged, ct: ct);
+        }
+        catch { /* realtime is a hint */ }
+    }
+
     /// Someone is out of a chat group or back in it: their coming group events went or came (GroupEventAccess), with the
     /// notifications. No meeting is named: lists reload, an open detail of another meeting stays.
     public static async Task NotifyGroupEventsAsync(IPopDbContext db, IRealtime realtime, Guid userId, CancellationToken ct)
