@@ -49,9 +49,13 @@ public sealed record MeetingRing(Guid RingId, Guid MeetingId, string Title, stri
     }
 }
 
-/// "meetingRingEnded": joined | declined | cancelled | removed. A missed ring ends by itself. Joining without an open
-/// ring sends an empty ringId.
-public sealed record MeetingRingEnded(Guid RingId, Guid MeetingId, string? Reason);
+/// "meetingRingEnded": joined | declined | replied (answered outside the ring) | cancelled | removed. A missed ring ends
+/// by itself. Answering without an open ring sends an empty ringId.
+public sealed record MeetingRingEnded(Guid RingId, Guid MeetingId, string? Reason)
+{
+    /// The person answered it themselves: the invitation is dealt with.
+    public bool ByMe => Reason is "joined" or "declined" or "replied";
+}
 
 /// One ring card at a time, and what happens to the meeting's invitation notification meanwhile (either of the two may
 /// arrive first). Held while the card shows; given back when the ring was missed; dropped when it was answered.

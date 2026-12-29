@@ -32,8 +32,8 @@ public sealed partial class NotifierApp
         {
             if (ringGate.Ends(e)) EndRing(missed: false);
             if (e.RingId != Guid.Empty) ringGate.Over(e.RingId);
-            // Answered in the web or on another device, card here or not: the invitation is dealt with.
-            if (e.Reason is not ("joined" or "declined")) return;
+            // Answered in the web or on another device, card here or not.
+            if (!e.ByMe) return;
             Log.Info("ring", "meeting " + e.Reason + " elsewhere; its invitation is taken down");
             ringGate.Answered(e.MeetingId, DateTime.UtcNow);
             popups.TakeInvites(e.MeetingId);

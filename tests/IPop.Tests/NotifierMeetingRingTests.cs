@@ -112,6 +112,15 @@ public class NotifierMeetingRingTests
     }
 
     [Theory]
+    [InlineData("joined", true)]
+    [InlineData("declined", true)]
+    [InlineData("replied", true)]
+    [InlineData("cancelled", false)]
+    [InlineData("removed", false)]
+    public void My_own_answer_takes_the_invitation_down(string reason, bool mine) =>
+        Assert.Equal(mine, new MeetingRingEnded(Guid.Empty, Meeting, reason).ByMe);
+
+    [Theory]
     [InlineData("ringing", "invited", true)]   // a 1:1 rings me
     [InlineData("ringing", "accepted", true)]  // my own outgoing call
     [InlineData("active", "accepted", true)]
