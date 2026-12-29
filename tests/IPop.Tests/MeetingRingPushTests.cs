@@ -285,6 +285,42 @@ public class MeetingRingPushTests
         Assert.Equal(["notif"], w.Out.Kinds);
     }
 
+    [Theory]
+    [InlineData("declined", 6)]
+    [InlineData("declined", 29)]
+    [InlineData("removed", 6)]
+    public async Task InvitedAgainRightAfterAnswering_GetsTheNewInvitation_Once(string reason, int secondsLater)
+    {
+        using var w = new World();
+        w.Device();
+        var ring = w.Invite();
+        await w.RunAsync(Now, 2);
+        w.Rings.End(ring, reason, Now.AddSeconds(4));
+        w.Change(ring, Now.AddSeconds(4));
+        await w.RunAsync(Now.AddSeconds(4), 2);
+
+        w.Notice(Now.AddSeconds(secondsLater));   // no second ring: the last one is less than a minute ago
+        await w.RunAsync(Now.AddSeconds(secondsLater), 60);
+
+        Assert.Equal([Ring, "close", "notif"], w.Out.Kinds);   // and nothing from the first invitation, which was answered
+    }
+
+    [Fact]
+    public async Task AnsweredBeforeItsOwnInvitationWasSaved_ShowsNothingMore()
+    {
+        using var w = new World();
+        w.Device();
+        var ring = w.Invite(notice: false);
+        await w.RunAsync(Now);
+        w.Rings.End(ring, "joined", Now.AddSeconds(1));
+        w.Change(ring, Now.AddSeconds(1));
+        w.Notice(Now.AddSeconds(2));
+
+        await w.RunAsync(Now.AddSeconds(2), 60);
+
+        Assert.Equal([Ring, "close"], w.Out.Kinds);
+    }
+
     [Fact]
     public async Task PasscodeInTheMeetingTitle_StaysOut()
     {
