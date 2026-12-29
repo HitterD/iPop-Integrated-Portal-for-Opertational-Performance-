@@ -23,13 +23,13 @@ public sealed class MeetingInvites(IPopDbContext db, ILiveKitRoomAdmin liveKit, 
         try { return await TryInviteAsync(inviter, meetingId, people, ct); }
         catch (Exception e) when (IsRace(e))
         {
-            // Someone invited the same people at the same moment and won: look again, once.
+            // Another change of the meeting wrote the same people at the same moment (Edit does not take the lock below): look again, once.
             db.ChangeTracker.Clear();
             return await TryInviteAsync(inviter, meetingId, people, ct);
         }
     }
 
-    /// The other invitation wrote the same person first (23505), or the two waited for each other (40P01, 40001). EF hands these
+    /// The other change wrote the same person first (23505), or the two waited for each other (40P01, 40001). EF hands these
     /// over wrapped, a deadlock even as an InvalidOperationException.
     private static bool IsRace(Exception e)
     {
@@ -40,11 +40,20 @@ public sealed class MeetingInvites(IPopDbContext db, ILiveKitRoomAdmin liveKit, 
 
     private async Task<Outcome> TryInviteAsync(Guid inviter, Guid meetingId, IReadOnlyCollection<Guid> people, CancellationToken ct)
     {
+        var location = await db.Meetings.AsNoTracking().Where(x => x.Id == meetingId).Select(x => x.Location).FirstOrDefaultAsync(ct);
+        if (HallBooking.RoomKey(location) is not { } key) return new("not_found", [], []);
+        var inside = await InsideAsync(key, meetingId, ct);   // LiveKit is asked before the lock, so nobody waits for it
+        // One invitation at a time per meeting, from reading who is on it until it is saved: the next one sees these people.
+        await using var turn = db.Database.IsNpgsql() && db.Database.CurrentTransaction is null ? await db.Database.BeginTransactionAsync(ct) : null;
+        if (turn is not null)
+        {
+            var lockKey = $"ipop-meeting-invite-{meetingId:N}";
+            await db.Database.ExecuteSqlInterpolatedAsync($"SELECT pg_advisory_xact_lock(hashtext({lockKey}))", ct);
+        }
         var m = await db.Meetings.Include(x => x.Attendees).FirstOrDefaultAsync(x => x.Id == meetingId, ct);
-        if (m is null || HallBooking.RoomKey(m.Location) is not { } key) return new("not_found", [], []);
+        if (m is null) return new("not_found", [], []);
         var organizer = m.OrganizerId == inviter;
         var role = await RoomAccess.RoleAsync(db, new Booking(m.Id, m.Title, m.StartAt, m.EndAt, m.OrganizerId, null), inviter, ct);
-        var inside = await InsideAsync(key, meetingId, ct);
         if (!organizer && role != "invited" && !(role == "guest" && inside.Contains(inviter))) return new("not_found", [], []);
         if (m.Status == MeetingStatus.Cancelled) return new("cancelled", [], []);
         var now = DateTime.UtcNow;
@@ -90,6 +99,7 @@ public sealed class MeetingInvites(IPopDbContext db, ILiveKitRoomAdmin liveKit, 
                 foreach (var id in added)
                     db.MeetingReminders.Add(new MeetingReminder { Id = Guid.NewGuid(), MeetingId = m.Id, UserId = id, SendAt = sendAt });
             await db.SaveChangesAsync(ct);
+            if (turn is not null) await turn.CommitAsync(ct);
         }
         return new(null, results, [.. added, .. again]);
     }

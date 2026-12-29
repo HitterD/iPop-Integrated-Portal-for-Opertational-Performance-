@@ -68,24 +68,30 @@ public class MeetingInviteRaceTests
         Assert.Equal(2, t.Verify().MeetingAttendees.Count(x => x.MeetingId == m.Id));
     }
 
-    /// Real PostgreSQL only (IPOP_TEST_PG); without it nothing runs.
-    [Fact]
-    public async Task Inviting_the_same_people_together_never_fails_on_postgres()
+    /// Real PostgreSQL only (IPOP_TEST_PG); without it nothing runs. Two and four people press Invite together.
+    [Theory]
+    [InlineData(2, 80)]
+    [InlineData(4, 25)]
+    public async Task Inviting_the_same_people_together_never_fails_on_postgres(int inviters, int rounds)
     {
         if (!OnPostgres) return;
         using var t = new TestDb();
-        var (org, andi) = (t.AddUser("O1"), t.AddUser("A1"));
+        var by = Enumerable.Range(0, inviters).Select(i => t.AddUser($"I{i}")).ToArray();
         var people = Enumerable.Range(0, 8).Select(i => t.AddUser($"P{i}").Id).ToList();
-        for (var round = 0; round < 25; round++)
+        var failed = new List<string>();
+        for (var round = 0; round < rounds; round++)
         {
-            var m = Book(t, org, andi);
-            await Task.WhenAll(new[] { org.Id, andi.Id }.Select(by => Task.Run(async () =>
+            var m = Book(t, by[0], by[1..]);
+            var invited = await Task.WhenAll(by.Select(u => Task.Run(async () =>
             {
                 await using var db = t.Verify();
-                Assert.Null((await new MeetingInvites(db, new FakeRoomAdmin()).InviteAsync(by, m.Id, people, default)).Error);
+                try { return (await new MeetingInvites(db, new FakeRoomAdmin()).InviteAsync(u.Id, m.Id, people, default)).Invited.Count; }
+                catch (Exception e) { lock (failed) failed.Add(e.GetBaseException().Message); return 0; }
             })));
-            Assert.Equal(9, t.Verify().MeetingAttendees.Count(x => x.MeetingId == m.Id));
+            if (failed.Count == 0) Assert.Equal(8, invited.Sum());     // each person is invited (and told) once
+            Assert.Equal(8 + inviters - 1, t.Verify().MeetingAttendees.Count(x => x.MeetingId == m.Id));
         }
+        Assert.True(failed.Count == 0, $"{failed.Count} of {rounds * inviters} failed: {string.Join("; ", failed.Distinct())}");
     }
 
     [Fact]
