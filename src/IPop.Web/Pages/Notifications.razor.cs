@@ -202,6 +202,7 @@ public partial class Notifications
         "ack" => ("Confirm reading", "book-open-check"),
         "task" => (DueText(n), "calendar-clock"),
         "call" => ("Missed call", "phone-missed"),
+        "download" => (n.NeedsUntil is { } until ? $"Download by {until.ToLocalTime():d MMM}" : "Download your copy", "download"),
         "reply" => n.HasMention ? ("Mentioned you", "at-sign") : ("Reply needed", "reply"),
         _ => null,
     };
@@ -222,7 +223,7 @@ public partial class Notifications
             "task" => "kanban",
             "meeting" => e == "call.missed" ? "phone-missed" : e.StartsWith("calendar.") ? "calendar-days" : "calendar-clock",
             "news" => e.StartsWith("memo.") ? "megaphone" : "newspaper",
-            _ => e.StartsWith("system.epop") ? "archive" : u.StartsWith("/notes") ? "notebook-pen" : u.StartsWith("/files") ? "folder" : "shield-check",
+            _ => e.StartsWith("system.epop") ? "archive" : u.StartsWith("/notes") ? "notebook-pen" : u.StartsWith("/files") || KeptEditOf(n) is not null ? "folder" : "shield-check",
         };
     }
 
@@ -270,6 +271,7 @@ public partial class Notifications
             "task" => "Tasks",
             "news" => e.StartsWith("memo.") ? "Memo" : "News",
             "mail" => "Mail",
+            _ when KeptEditOf(n) is not null => "Files",
             _ => n.TargetUrl?.StartsWith("/notes") == true ? "Notes" : n.TargetUrl?.StartsWith("/hub") == true ? "The Hub" : "iPop",
         };
     }

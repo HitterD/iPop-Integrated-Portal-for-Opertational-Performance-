@@ -22,8 +22,12 @@ public partial class Notifications
     protected override async Task OnInitializedAsync()
     {
         Layout?.SetHeader("Notifications", "Notification center");
-        await Task.WhenAll(LoadPreferences(), LoadTagFilter());
-        await ReloadAsync();
+        try
+        {
+            await Task.WhenAll(LoadPreferences(), LoadTagFilter());
+            await ReloadAsync();
+        }
+        finally { firstLoad.TrySetResult(); }
         Notifs.UnreadChanged += OnLiveInboxChanged;
         Notifs.InboxSynced += OnLiveInboxChanged;
         Notifs.PreferencesChanged += OnLivePreferencesChanged;
@@ -131,7 +135,7 @@ public partial class Notifications
         hasMore = fetched.HasMore;
         SetShellUnread(unreadCount);
 
-        if (selectedItem is null && !showPrefs && !Phone.IsPhone)
+        if (selectedItem is null && !showPrefs && !Phone.IsPhone && string.IsNullOrEmpty(Open))   // a link opens its own row
         {
             selectedItem = items.FirstOrDefault();
             if (selectedItem is not null) _ = LoadDetailAsync(selectedItem);
@@ -139,8 +143,8 @@ public partial class Notifications
         else if (selectedItem is not null)
         {
             var same = Find(selectedItem.Key);
-            if (same is null) { selectedItem = null; detail = null; }
-            else Follow(same);
+            if (same is not null) Follow(same);
+            else if (selectedItem.Key != linkedKey) { selectedItem = null; detail = null; }
         }
         if (liveMissed)
         {
@@ -267,6 +271,7 @@ public partial class Notifications
     private async Task<string?> OpenRowLeftAsync(List<NotificationItemDto> fresh, HashSet<string> gone)
     {
         if (selectedItem is not { } open || gone.Contains(open.Key) || fresh.Any(f => f.Key == open.Key)) return null;
+        if (open.Key == linkedKey && linkedAway) return null;   // the link opened it although it was done or snoozed
         try
         {
             var history = await Auth.GetAsync<GroupStateDto>($"/api/notifications/v1/groups/{Uri.EscapeDataString(open.Key)}");
@@ -386,7 +391,7 @@ public partial class Notifications
             UnreadCount = g.UnreadCount, UpdateCount = g.UpdateCount, HasMention = g.HasMention,
             // The server names tags in lower case ("urgent"); the chips and checks here use the menu's spelling.
             Tags = g.Tags?.Select(t => t.ToUpperInvariant()).ToList() ?? [],
-            Needs = g.Needs, IsDone = g.IsDone, SnoozedUntil = g.SnoozedUntil,
+            Needs = g.Needs, NeedsUntil = l.NeedsUntil is { } until ? Utc(until) : null, IsDone = g.IsDone, SnoozedUntil = g.SnoozedUntil,
         };
     }
 
@@ -413,6 +418,8 @@ public partial class Notifications
         public bool HasMention { get; init; }
         public IReadOnlyList<string> Tags { get; init; } = [];
         public string? Needs { get; init; }
+        /// UTC, of the newest notification.
+        public DateTime? NeedsUntil { get; init; }
         public bool IsDone { get; init; }
         public DateTime? SnoozedUntil { get; set; }
         public bool IsRead => UnreadCount == 0;
@@ -425,5 +432,5 @@ public partial class Notifications
     internal record GroupRowDto(string Key, string Category, DateTime At, int UnreadCount, int UpdateCount, bool HasMention, List<string>? Tags,
         string? Needs, bool IsDone, DateTime? SnoozedUntil, GroupLatestDto Latest);
     internal record GroupLatestDto(Guid Id, string Type, string Title, string Body, DateTime At, bool IsRead, string? TargetUrl = null,
-        Guid? ActorId = null, string? ActorName = null, string? EventType = null, string? RoomType = null);
+        Guid? ActorId = null, string? ActorName = null, string? EventType = null, string? RoomType = null, DateTime? NeedsUntil = null);
 }

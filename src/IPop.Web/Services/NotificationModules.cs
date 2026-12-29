@@ -76,7 +76,7 @@ public static class NotificationModules
         if (path.StartsWith("/hub") || e.StartsWith("hub.")) return Hub;
         if (path.StartsWith("/calls") || path.StartsWith("/meeting")) return Meeting;
         if (path.StartsWith("/calendar")) return Calendar;
-        if (path.StartsWith("/files")) return Files;
+        if (path.StartsWith("/files") || KeptEditNotice.IdOf(targetUrl) is not null) return Files;
         if (path.StartsWith("/admin")) return Admin;
 
         if (e.StartsWith("chat")) return Chat;

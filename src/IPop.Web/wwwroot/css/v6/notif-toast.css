@@ -106,6 +106,15 @@
 .apple-banner.nb .apple-banner-close:focus-visible { opacity: 1; transform: scale(1); }
 @media (hover: none) { .apple-banner.nb .apple-banner-close { opacity: 1; transform: scale(1); } }
 
+/* A button in the card (edits that were not saved: Download), under the text. */
+.nb-acts { display: flex; align-items: center; gap: 8px; margin-top: 8px; }
+.nb-acts .toast-action { --toast-blue: #0062CC; display: inline-flex; align-items: center; gap: 6px; min-height: 30px; padding: 0 13px; }
+[data-theme="dark"] .nb-acts .toast-action { --toast-blue: #64B0FF; }
+.nb-acts .toast-action .lucide { width: 14px; height: 14px; }
+.nb-acts .toast-action:disabled { cursor: default; opacity: 0.75; }
+.nb-desc.err { color: #C4281C; }
+[data-theme="dark"] .nb-desc.err { color: #FF7A70; }
+
 /* Countdown until the card flies into the bell: a grey hairline, visible (and frozen) only while hovered. */
 .nb-timer {
   position: absolute; left: 14px; right: 14px; bottom: 5px;
