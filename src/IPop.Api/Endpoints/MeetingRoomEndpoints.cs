@@ -21,7 +21,7 @@ public static class MeetingRoomEndpoints
     public record UseNowRequest(int? Minutes, string? Title, IReadOnlyList<string>? AttendeeNiks, DateTime? EndAt = null, string? TimeZone = null);
     public record UseNowResponse(Guid MeetingId, MeetingRoomJoinDto? Join);
     public record ExtendResponse(DateTime EndAt);
-    public record ChatRequest(string? Text);
+    public record ChatRequest(string? Text, Guid? Id = null);
 
     public static IEndpointRouteBuilder MapMeetingRooms(this IEndpointRouteBuilder app)
     {
@@ -116,6 +116,7 @@ public static class MeetingRoomEndpoints
             ChatHistoryAsync(key, http, db, chat, ct));
         g.MapPost("/{key}/chat", (string key, ChatRequest req, HttpContext http, IPopDbContext db, IMeetingChatService chat, CancellationToken ct) =>
             ChatSendAsync(key, req, http, db, chat, ct));
+        g.MapMeetingChat();
         // The chat saved with a server recording, by offset (same viewers as the recording; 404 otherwise).
         g.MapGet("/recordings/{id:guid}/chat", (Guid id, HttpContext http, IPopDbContext db, IMeetingChatService chat, CancellationToken ct) =>
             RecordingChatAsync(id, http, db, chat, ct));
@@ -277,17 +278,19 @@ public static class MeetingRoomEndpoints
         CancellationToken ct)
     {
         if (await UserIdAsync(http, db, ct) is not { } me) return Results.Unauthorized();
-        var r = await chat.SendAsync(me, key, req.Text, ct);
-        return r.Error switch
-        {
-            null => Results.Ok(r.Message),
-            "empty" => Results.Json(new { code = r.Error, message = "Type a message first." }, statusCode: 400),
-            "too_long" => Results.Json(new { code = r.Error, message = $"Messages can be at most {MeetingChat.MaxLength} characters." }, statusCode: 400),
-            "rate_limited" => Results.Json(new { code = r.Error, message = "You are sending messages too fast. Wait a few seconds." }, statusCode: 429),
-            "media_unavailable" => Results.Json(new { code = r.Error, message = "The meeting server is not reachable right now." }, statusCode: 503),
-            _ => ChatDenied(r.Error),
-        };
+        return ChatSendResponse(await chat.SendAsync(me, key, req.Text, ct, req.Id));
     }
+
+    internal static IResult ChatSendResponse(MeetingChatResult r) => r.Error switch
+    {
+        null => Results.Ok(r.Message),
+        "empty" => Results.Json(new { code = r.Error, message = "Type a message first." }, statusCode: 400),
+        "too_long" => Results.Json(new { code = r.Error, message = $"Messages can be at most {MeetingChat.MaxLength} characters." }, statusCode: 400),
+        "rate_limited" => Results.Json(new { code = r.Error, message = "You are sending messages too fast. Wait a few seconds." }, statusCode: 429),
+        "media_unavailable" => Results.Json(new { code = r.Error, message = "The meeting server is not reachable right now." }, statusCode: 503),
+        "duplicate_id" => Results.Json(new { code = r.Error, message = "This message was already sent." }, statusCode: 409),
+        _ => ChatDenied(r.Error),
+    };
 
     public static async Task<IResult> ChatHistoryAsync(string key, HttpContext http, IPopDbContext db, IMeetingChatService chat, CancellationToken ct)
     {

@@ -29,7 +29,7 @@ public class MeetingRecordingWorkerTests : IDisposable
         public string? FailUploadFilename { get; set; }
         public string? FailDeletePath { get; set; }
         public Func<Stream>? DownloadStream { get; set; }
-        public bool HasServiceAccount => true;
+        public bool HasServiceAccount { get; init; } = true;
         public string? ServiceServer => "ict";
         public Action? OnUpload { get; set; }
         public Task UploadAsServiceAsync(string dir, string filename, Stream content, CancellationToken ct) { OnUpload?.Invoke(); if (FailUpload || filename == FailUploadFilename) throw new IOException("NAS offline"); Uploaded.Add($"{dir}/{filename}"); return Task.CompletedTask; }

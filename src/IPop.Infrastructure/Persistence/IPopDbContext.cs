@@ -192,6 +192,7 @@ public class IPopDbContext(DbContextOptions<IPopDbContext> options) : DbContext(
     public DbSet<MeetingWithdrawnAttendee> MeetingWithdrawnAttendees => Set<MeetingWithdrawnAttendee>();
     public DbSet<MeetingRoomOwnership> MeetingRoomOwnerships => Set<MeetingRoomOwnership>();
     public DbSet<MeetingChatMessage> MeetingChatMessages => Set<MeetingChatMessage>();
+    public DbSet<MeetingChatImage> MeetingChatImages => Set<MeetingChatImage>();
     public DbSet<Attachment> Attachments => Set<Attachment>();
     public DbSet<EmailOutboxMessage> EmailOutbox => Set<EmailOutboxMessage>();
     public DbSet<PasswordResetToken> PasswordResetTokens => Set<PasswordResetToken>();
@@ -267,13 +268,20 @@ public class IPopDbContext(DbContextOptions<IPopDbContext> options) : DbContext(
         });
         b.Entity<MeetingChatMessage>(e =>
         {
-            // No FK to Meeting or MeetingRecording: recording-linked lines outlive the booking, and the booking worker /
-            // recording delete clean up explicitly.
+            // No FK to Meeting or MeetingRecording: lines outlive both, MeetingChatCleanup removes them.
             e.Property(x => x.RoomKey).HasMaxLength(32);
             e.Property(x => x.Kind).HasMaxLength(16);
             e.Property(x => x.Text).HasMaxLength(2000);
             e.HasIndex(x => new { x.MeetingId, x.SentAt });
             e.HasIndex(x => x.RecordingId);
+        });
+        b.Entity<MeetingChatImage>(e =>
+        {
+            e.Property(x => x.FileName).HasMaxLength(200);
+            e.Property(x => x.MimeType).HasMaxLength(32);
+            e.Property(x => x.StorageServer).HasMaxLength(200);
+            e.HasIndex(x => new { x.MessageId, x.Position });
+            e.HasIndex(x => x.MeetingId);
         });
         b.Entity<MeetingRoomGuest>(e =>
         {

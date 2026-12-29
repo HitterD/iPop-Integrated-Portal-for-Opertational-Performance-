@@ -300,65 +300,7 @@ public class MeetingChatTests
     }
 
     [Fact]
-    public async Task Cleanup_deletes_chat_an_hour_after_the_booking_ended_and_keeps_recording_lines()
-    {
-        var w = await SetupAsync(); using var t = w.T;
-        var recId = Guid.NewGuid();
-        using (var db = t.Verify()) { AddLine(db, w.MeetingId, "plain"); AddLine(db, w.MeetingId, "recorded", recId); db.SaveChanges(); }
-        var now = DateTime.UtcNow;
-        await EndBookingAsync(t, w.MeetingId, now.AddMinutes(-61));
-        w.Lk.Put("kalosi");   // empty
-
-        using (var sp = (ServiceProvider)Services(t, w.Lk)) await MeetingRoomBookingWorker.TickAsync(sp, now, default);
-
-        var left = await t.Verify().MeetingChatMessages.ToListAsync();
-        Assert.Equal("recorded", Assert.Single(left).Text);
-    }
-
-    [Fact]
-    public async Task Cleanup_waits_an_hour_after_the_end()
-    {
-        var w = await SetupAsync(); using var t = w.T;
-        using (var db = t.Verify()) { AddLine(db, w.MeetingId, "plain"); db.SaveChanges(); }
-        var now = DateTime.UtcNow;
-        await EndBookingAsync(t, w.MeetingId, now.AddMinutes(-50));
-        w.Lk.Put("kalosi");
-        using (var sp = (ServiceProvider)Services(t, w.Lk)) await MeetingRoomBookingWorker.TickAsync(sp, now, default);
-        Assert.Single(t.Verify().MeetingChatMessages);
-    }
-
-    [Fact]
-    public async Task Cleanup_keeps_the_chat_of_a_booking_still_overrunning_an_occupied_room()
-    {
-        var w = await SetupAsync(); using var t = w.T;
-        using (var db = t.Verify()) { AddLine(db, w.MeetingId, "plain"); db.SaveChanges(); }
-        var now = SafeBookingTime.Start.AddHours(3);   // worker clock at noon: "ended 70 min ago" is still today
-        await EndBookingAsync(t, w.MeetingId, now.AddMinutes(-70));
-        // Occupied without a break since before the end (tracker started at MinValue, never seen empty).
-        using (var sp = (ServiceProvider)Services(t, w.Lk)) await MeetingRoomBookingWorker.TickAsync(sp, now, default);
-        Assert.Empty(w.Lk.Removed);
-        Assert.Single(t.Verify().MeetingChatMessages);
-
-        // Everyone leaves: the next pass deletes it.
-        w.Lk.Put("kalosi");
-        using (var sp = (ServiceProvider)Services(t, w.Lk)) await MeetingRoomBookingWorker.TickAsync(sp, now.AddSeconds(30), default);
-        Assert.Empty(t.Verify().MeetingChatMessages);
-    }
-
-    [Fact]
-    public async Task Cleanup_skips_a_room_whose_LiveKit_state_is_unknown()
-    {
-        var w = await SetupAsync(); using var t = w.T;
-        using (var db = t.Verify()) { AddLine(db, w.MeetingId, "plain"); db.SaveChanges(); }
-        var now = SafeBookingTime.Start.AddHours(3);   // worker clock at noon: "ended 70 min ago" is still today
-        await EndBookingAsync(t, w.MeetingId, now.AddMinutes(-70));
-        w.Lk.ThrowRooms.Add("hall-kalosi");
-        using (var sp = (ServiceProvider)Services(t, w.Lk)) await MeetingRoomBookingWorker.TickAsync(sp, now, default);
-        Assert.Single(t.Verify().MeetingChatMessages);
-    }
-
-    [Fact]
-    public async Task Deleting_a_recording_deletes_its_chat_and_the_purge_does_too()
+    public async Task Ending_a_meeting_or_deleting_its_recording_keeps_the_chat()
     {
         var w = await SetupAsync(); using var t = w.T;
         var rec = (await Recs(w).StartAsync(w.Organizer.Id, "kalosi", default)).Recording!;
@@ -366,21 +308,20 @@ public class MeetingChatTests
         t.Db.ChangeTracker.Clear();
         await Recs(w).StopAsync(w.Organizer.Id, rec.Id, default);
         using (var db = t.Verify())
-        {
             await db.MeetingRecordings.Where(r => r.Id == rec.Id).ExecuteUpdateAsync(s => s.SetProperty(r => r.Status, MeetingRecordingStatus.Ready));
-            AddLine(db, w.MeetingId, "orphan of an old deleted recording", Guid.NewGuid());
-            db.SaveChanges();
-        }
-        Assert.Equal(3, t.Verify().MeetingChatMessages.Count(m => m.RecordingId == rec.Id));
         t.Db.ChangeTracker.Clear();
-
         Assert.Null(await Recs(w).DeleteAsync(w.Organizer.Id, false, rec.Id, default));
-        Assert.Equal(0, t.Verify().MeetingChatMessages.Count(m => m.RecordingId == rec.Id));
-        Assert.Equal(1, t.Verify().MeetingChatMessages.Count());
+
+        var now = DateTime.UtcNow;
+        await EndBookingAsync(t, w.MeetingId, now.AddHours(-3));
+        w.Lk.Put("kalosi");
+        using (var sp = (ServiceProvider)Services(t, w.Lk)) await MeetingRoomBookingWorker.TickAsync(sp, now, default);
+        await MeetingChatCleanup.RunOnceAsync(t.Verify(), null, null, null, now, null, default);
+        Assert.Equal(3, t.Verify().MeetingChatMessages.Count());   // started, "during", stopped
     }
 
     [Fact]
-    public async Task Purge_removes_the_chat_of_recordings_it_deletes()
+    public async Task Purging_old_recordings_leaves_the_chat_to_its_own_30_days()
     {
         var w = await SetupAsync(); using var t = w.T;
         var failed = new MeetingRecording
@@ -388,23 +329,14 @@ public class MeetingChatTests
             Id = Guid.NewGuid(), RoomKey = "kalosi", Title = "old", EgressId = "EG_x", StartedById = w.Organizer.Id, MeetingId = w.MeetingId,
             StartedAt = DateTime.UtcNow.AddDays(-400), Status = MeetingRecordingStatus.Failed,
         };
-        var deleted = new MeetingRecording
-        {
-            Id = Guid.NewGuid(), RoomKey = "kalosi", Title = "gone", EgressId = "EG_y", StartedById = w.Organizer.Id, MeetingId = w.MeetingId,
-            StartedAt = DateTime.UtcNow.AddDays(-1), Status = MeetingRecordingStatus.Deleted,
-        };
-        using (var db = t.Verify())
-        {
-            db.MeetingRecordings.AddRange(failed, deleted);
-            AddLine(db, w.MeetingId, "a", failed.Id); AddLine(db, w.MeetingId, "b", deleted.Id); AddLine(db, w.MeetingId, "c");
-            db.SaveChanges();
-        }
+        using (var db = t.Verify()) { db.MeetingRecordings.Add(failed); AddLine(db, w.MeetingId, "a", failed.Id); db.SaveChanges(); }
         var sc = new ServiceCollection();
         sc.AddScoped<IPopDbContext>(_ => t.Verify());
         sc.AddScoped<IPop.Application.Settings.ISettings>(sp => new DbSettings(sp.GetRequiredService<IPopDbContext>()));
         sc.AddSingleton<IPop.Application.Files.IFileAccessService>(new MeetingRecordingWorkerTests.Nas());
         using var provider = sc.BuildServiceProvider();
         await MeetingRecordingWorker.PurgeAsync(provider, DateTime.UtcNow, default);
-        Assert.Equal("c", Assert.Single(t.Verify().MeetingChatMessages).Text);
+        Assert.Equal(MeetingRecordingStatus.Deleted, t.Verify().MeetingRecordings.Single().Status);
+        Assert.Single(t.Verify().MeetingChatMessages);
     }
 }

@@ -114,17 +114,40 @@ public interface IMeetingRecordingService
 
 /// One in-meeting chat line. <paramref name="Kind"/>: "text" | "system" (recording started/stopped; UserId = Guid.Empty).
 /// <paramref name="OffsetSeconds"/>: second of the server recording it was sent during (null without one).
-public record MeetingChatMessageDto(Guid Id, Guid UserId, string Name, string Text, DateTime SentAt, string Kind, int? OffsetSeconds);
+/// Pages loaded before pictures existed drop a line with an empty <paramref name="Text"/> or an unknown kind, so Text always
+/// says something: <paramref name="TextIsNote"/> marks a sentence written for them, which newer pages do not show.
+public record MeetingChatMessageDto(Guid Id, Guid UserId, string Name, string Text, DateTime SentAt, string Kind, int? OffsetSeconds,
+    bool TextIsNote = false, bool Deleted = false, IReadOnlyList<MeetingChatImageDto>? Images = null);
+/// Its files: /api/meeting-rooms/chat/images/{Id} and …/{Id}/thumbnail.
+public record MeetingChatImageDto(Guid Id, string Name, long Size, string Mime, int Width, int Height);
 public record MeetingChatResult(MeetingChatMessageDto? Message, string? Error);
+/// A picture already in storage, to be saved with its message.
+public record MeetingChatStoredImage(Guid Id, string FileName, long FileSize, string MimeType, string Server, string Path,
+    string? ThumbnailPath, int Width, int Height);
+/// The chat of one meeting, during or after it. Counts leave out system lines and deleted messages.
+public record MeetingChatSummaryDto(int Messages, int Images, DateTime KeptUntil);
+public record MeetingChatHistoryDto(IReadOnlyList<MeetingChatMessageDto> Messages, DateTime KeptUntil, bool CanDeleteAll);
 
 public static class MeetingChat
 {
     public const int MaxLength = 2000;
     /// LiveKit data topic the API relays chat lines on.
     public const string Topic = "ipop.chat";
+    /// { id } of a message that was deleted. A topic of its own: older pages ignore topics they do not know.
+    public const string DeletedTopic = "ipop.chat.deleted";
     public const string KindText = "text", KindSystem = "system";
+    public const string DeletedText = "Message deleted";
+    public const int MaxImages = 5;
+    public const long MaxImageBytes = 10L * 1024 * 1024;
+    /// How long a meeting's chat and its pictures are kept after the meeting's end.
+    public const int KeepDays = 30;
     /// Room history returned on join.
     public const int HistoryLimit = 500;
+    /// Newest lines returned in the meeting's details.
+    public const int DetailLimit = 2000;
+
+    public static string ImagesNote(int count) =>
+        (count == 1 ? "Sent a picture." : $"Sent {count} pictures.") + " Reload iPop to see " + (count == 1 ? "it." : "them.");
 }
 
 /// In-meeting chat of a hall room (meeting rooms v2 §3): stored per booking, relayed to the LiveKit room, and saved with
@@ -134,7 +157,21 @@ public interface IMeetingChatService
     /// The sender must be allowed in the room's current booking (organizer, invited, guest) AND be in the LiveKit room now.
     /// Errors: "empty", "too_long", "unknown_room", "media_unavailable", "not_in_room", "no_booking", "forbidden",
     /// "rate_limited" (10 per 10 s per user). The relay to the room is best effort: the message is stored either way.
-    Task<MeetingChatResult> SendAsync(Guid userId, string key, string? text, CancellationToken ct);
+    /// <paramref name="id"/> (optional, chosen by the client) makes sending again safe: the message already saved is returned.
+    Task<MeetingChatResult> SendAsync(Guid userId, string key, string? text, CancellationToken ct, Guid? id = null);
+    /// The checks of <see cref="SendAsync"/> before any picture is accepted: the meeting they would go to.
+    Task<(Guid? MeetingId, string? Error)> MaySendAsync(Guid userId, string key, CancellationToken ct);
+    /// The message <paramref name="id"/> if this user already sent it to this meeting.
+    Task<MeetingChatMessageDto?> SentAsync(Guid userId, Guid meetingId, Guid id, CancellationToken ct);
+    /// Pictures already stored for <paramref name="meetingId"/>, with or without text. Error "no_booking" when the room has
+    /// moved on to another meeting. On an error (or an exception) the caller removes the files.
+    Task<MeetingChatResult> SendImagesAsync(Guid userId, string key, Guid meetingId, Guid id, string? text,
+        IReadOnlyList<MeetingChatStoredImage> images, CancellationToken ct);
+    /// Null unless the user is the organizer, invited or took part (never someone taken off the meeting).
+    Task<MeetingChatSummaryDto?> SummaryAsync(Guid userId, Guid meetingId, CancellationToken ct);
+    Task<MeetingChatHistoryDto?> MeetingHistoryAsync(Guid userId, Guid meetingId, CancellationToken ct);
+    /// Own messages; the organizer all of them, also after the meeting. Errors: "not_found", "forbidden".
+    Task<string?> DeleteAsync(Guid userId, Guid messageId, CancellationToken ct);
     /// History of the current booking, oldest first (max 500). Errors: "unknown_room", "no_booking", "forbidden".
     Task<(IReadOnlyList<MeetingChatMessageDto>? Messages, string? Error)> HistoryAsync(Guid userId, string key, CancellationToken ct);
     /// Lines saved with a recording, by offset. Null when the user may not view the recording (viewers and Admins).
