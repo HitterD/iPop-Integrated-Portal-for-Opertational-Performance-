@@ -4,83 +4,83 @@ using Microsoft.EntityFrameworkCore;
 
 namespace IPop.Infrastructure.Mail;
 
-/// What a list row says about mail I wrote: who it went to and how many people read it. Runs once per page (a fixed
-/// number of queries, none when the page holds no mail of mine). Only the sender gets this: it includes Bcc people, who
-/// are nobody else's business. Names only, never a NIK.
+/// What a list row says about mail I wrote: who it went to and how many people read it. The list query itself brings the
+/// first name; one more query per page counts recipients and reads (none when the page holds no mail of mine). Only the
+/// sender gets this: it includes Bcc people, who are nobody else's business. Names only, never a NIK.
 public sealed partial class MailService
 {
+    /// Own mail on a list page, outside the Inbox (mail to myself there stays an ordinary received row).
+    /// FirstTo = the first person typed in To; Since = the stored start of read receipts (null = not started).
     private sealed record OwnMail(Guid Id, string Status, DateTime? SentAt, int RecipientCount, string? GroupsJson, string? DraftState,
-        string? FirstName, string? FirstType, bool FirstViaGroup);
+        string? FirstTo, string? Since);
 
-    /// Mail to myself in my own Inbox stays an ordinary received row.
-    private static bool IsOwnRow(MailSummaryDto row, Guid userId) => row.SenderId == userId && row.Folder != "inbox";
-
-    private async Task<PagedResult<MailSummaryDto>> WithOwnRowsAsync(PagedResult<MailSummaryDto> page, Guid userId, CancellationToken ct)
+    private async Task<PagedResult<MailSummaryDto>> WithOwnRowsAsync(PagedResult<MailSummaryDto> page, Dictionary<Guid, OwnMail> own, Guid userId, CancellationToken ct)
     {
-        var ids = page.Items.Where(i => IsOwnRow(i, userId)).Select(i => i.Id).ToList();
-        if (ids.Count == 0) return page;
+        // A tag filter reads more mail than it returns.
+        var mine = page.Items.Where(i => own.ContainsKey(i.Id)).Select(i => own[i.Id]).ToList();
+        if (mine.Count == 0) return page;
+        var drafts = await DraftRowsAsync(userId, mine.Where(m => m.Status == "draft").ToList(), ct);
+        var ids = mine.Where(m => m.Status != "draft").Select(m => m.Id).ToList();
 
-        var mails = await db.Mails.AsNoTracking().Where(m => ids.Contains(m.Id) && m.SenderId == userId)
-            .Select(m => new
-            {
-                m.Id, m.Status, m.SentAt, m.RecipientCount, m.RecipientGroupsJson,
-                DraftState = m.Status == "draft" ? m.DraftState : null,
-                // Typed people before group members, then To, Cc, Bcc. Only the row id: a projected object makes EF number every
-                // recipient in the table (ROW_NUMBER), a single value stays an indexed lookup per mail.
-                FirstId = m.Recipients.Where(r => r.RecipientType != "from" && r.UserId != userId)
-                    .OrderBy(r => r.ViaGroup ? 1 : 0)
-                    .ThenBy(r => r.RecipientType == "to" ? 0 : r.RecipientType == "cc" ? 1 : 2)
-                    .ThenBy(r => r.CreatedAt).ThenBy(r => r.Id)
-                    .Select(r => (Guid?)r.Id).FirstOrDefault(),
-                Since = db.AppSettings.Where(s => s.Key == MailReceipts.TrackedSinceKey).Select(s => s.ValueJson).FirstOrDefault(),
-            })
-            .ToListAsync(ct);
-        var firstIds = mails.Where(m => m.FirstId != null).Select(m => m.FirstId!.Value).ToList();
-        var first = await db.MailRecipients.AsNoTracking().Where(r => firstIds.Contains(r.Id))
-            .Select(r => new { r.MailId, r.User.Name, r.RecipientType, r.ViaGroup }).ToDictionaryAsync(r => r.MailId, ct);
         // "External" is part of the key so the user is joined once; a navigation inside Count(...) becomes a subquery per
         // mail, with a cost estimate high enough to make PostgreSQL JIT-compile it (200 ms).
-        var parts = await db.MailRecipients.AsNoTracking()
+        var parts = ids.Count == 0 ? [] : await db.MailRecipients.AsNoTracking()
             .Where(r => ids.Contains(r.MailId) && r.RecipientType != "from" && r.UserId != userId)
             .GroupBy(r => new { r.MailId, External = r.User.Nik.StartsWith(MailReceipts.ExternalNikPrefix) })
             .Select(g => new { g.Key.MailId, g.Key.External, All = g.Count(), Seen = g.Count(r => r.SeenAt != null) })
             .ToListAsync(ct);
         var counts = parts.GroupBy(p => p.MailId).ToDictionary(g => g.Key, g => (All: g.Sum(p => p.All),
             People: g.Where(p => !p.External).Sum(p => p.All), Read: g.Where(p => !p.External).Sum(p => p.Seen)));
-        // Read only: a list never starts the receipts clock. Not stored yet = nothing is tracked yet.
-        var since = mails.FirstOrDefault()?.Since is { } json ? TryParseInstant(json) : null;
 
-        var own = mails.Select(m =>
-        {
-            var f = first.GetValueOrDefault(m.Id);
-            return new OwnMail(m.Id, m.Status, m.SentAt, m.RecipientCount, m.RecipientGroupsJson, m.DraftState, f?.Name, f?.RecipientType, f?.ViaGroup ?? false);
-        }).ToDictionary(m => m.Id);
-        var drafts = await DraftRowsAsync(userId, own.Values.Where(m => m.Status == "draft").ToList(), ct);
+        // Rare: nobody typed in To and no group there, so the first name is a Cc or Bcc person.
+        var others = await FirstOthersAsync(mine.Where(m => m.FirstTo is null && counts.ContainsKey(m.Id) && FirstGroup(m)?.Field != "to").Select(m => m.Id).ToList(), userId, ct);
+        // Read only: a list never starts the receipts clock.
+        var since = mine[0].Since is { } json ? TryParseInstant(json) : null;
 
         return page with
         {
             Items = page.Items.Select(row =>
             {
-                if (!IsOwnRow(row, userId) || !own.TryGetValue(row.Id, out var m)) return row;
+                if (!own.TryGetValue(row.Id, out var m)) return row;
                 if (m.Status == "draft") return row with { To = drafts.GetValueOrDefault(m.Id) ?? new MailRowToDto(null, 0) };
                 var c = counts.GetValueOrDefault(m.Id);
                 // Imported EPop mail and mail from before receipts have no read state: no mark, not "nobody read it".
                 var tracked = since is { } from && m.SentAt >= from && row.Labels?.Contains(MailReceipts.EpopLabel, StringComparer.OrdinalIgnoreCase) != true;
                 return row with
                 {
-                    To = SentTo(m, c.All),
+                    To = SentTo(m, others.GetValueOrDefault(m.Id), c.All),
                     Read = tracked && c.People > 0 ? new MailRowReadDto(c.Read, c.People) : null,
                 };
             }).ToList(),
         };
     }
 
-    /// The first recipient (a typed person, else a group) and how many people come after. Null when nothing is known.
-    private static MailRowToDto? SentTo(OwnMail m, int people)
+    private sealed record FirstOther(Guid MailId, string Name, string Type, bool ViaGroup);
+
+    /// Typed people before group members, then To, Cc, Bcc.
+    private async Task<Dictionary<Guid, FirstOther>> FirstOthersAsync(List<Guid> ids, Guid userId, CancellationToken ct)
     {
-        var group = GroupsOf(m.GroupsJson).OrderBy(g => TypeRank(g.Field)).FirstOrDefault();
-        if (m.FirstName is not null && (group is null || (!m.FirstViaGroup && TypeRank(m.FirstType!) <= TypeRank(group.Field))))
-            return new MailRowToDto(m.FirstName, people - 1);
+        if (ids.Count == 0) return [];
+        var firstIds = await db.Mails.AsNoTracking().Where(m => ids.Contains(m.Id))
+            .Select(m => m.Recipients.Where(r => r.RecipientType != "from" && r.UserId != userId)
+                .OrderBy(r => r.ViaGroup ? 1 : 0)
+                .ThenBy(r => r.RecipientType == "to" ? 0 : r.RecipientType == "cc" ? 1 : 2)
+                .ThenBy(r => r.UserId)
+                .Select(r => (Guid?)r.Id).FirstOrDefault())
+            .ToListAsync(ct);
+        return await db.MailRecipients.AsNoTracking().Where(r => firstIds.Contains(r.Id))
+            .Select(r => new FirstOther(r.MailId, r.User.Name, r.RecipientType, r.ViaGroup)).ToDictionaryAsync(r => r.MailId, ct);
+    }
+
+    private static RecipientGroupCountDto? FirstGroup(OwnMail m) => GroupsOf(m.GroupsJson).OrderBy(g => TypeRank(g.Field)).FirstOrDefault();
+
+    /// The first recipient (a typed person, else a group) and how many people come after. Null when nothing is known.
+    private static MailRowToDto? SentTo(OwnMail m, FirstOther? other, int people)
+    {
+        if (m.FirstTo is not null) return new MailRowToDto(m.FirstTo, people - 1);
+        var group = FirstGroup(m);
+        if (other is not null && (group is null || (!other.ViaGroup && TypeRank(other.Type) <= TypeRank(group.Field))))
+            return new MailRowToDto(other.Name, people - 1);
         if (group is not null) return new MailRowToDto(group.Name, Math.Max(0, people - group.Count));
         // Recalled, or everyone deleted their copy: the names are gone, the number is not.
         return m.RecipientCount > 0 ? new MailRowToDto(null, m.RecipientCount) : null;

@@ -127,6 +127,21 @@ public class MailOwnRowsTests
     }
 
     [Fact]
+    public async Task Mail_with_only_cc_or_bcc_people_names_one_of_them_and_the_pane_agrees_on_the_first_person()
+    {
+        using var t = new TestDb();
+        var a = t.AddUser("A"); var b = t.AddUser("B"); var c = t.AddUser("C");
+        await Send(t, a, [], [b.Nik], [c.Nik]);
+        Assert.Equal(new MailRowToDto("User B", 1), (await Row(t, a, MailFolder.Sent)).To);
+
+        var many = Enumerable.Range(0, 12).Select(i => t.AddUser($"P{i}").Nik).ToArray();
+        var id = await Send(t, a, many);
+        var row = (await Svc(t).GetFolderAsync(a.Id, MailFolder.Sent, 1, 20, null, default)).Items.Single(i => i.Id == id);
+        var pane = (await Svc(t).GetAsync(a.Id, id, default))!.Recipients.First(r => r.RecipientType == "to");
+        Assert.Equal(new MailRowToDto(pane.Name, 11), row.To);
+    }
+
+    [Fact]
     public async Task Drafts_name_the_first_recipient_by_id_or_nik_and_say_when_there_is_none()
     {
         using var t = new TestDb();
@@ -185,6 +200,7 @@ public class MailOwnRowsTests
             await new MailService(db).GetFolderAsync(u.Id, f, 1, 50, null, default);
             Assert.DoesNotContain(n.Sql, q => q.Contains("ROW_NUMBER"));   // would number every recipient in the table
             Assert.DoesNotContain(n.Sql, q => System.Text.RegularExpressions.Regex.IsMatch(q, @"\(\s*SELECT COUNT"));   // counts: one join, no subquery per mail
+            if (f == MailFolder.Inbox) Assert.DoesNotContain(n.Sql, q => q.Contains("DraftState") || q.Contains("AppSettings") || q.Contains("RecipientGroupsJson"));
             return n.N;
         }
         await Send(t, a, [b.Nik]);
@@ -193,7 +209,7 @@ public class MailOwnRowsTests
         for (var i = 0; i < 20; i++) await Send(t, a, [b.Nik]);
         Assert.Equal(one, await Queries(a, MailFolder.Sent));
         Assert.Equal(inbox, await Queries(b, MailFolder.Inbox));
-        Assert.Equal(inbox + 3, one);
+        Assert.Equal(inbox + 1, one);
     }
 
     [Fact]
