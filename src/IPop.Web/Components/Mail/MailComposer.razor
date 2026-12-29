@@ -226,7 +226,8 @@
 
             @if (Phone.IsPhone) { @AttachArea }
 
-            <MailRteEditor @key="session" @ref="rteRef" Value="@body" ValueChanged="OnBodyChanged" OnSubmit="SendNow" OnNotice="OnEditorNotice"
+            @{ var bodyOf = session; }
+            <MailRteEditor @key="session" @ref="rteRef" Value="@body" ValueChanged="html => OnBodyChanged(bodyOf, html)" OnSubmit="SendNow" OnNotice="OnEditorNotice"
                            Placeholder="Write your message…">
                 <TrailingTools>
                     @if (Phone.IsPhone)
@@ -346,7 +347,7 @@
     /// The draft id of ONE message, shared by every save of it. A save still in flight when the
     /// composer switches messages writes its POST result here, so a later save of that same old
     /// message updates the draft instead of creating a second one.
-    private sealed class DraftSlot { public Guid? Id; }
+    private sealed class DraftSlot { public Guid? Id; public bool Discarded; }
     private DraftSlot draftSlot = new();
     private Guid? editingDraftId { get => draftSlot.Id; set => draftSlot.Id = value; }
     private Guid? inReplyToId;
@@ -459,7 +460,8 @@
         draftSaving = false;
         draftSavedAt = null;
         draftFailed = false;
-        sending = false;
+        sending = false; // a send still on its way goes on by itself (MailComposer.Sending.cs)
+        showCustomScheduleModal = false;
         headPop = null;
         dockState = ComposerDockState.Docked;
     }
@@ -537,6 +539,7 @@
             Show();
             return;
         }
+        if (RefuseWhileBeingSent(draft.Id)) return;
         ResetState();
         editingDraftId = draft.Id;
         inReplyToId = draft.InReplyToId;
@@ -614,6 +617,8 @@
         if (dirtySince is not null) _ = SaveDraftCoreAsync();
         CancelAutosave();
         IsOpen = false;
+        showCustomScheduleModal = false;
+        ResolveConfirm(false);
         IsOpenChanged.InvokeAsync(false);
     }
 
@@ -902,7 +907,7 @@
     private Task<bool> AskConfirmAsync(RecipientPreview p, bool scheduled)
     {
         confirmTcs?.TrySetResult(false);
-        confirmTcs = new TaskCompletionSource<bool>();
+        confirmTcs = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
         confirmPreview = p;
         confirmScheduled = scheduled;
         focusConfirm = true;
@@ -936,8 +941,10 @@
 
     private static string Enc(string? s) => System.Net.WebUtility.HtmlEncode(s ?? "");
 
-    private void OnBodyChanged(string newBody)
+    /// From the editor of one message; the last words of a message that has gone must not end up in the next one.
+    private void OnBodyChanged(int ofSession, string newBody)
     {
+        if (ofSession != session) return;
         body = newBody;
         OnContentChanged();
     }
@@ -1139,17 +1146,7 @@
         await saveGate.WaitAsync();
         try
         {
-            // The HTTP calls are never cancelled: a POST dropped mid-flight may still have
-            // created the draft, and the next save would then create a second one.
-            // The slot is read after the gate, so a previous save's POST id is already there.
-            var ok = false;
-            if (slot.Id is { } draftId)
-                ok = (await MailSvc.UpdateDraftAsync(draftId, req))?.Success == true;
-            else if (await MailSvc.SaveDraftAsync(req) is { Success: true } res)
-            {
-                ok = true;
-                slot.Id = res.MailId;
-            }
+            var ok = await StoreDraftAsync(slot, req);
             if (sess == session) draftFailed = !ok;
             if (ok && sess == session)
             {
@@ -1223,171 +1220,11 @@
         await DoSendAsync(customScheduleTime.ToUniversalTime());
     }
 
-    private async Task DoSendAsync(DateTime? scheduledAt)
-    {
-        if (sending) return;
-        // Ctrl+Enter bypasses the disabled button: a send now would go out without the file
-        // still uploading (it then landed on a closed composer and was orphaned).
-        if (Uploading)
-        {
-            Toasts.Show("Wait for the upload to finish, then send.", ToastKind.Warning);
-            return;
-        }
-        if (toRows.Count == 0 && ccRows.Count == 0 && bccRows.Count == 0 && GroupCount == 0)
-        {
-            Toasts.Show("Please add at least one recipient.", ToastKind.Warning);
-            return;
-        }
-        if (isMeeting && meetingEnd <= meetingStart)
-        {
-            Toasts.Show("The meeting must end after it starts.", ToastKind.Warning);
-            return;
-        }
-
-        CancelAutosave();
-        sending = true;
-        StateHasChanged();
-        // The last keystrokes may still be in the editor's debounce: take its current content.
-        if (rteRef is not null) body = await rteRef.CurrentHtmlAsync();
-        await WaitForSaveAsync();
-        // Nothing is "unsaved" while the send is in flight; restored below if the send fails.
-        var dirtyBeforeSend = dirtySince;
-        dirtySince = null;
-        try
-        {
-            var req = BuildRequest(scheduledAt);
-            SendMailResult? res = null;
-            // Big or group mail: the server counts (deduped, groups expanded) and the user confirms
-            // that exact number. If it changed in between, the server asks again.
-            var needsCount = GroupCount > 0 || TypedCount > MailLimits.ConfirmAbove;
-            for (var attempt = 0; attempt < 3; attempt++)
-            {
-                int? confirmed = null;
-                if (needsCount || res?.Code == "confirm_required")
-                {
-                    var p = await MailSvc.PreviewRecipientsAsync(req);
-                    if (p is null) { Toasts.Show("Couldn't count the recipients. Try again.", ToastKind.Error); return; }
-                    preview = p;
-                    if (p.Invalid.Count > 0)
-                    {
-                        Toasts.Show(p.Invalid.Any(i => i.StartsWith("group:"))
-                            ? "One of the groups no longer exists. Remove it and try again."
-                            : "Some recipients don't exist or are no longer active. Remove them and try again.", ToastKind.Error);
-                        return;
-                    }
-                    if (p.Total == 0) { Toasts.Show("Nobody to send to: everyone in these groups is inactive.", ToastKind.Warning); return; }
-                    if (p.Total > p.Limit)
-                    {
-                        Toasts.Show($"This mail would go to {p.Total:N0} people. The limit is {p.Limit:N0} per mail. Remove {p.Total - p.Limit:N0} or split it into several mails.", ToastKind.Error);
-                        return;
-                    }
-                    if (p.NeedsConfirm)
-                    {
-                        if (!await AskConfirmAsync(p, scheduledAt.HasValue)) return;
-                        confirmed = p.Total;
-                    }
-                }
-                var sendReq = req with { ConfirmedRecipientCount = confirmed };
-                res = forwardOfId is { } fwd
-                    ? await MailSvc.ForwardAsync(fwd, sendReq)
-                    : await MailSvc.SendAsync(sendReq);
-                if (res?.Code != "confirm_required") break;
-            }
-            if (res?.Success == true)
-            {
-                if (editingDraftId.HasValue)
-                    await RemoveSentDraftAsync(editingDraftId.Value);
-
-                // Awaited so a failure is visible; the meeting links back through SourceMailId.
-                var meetingCreated = !isMeeting;
-                if (isMeeting && res.MailId.HasValue)
-                    meetingCreated = await CreateMeetingAsync(res.MailId.Value);
-                else if (isMeeting)
-                    Toasts.Show("Email sent, but meeting creation failed.", ToastKind.Error);
-
-                if (meetingCreated)
-                    Toasts.Show(scheduledAt.HasValue
-                        ? $"Email scheduled for {scheduledAt.Value.ToLocalTime():dd MMM yyyy HH:mm}."
-                        : isMeeting ? "Meeting invitation sent." : "Email sent.", ToastKind.Success);
-
-                sending = false;
-                dirtySince = null;
-                _ = ClearUnloadStashAsync();
-                Close();
-                await OnSent.InvokeAsync();
-            }
-            else
-            {
-                Toasts.Show(res?.Error ?? MailUploadBridge.SendFailedMessage, ToastKind.Error);
-            }
-        }
-        catch (Exception ex)
-        {
-            Console.Error.WriteLine($"mail send failed: {ex}");
-            Toasts.Show(MailUploadBridge.SendFailedMessage, ToastKind.Error);
-        }
-        finally
-        {
-            sending = false;
-            // Not sent (error, cancelled confirm, …): the message is unsaved again.
-            if (IsOpen && dirtyBeforeSend is not null && dirtySince is null) OnContentChanged();
-            StateHasChanged();
-        }
-    }
-
-    private async Task<bool> CreateMeetingAsync(Guid mailId)
-    {
-        try
-        {
-            // Resolve current To/Cc group membership, not stale chip counts. Bcc remains private.
-            var attendeeNiks = toRows.Concat(ccRows).Select(MailRecipientKey.ToMeetingAttendee).ToList();
-            foreach (var group in toGroups.Concat(ccGroups).DistinctBy(g => (g.Kind, g.Id)))
-            {
-                var detail = await MailSvc.GetGroupAsync(group.Kind, group.Id);
-                if (detail is null)
-                {
-                    Toasts.Show("Email sent, but meeting creation failed.", ToastKind.Error);
-                    return false;
-                }
-                attendeeNiks.AddRange(detail.Members.Where(m => m.IsActive).Select(m => m.UserId?.ToString() ?? m.Nik));
-            }
-            attendeeNiks = attendeeNiks.Distinct().ToList();
-            // A recipient row may carry a user id instead of a NIK (mailto: lookups); the meeting API takes ids in attendeeIds.
-            var attendeeIds = attendeeNiks.Where(k => Guid.TryParse(k, out _)).Select(Guid.Parse).ToList();
-            attendeeNiks = attendeeNiks.Where(k => !Guid.TryParse(k, out _)).ToList();
-
-            using var res = await Auth.SendAsync(HttpMethod.Post, "/api/meetings", new
-            {
-                title = string.IsNullOrWhiteSpace(subject) ? "Meeting" : subject,
-                startAt = meetingStart.ToUniversalTime(),
-                endAt = meetingEnd.ToUniversalTime(),
-                timeZone = (string?)null,
-                location = string.IsNullOrWhiteSpace(meetingLocation) ? null : meetingLocation,
-                link = (string?)null,
-                attendeeIds = (IReadOnlyList<Guid>?)(attendeeIds.Count > 0 ? attendeeIds : null),
-                requiredIds = (IReadOnlyList<Guid>?)null,
-                attendeeNiks,
-                reminderMinutes = meetingReminderMin,
-                roomId = (Guid?)null,
-                sourceMailId = mailId,
-            });
-            if (!res.IsSuccessStatusCode)
-                Toasts.Show("Email sent, but meeting creation failed.", ToastKind.Error);
-            return res.IsSuccessStatusCode;
-        }
-        catch (Exception ex)
-        {
-            // Mail is already sent: close normally so retry cannot send it a second time.
-            Console.Error.WriteLine($"meeting creation failed: {ex}");
-            Toasts.Show("Your email was sent, but the meeting invitation could not be created.", ToastKind.Error);
-            return false;
-        }
-    }
-
     private void OnPhoneChanged() => _ = InvokeAsync(StateHasChanged);
 
     public void Dispose()
     {
+        gone = true;
         EndUploads();
         Phone.Changed -= OnPhoneChanged;
         Nav.LocationChanged -= OnLocationChanged;
