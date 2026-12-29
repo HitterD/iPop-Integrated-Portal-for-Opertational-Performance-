@@ -20,7 +20,8 @@ public record MeetingInviteResponse(IReadOnlyList<MeetingInviteResultDto> Result
 public record MeetingRingDto(Guid RingId, Guid MeetingId, string Title, string RoomKey, string RoomName, Guid FromUserId, string FromName,
     DateTime StartedAt, DateTime ExpiresAt, int People, double SecondsLeft);
 
-/// "meetingRingEnded": answered on some device of this person (joined | declined). A missed ring ends by itself.
+/// "meetingRingEnded": answered on some device of this person (joined | declined), or the meeting
+/// was cancelled or they were taken off it. A missed ring ends by itself.
 public record MeetingRingEndedDto(Guid RingId, Guid MeetingId, string Reason);
 
 /// "meetingRingAnswered" to the one who invited: "Reinge can't join".
@@ -29,6 +30,6 @@ public record MeetingRingAnsweredDto(Guid MeetingId, Guid UserId, string Name, s
 public static class MeetingRingEvents
 {
     public const string Ring = "meetingRing", Ended = "meetingRingEnded", Answered = "meetingRingAnswered";
-    public const string Joined = "joined", Declined = "declined";
+    public const string Joined = "joined", Declined = "declined", Cancelled = "cancelled", Removed = "removed";
     public static readonly TimeSpan Lasts = TimeSpan.FromSeconds(30);
 }

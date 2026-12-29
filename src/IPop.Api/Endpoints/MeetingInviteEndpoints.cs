@@ -4,7 +4,6 @@ using IPop.Application.MeetingRooms;
 using IPop.Application.Notifications;
 using IPop.Application.Realtime;
 using IPop.Infrastructure.MeetingRooms;
-using IPop.Infrastructure.Meetings;
 using IPop.Infrastructure.Persistence;
 using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.EntityFrameworkCore;
@@ -55,17 +54,13 @@ public static class MeetingInviteEndpoints
             await MeetingRoomEndpoints.UserIdAsync(http, db, ct) is { } me ? Results.Ok(await rings.LiveAsync(me, ct)) : Results.Unauthorized());
 
         // decline = "can't go" (they may still join later); join = the person is on the way in, other devices stop ringing.
-        g.MapPost("/meetings/{id:guid}/ring/answer", async (Guid id, RingAnswerRequest req, HttpContext http, IPopDbContext db, IRealtime realtime,
+        g.MapPost("/meetings/{id:guid}/ring/answer", async (Guid id, RingAnswerRequest req, HttpContext http, IPopDbContext db, MeetingRingSignal signal,
             CancellationToken ct) =>
         {
             if (await MeetingRoomEndpoints.UserIdAsync(http, db, ct) is not { } me) return Results.Unauthorized();
-            if (req.Action == "join") { await MeetingRingSignal.EndAsync(http, me, id, MeetingRingEvents.Joined, ct); return Results.NoContent(); }
-            if (req.Action != "decline") return Results.BadRequest();
-            var r = await MeetingEndpoints.ApplyRsvpAsync(db, id, me, "decline", null, ct);
-            await MeetingRingSignal.EndAsync(http, me, id, MeetingRingEvents.Declined, ct);
-            if (r != MeetingEndpoints.RsvpResult.Applied) return Results.NoContent();   // taken off the meeting meanwhile
-            await MeetingNeeds.AnsweredAsync(db, MeetingEndpoints.NeedsOf(http), id, me, MeetingEndpoints.NotifyLog(http));
-            await MeetingEndpoints.NotifyMeetingChangedAsync(db, realtime, id, [me], ct);
+            if (req.Action == "join") await signal.EndAsync(me, id, MeetingRingEvents.Joined, ct);
+            else if (req.Action == "decline") await signal.DeclineMeetingAsync(me, id, ct);
+            else return Results.BadRequest();
             return Results.NoContent();
         });
         return g;

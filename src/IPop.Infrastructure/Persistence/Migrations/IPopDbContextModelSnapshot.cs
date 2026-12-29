@@ -3315,7 +3315,7 @@ namespace IPop.Infrastructure.Persistence.Migrations
                     b.ToTable("MeetingRemovedAttendees");
                 });
 
-            modelBuilder.Entity("IPop.Core.Entities.MeetingRing", b =>
+            modelBuilder.Entity("IPop.Core.Entities.MeetingRingRow", b =>
                 {
                     b.Property<Guid>("Id")
                         .ValueGeneratedOnAdd()
@@ -8903,7 +8903,7 @@ namespace IPop.Infrastructure.Persistence.Migrations
                         .IsRequired();
                 });
 
-            modelBuilder.Entity("IPop.Core.Entities.MeetingRing", b =>
+            modelBuilder.Entity("IPop.Core.Entities.MeetingRingRow", b =>
                 {
                     b.HasOne("IPop.Core.Entities.Meeting", null)
                         .WithMany()

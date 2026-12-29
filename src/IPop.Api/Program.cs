@@ -324,6 +324,9 @@ builder.Services.AddScoped<IPop.Application.MeetingRooms.IMeetingRoomService, IP
 builder.Services.AddScoped<IPop.Application.MeetingRooms.IRoomBookingWriter, IPop.Api.MeetingRooms.RoomMeetingCreator>();
 builder.Services.AddScoped<IPop.Infrastructure.MeetingRooms.MeetingInvites>();
 builder.Services.AddScoped<IPop.Infrastructure.MeetingRooms.MeetingRings>();
+builder.Services.AddScoped<IPop.Application.Notifications.IMeetingRings>(sp => sp.GetRequiredService<IPop.Infrastructure.MeetingRooms.MeetingRings>());
+builder.Services.AddScoped<IPop.Api.MeetingRooms.MeetingRingSignal>();
+builder.Services.AddScoped<IPop.Application.Notifications.IMeetingRingAnswers>(sp => sp.GetRequiredService<IPop.Api.MeetingRooms.MeetingRingSignal>());
 builder.Services.AddScoped<IPop.Application.MeetingRooms.IMeetingLinkService, IPop.Infrastructure.MeetingRooms.MeetingLinkService>();
 // Wrong passcode counts (5 / 5 min per user, shared by links, Meeting ID form and room passcode sheet), in memory: one
 // API instance, resets on restart.

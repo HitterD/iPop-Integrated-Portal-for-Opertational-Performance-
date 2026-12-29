@@ -1,11 +1,11 @@
-using IPop.Application.Calls;
 using IPop.Application.Hall;
 using IPop.Application.MeetingRooms;
+using IPop.Application.Notifications;
 using IPop.Application.Rbac;
 using IPop.Core.Entities;
 using IPop.Infrastructure.Calls;
 using IPop.Infrastructure.Hall;
-using IPop.Infrastructure.Notifications;
+using IPop.Infrastructure.Notifications.Push;
 using IPop.Infrastructure.Persistence;
 using Microsoft.EntityFrameworkCore;
 
@@ -14,7 +14,7 @@ namespace IPop.Infrastructure.MeetingRooms;
 /// Ringing people into a meeting that is running now. Nobody is rung who is Busy, in quiet hours, on a call, in a meeting
 /// room, or was rung for this meeting in the last minute: they still have the notification, which is always sent.
 public sealed class MeetingRings(IPopDbContext db, ILiveKitRoomAdmin liveKit, IPermissionEvaluator permissions, RoomPeopleCache people,
-    MeetingRoomMedia? mediaRooms = null)
+    MeetingRoomMedia? mediaRooms = null) : IMeetingRings
 {
     public static readonly TimeSpan Again = TimeSpan.FromSeconds(60);
     private readonly MeetingRoomMedia media = mediaRooms ?? MeetingRoomMedia.Default;
@@ -35,30 +35,23 @@ public sealed class MeetingRings(IPopDbContext db, ILiveKitRoomAdmin liveKit, IP
 
         var ids = invited.Where(id => id != inviter).Distinct().ToList();
         var since = now - Again;
-        var skip = rooms.Values.SelectMany(x => x).ToHashSet();
+        // Busy, quiet hours, meeting notifications off, on a call: the same answer the push gives.
+        var skip = await PushDispatcher.NotRungAsync(db, ids, now, ct);
+        skip.UnionWith(rooms.Values.SelectMany(x => x));
         skip.UnionWith(await db.MeetingRings.AsNoTracking().Where(r => r.MeetingId == meetingId && ids.Contains(r.UserId) && r.StartedAt > since)
             .Select(r => r.UserId).ToListAsync(ct));
-        skip.UnionWith(await db.CallParticipants.AsNoTracking()
-            .Where(p => ids.Contains(p.UserId) && p.Status == CallParticipantStatus.Accepted
-                && (p.Call.Status == CallStatus.Active || p.Call.Status == CallStatus.Ringing))
-            .Select(p => p.UserId).ToListAsync(ct));
-        var candidates = await db.Users.AsNoTracking().Where(u => ids.Contains(u.Id) && u.IsActive)
-            .Select(u => new { u.Id, u.TimeZoneId, u.PresenceManualStatus, u.PresenceBusyUntilUtc }).ToListAsync(ct);
-        var quiet = await db.NotificationPreferences.AsNoTracking().Where(p => ids.Contains(p.UserId) && p.QuietHoursEnabled).ToListAsync(ct);
+        var active = await db.Users.AsNoTracking().Where(u => ids.Contains(u.Id) && u.IsActive).Select(u => u.Id).ToListAsync(ct);
 
-        var ring = new List<MeetingRing>();
-        foreach (var u in candidates)
+        var ring = new List<MeetingRingRow>();
+        foreach (var id in active)
         {
-            if (skip.Contains(u.Id)) continue;
-            if (u.PresenceManualStatus == "busy" && (u.PresenceBusyUntilUtc is not { } until || Utc(until) > now)) continue;
-            if (quiet.FirstOrDefault(p => p.UserId == u.Id) is { } q
-                && NotificationGatewayService.IsInQuietHours(q, now, RoomBookingRules.ResolveZone(u.TimeZoneId))) continue;
-            if (!await permissions.IsAllowedAsync(u.Id, "calls.use", null, ct)) continue;
-            ring.Add(new MeetingRing { Id = Guid.NewGuid(), MeetingId = meetingId, UserId = u.Id, InvitedById = inviter, StartedAt = now,
+            if (skip.Contains(id) || !await permissions.IsAllowedAsync(id, "calls.use", null, ct)) continue;
+            ring.Add(new MeetingRingRow { Id = Guid.NewGuid(), MeetingId = meetingId, UserId = id, InvitedById = inviter, StartedAt = now,
                 ExpiresAt = now + MeetingRingEvents.Lasts });
         }
         if (ring.Count == 0) return [];
         db.MeetingRings.AddRange(ring);
+        foreach (var r in ring) PushDispatcher.StageMeetingRing(db, r.Id);   // one save: a ring is never without its push
         await db.SaveChangesAsync(ct);
         var from = await db.Users.AsNoTracking().Where(u => u.Id == inviter).Select(u => u.Name).FirstOrDefaultAsync(ct) ?? "";
         return ring.Select(r => new Rung(r.UserId, Dto(r, m.Title, key, from, here.Count, now))).ToList();
@@ -78,15 +71,44 @@ public sealed class MeetingRings(IPopDbContext db, ILiveKitRoomAdmin liveKit, IP
     }
 
     /// Ends this person's open rings for a meeting. Returns them, so every device closes its card.
-    public async Task<IReadOnlyList<MeetingRing>> EndAsync(Guid userId, Guid meetingId, string reason, CancellationToken ct)
+    public async Task<IReadOnlyList<MeetingRingRow>> EndAsync(Guid userId, Guid meetingId, string reason, CancellationToken ct)
+    {
+        var ended = await StageEndedAsync(db, [meetingId], [userId], reason, ct);
+        if (ended.Count > 0) await db.SaveChangesAsync(ct);
+        return ended;
+    }
+
+    /// Cancelled, taken off, joined or declined: the open rings end with the change that caused it (the caller saves).
+    /// People null = everyone.
+    public static async Task<IReadOnlyList<MeetingRingRow>> StageEndedAsync(IPopDbContext db, IReadOnlyCollection<Guid> meetings,
+        IReadOnlyCollection<Guid>? people, string reason, CancellationToken ct)
     {
         var now = DateTime.UtcNow;
-        var open = await db.MeetingRings.Where(r => r.UserId == userId && r.MeetingId == meetingId && r.EndedAt == null && r.ExpiresAt > now).ToListAsync(ct);
-        if (open.Count == 0) return [];
-        foreach (var r in open) (r.EndedAt, r.EndReason) = (now, reason);
-        await db.SaveChangesAsync(ct);
+        var open = await db.MeetingRings.Where(r => meetings.Contains(r.MeetingId) && r.EndedAt == null && r.ExpiresAt > now
+            && (people == null || people.Contains(r.UserId))).ToListAsync(ct);
+        foreach (var r in open)
+        {
+            (r.EndedAt, r.EndReason) = (now, reason);
+            PushDispatcher.StageMeetingRing(db, r.Id);
+        }
         return open;
     }
+
+    // ── What the push worker reads (IMeetingRings) ───────────────────────────
+
+    public async Task<MeetingRing?> GetAsync(Guid ringId, CancellationToken ct) =>
+        (await ReadAsync(db.MeetingRings.AsNoTracking().Where(r => r.Id == ringId), ct)).FirstOrDefault();
+
+    public async Task<IReadOnlyList<MeetingRing>> NewestAsync(Guid meetingId, IReadOnlyCollection<Guid> userIds, CancellationToken ct) =>
+        (await ReadAsync(db.MeetingRings.AsNoTracking().Where(r => r.MeetingId == meetingId && userIds.Contains(r.UserId)), ct))
+            .GroupBy(r => r.UserId).Select(g => g.OrderByDescending(r => r.StartedAt).First()).ToList();
+
+    private async Task<List<MeetingRing>> ReadAsync(IQueryable<MeetingRingRow> rows, CancellationToken ct) =>
+        (await rows.Join(db.Meetings, r => r.MeetingId, m => m.Id, (r, m) => new { Ring = r, m.Title, m.Location,
+                From = db.Users.Where(u => u.Id == r.InvitedById).Select(u => u.Name).FirstOrDefault() }).ToListAsync(ct))
+            .ConvertAll(x => new MeetingRing(x.Ring.Id, x.Ring.MeetingId, x.Ring.UserId, x.Title,
+                HallBooking.NameOf(HallBooking.KnownRoomKey(x.Location)) ?? "", x.From ?? "", Utc(x.Ring.StartedAt), Utc(x.Ring.ExpiresAt),
+                x.Ring.EndedAt is { } at ? Utc(at) : null, x.Ring.EndReason));
 
     /// Who is in each meeting room now, by meeting. A LiveKit that does not answer counts as nobody.
     private async Task<Dictionary<Guid, List<Guid>>> InsideRoomsAsync(DateTime now, Guid meetingId, string key, CancellationToken ct)
@@ -109,7 +131,7 @@ public sealed class MeetingRings(IPopDbContext db, ILiveKitRoomAdmin liveKit, IP
         return lists.ToDictionary(x => x.Id, x => x.People);
     }
 
-    private static MeetingRingDto Dto(MeetingRing r, string title, string key, string from, int people, DateTime now) =>
+    private static MeetingRingDto Dto(MeetingRingRow r, string title, string key, string from, int people, DateTime now) =>
         new(r.Id, r.MeetingId, title, key, HallBooking.NameOf(key) ?? key, r.InvitedById, from, Utc(r.StartedAt), Utc(r.ExpiresAt), people,
             Math.Max(0, (Utc(r.ExpiresAt) - now).TotalSeconds));
 

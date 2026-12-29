@@ -2,7 +2,7 @@ namespace IPop.Core.Entities;
 
 /// One person rung into a meeting that is running (about 30 seconds). The row lets a tab that opens later show the card, an
 /// answer on one device close the others, and keeps someone from being rung again and again. Deleted after a day.
-public class MeetingRing
+public class MeetingRingRow
 {
     public Guid Id { get; set; }
     public Guid MeetingId { get; set; }

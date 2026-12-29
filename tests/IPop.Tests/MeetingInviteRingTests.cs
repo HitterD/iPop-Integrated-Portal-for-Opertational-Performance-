@@ -246,6 +246,45 @@ public sealed class MeetingInviteRingTests
         Assert.Equal($"user:{h.Budi.Id}", Assert.Single(h.Hub.Sent, s => s.Method == MeetingRingEvents.Ring).Group);
     }
 
+    [Fact]
+    public async Task The_ring_and_its_push_are_saved_before_the_invitation_and_every_end_wakes_the_push()
+    {
+        await using var h = await Host.StartAsync();
+        var m = h.Book(-5);
+        await h.OkAsync(h.Org, $"meetings/{m.Id}/invite", new { userIds = new[] { h.Andi.Id, h.Budi.Id } });
+        List<PushJob> Jobs() { using var db = h.T.Verify(); return [.. db.PushJobs.AsNoTracking().OrderBy(j => j.CreatedAt)]; }
+        var jobs = Jobs();
+        Assert.Equal(2, jobs.Count(j => j.Kind == PushDispatcher.MeetingRingKind));
+        Assert.True(jobs.Where(j => j.Kind == PushDispatcher.MeetingRingKind).Max(j => j.CreatedAt) <= jobs.Where(j => j.Kind == "notif").Min(j => j.CreatedAt));
+
+        Assert.StartsWith("200", await h.SendAsync(h.Org, $"/api/meetings/{m.Id}/cancel", new { }));
+        using var db = h.T.Verify();
+        Assert.All(db.MeetingRings, r => Assert.Equal("cancelled", r.EndReason));
+        Assert.Equal(4, Jobs().Count(j => j.Kind == PushDispatcher.MeetingRingKind));
+    }
+
+    [Fact]
+    public async Task Decline_from_a_toast_counts_once_also_when_late_and_never_for_someone_else()
+    {
+        await using var h = await Host.StartAsync();
+        var m = h.Book(-5);
+        await h.OkAsync(h.Org, $"meetings/{m.Id}/invite", new { userIds = new[] { h.Andi.Id, h.Budi.Id } });
+        Guid Ring(User u) { using var db = h.T.Verify(); return db.MeetingRings.Single(r => r.UserId == u.Id).Id; }
+        string Rsvp(User u) { using var db = h.T.Verify(); return db.MeetingAttendees.Single(a => a.UserId == u.Id).RsvpStatus; }
+        void Expire() => h.Edit(db => { foreach (var r in db.MeetingRings) r.ExpiresAt = DateTime.UtcNow.AddSeconds(-60); });
+
+        await h.WithSignalAsync(s => s.DeclineAsync(Ring(h.Andi), h.Budi.Id, default));
+        Assert.Equal("pending", Rsvp(h.Andi));
+        Expire();
+        await h.WithSignalAsync(s => s.DeclineAsync(Ring(h.Andi), h.Andi.Id, default));
+        Assert.Equal("decline", Rsvp(h.Andi));
+        Assert.Single(h.Hub.Sent, s => s.Method == MeetingRingEvents.Answered);
+
+        h.Edit(db => db.MeetingAttendees.Single(a => a.UserId == h.Andi.Id).RsvpStatus = "accept");   // changed their mind
+        await h.WithSignalAsync(s => s.DeclineAsync(Ring(h.Andi), h.Andi.Id, default));
+        Assert.Equal("accept", Rsvp(h.Andi));
+    }
+
     // ── host ────────────────────────────────────────────────────────────────────
 
     private sealed class Host(WebApplication app, HttpClient client, TestDb t, FakeRoomAdmin liveKit, RecordingHub hub, HashSet<Guid> noCalls) : IAsyncDisposable
@@ -277,10 +316,14 @@ public sealed class MeetingInviteRingTests
                 sp.GetRequiredService<RoomPasswordLimiter>(), occupancy));
             s.AddScoped<MeetingInvites>();
             s.AddScoped<MeetingRings>();
+            s.AddScoped<IMeetingRings>(sp => sp.GetRequiredService<MeetingRings>());
+            s.AddScoped<MeetingRingSignal>();
+            s.AddSingleton<PushQueue>();
             s.AddSingleton<IPermissionEvaluator>(new Permissions(noCalls));
             s.AddSingleton<IHubContext<CallHub>>(hub);
             s.AddSingleton(NullService.Of<IRealtime>());
             s.AddSingleton(NullService.Of<IMeetingRecordingService>());
+            s.AddSingleton(NullService.Of<INotificationNeeds>());
             s.AddScoped<INotificationGatewayService>(sp => new NotificationGatewayService(sp.GetRequiredService<IPopDbContext>(), new Hasher(),
                 NullLogger<NotificationGatewayService>.Instance, new Quiet(), new PushQueue()));
             s.AddRateLimiter(MeetingInviteEndpoints.AddRateLimit);
@@ -324,6 +367,12 @@ public sealed class MeetingInviteRingTests
             db.MeetingAttendees.RemoveRange(db.MeetingAttendees.Where(a => a.MeetingId == m.Id && a.UserId == u.Id));
             db.MeetingRemovedAttendees.Add(new MeetingRemovedAttendee { MeetingId = m.Id, UserId = u.Id, RemovedAt = DateTime.UtcNow });
         });
+
+        public async Task WithSignalAsync(Func<MeetingRingSignal, Task> act)
+        {
+            using var scope = app.Services.CreateScope();
+            await act(scope.ServiceProvider.GetRequiredService<MeetingRingSignal>());
+        }
 
         public void Inside(Meeting m, params User[] people) =>
             liveKit.Rooms[FakeRoomAdmin.Media(HallBooking.RoomKey(m.Location)!, m.Id)] =
