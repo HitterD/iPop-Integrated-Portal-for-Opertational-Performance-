@@ -116,3 +116,19 @@ Toasts follow Windows settings. If a user sees nothing:
   calls bypass them.
 - Each browser is one subscription (Settings lists them). Sign-out removes this browser's
   subscription. The push service reporting 404/410 deletes it automatically.
+
+## 6. When the push service is slow or down
+
+- **Retried until it expires.** 5xx, 429, a timeout or no internet never drops a push. Each one is tried again
+  after 5 s, doubling to 5 minutes (or `Retry-After`), until its own deadline: chat 12 h, notifications 24 h,
+  emergencies 1 h, a ring as long as it rings.
+- **Service paused.** When three devices in a row fail, that push service is left alone for 5 s up to 1 minute
+  (`Retry-After`: at most 5 minutes) and then tried with one push. Waiting pushes keep their attempts. Calls are always tried.
+- **Order.** Calls, tests and high priority; new messages; everything older than a minute. Each has its own loop
+  (`PushLane`) and sends up to `Push:Parallel` (default 8) at the same time, one after the other per device.
+- **No flood afterwards.** Pushes that waited more than `Push:SummarizeAfterMinutes` (default 10, 0 = off) are put
+  together per device: one toast per conversation and one "N notifications". Calls, emergencies, high priority and mentions
+  always come on their own. Nothing is removed from the chat or the inbox. In `PushDeliveries` the covered rows are
+  `suppressed` with code `summarized` or `newer-shown`.
+- **Restart.** Each result is saved as soon as the service answers. A normal stop finishes what is under way (8 s) and
+  puts the rest back. After a crash the pushes that were under way at that moment may be sent once more.

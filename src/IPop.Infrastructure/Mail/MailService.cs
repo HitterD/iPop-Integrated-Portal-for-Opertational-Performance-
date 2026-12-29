@@ -1250,11 +1250,11 @@ public sealed partial class MailService(IPopDbContext db, INotificationGatewaySe
         return new SendMailResult(true, mailId, null);
     }
 
-    public async Task<int> ProcessNotifyJobsAsync(CancellationToken ct)
+    public async Task<int> ProcessNotifyJobsAsync(CancellationToken ct, Guid? only = null)
     {
         var now = DateTime.UtcNow;
         var jobs = await db.MailNotifyJobs
-            .Where(j => j.DoneAt == null && j.NextAttemptAt <= now && j.Attempts < MailNotifyJob.MaxAttempts)
+            .Where(j => j.DoneAt == null && j.NextAttemptAt <= now && j.Attempts < MailNotifyJob.MaxAttempts && (only == null || j.Id == only))
             .OrderBy(j => j.NextAttemptAt)
             .Take(10)
             .ToListAsync(ct);

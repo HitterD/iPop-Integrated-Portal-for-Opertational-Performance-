@@ -78,6 +78,19 @@ public class ChatNotifierNikTests
         Assert.NotEqual(Guid.Empty, JsonDocument.Parse(sent.Items[5].Json).RootElement.GetProperty("userId").GetGuid());
     }
 
+    /// The push job is saved together with the message; without this wake-up every toast waited for the worker's 5 s timer.
+    [Fact]
+    public async Task New_message_wakes_the_push_worker_and_adds_no_second_job()
+    {
+        using var db = new TestDb();
+        var (msg, queue) = (Msg(), new IPop.Infrastructure.Notifications.Push.PushQueue());
+        IPop.Infrastructure.Notifications.Push.PushQueue.Add(db.Db, "chat", msg.Id);
+        await db.Db.SaveChangesAsync();
+        await new ChatNotifier(new Hub(new Sent()), db.Db, queue).NotifyNewMessageAsync(Guid.NewGuid(), msg, default);
+        Assert.True(await queue.WaitAsync(IPop.Infrastructure.Notifications.Push.PushLane.Expand, TimeSpan.Zero, default));
+        Assert.Single(db.Db.PushJobs);
+    }
+
     [Fact]
     public async Task With_the_switch_off_the_older_payload_is_sent_as_before()
     {

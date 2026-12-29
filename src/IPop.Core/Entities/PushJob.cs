@@ -33,8 +33,6 @@ public class PushJob
 /// again. "accepted" means the push service took it — not that Windows displayed it.
 public class PushDelivery
 {
-    public const int MaxAttempts = 6;
-
     public Guid Id { get; set; }
     public Guid JobId { get; set; }
     public PushJob Job { get; set; } = default!;
