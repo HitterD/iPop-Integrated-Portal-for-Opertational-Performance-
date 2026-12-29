@@ -2,7 +2,7 @@
 @using IPop.Application.Hall
 @using IPop.Application.MeetingRooms
 @inject CallState CallSvc
-@inject NotificationState Notifs
+@inject IServiceProvider Services
 @inject NavigationManager Nav
 @inject ToastService Toasts
 @inject IJSRuntime JS
@@ -29,6 +29,8 @@
 }
 
 @code {
+    /// Holds the invitation's banner while this card shows (optional: the call overlay also runs without notifications).
+    private NotificationState? notifs;
     private Guid? shown;
 
     protected override void OnInitialized()
@@ -36,11 +38,12 @@
         CallSvc.StateChanged += OnState;
         CallSvc.MeetingRingClosed += OnClosed;
         CallSvc.MeetingRingAnswered += OnAnswered;
-        Notifs.InviteShownAsRing = title => CallSvc.MeetingRing is { } r && title == $"Meeting invite: {r.Title}";
+        notifs = Services.GetService<NotificationState>();
+        if (notifs is not null) notifs.InviteShownAsRing = title => CallSvc.MeetingRing is { } r && title == $"Meeting invite: {r.Title}";
     }
 
     private void OnState() { if (shown != CallSvc.MeetingRing?.RingId) _ = InvokeAsync(StateHasChanged); }
-    private void OnClosed(MeetingRingDto ring, string reason) => _ = InvokeAsync(() => Notifs.ReleaseHeldInvite(show: reason == "missed"));
+    private void OnClosed(MeetingRingDto ring, string reason) => _ = InvokeAsync(() => notifs?.ReleaseHeldInvite(show: reason == "missed"));
     private void OnAnswered(MeetingRingAnsweredDto a) => _ = InvokeAsync(() => Toasts.Show($"{a.Name} can't join right now.", ToastKind.Info));
 
     private async Task JoinAsync()
@@ -64,6 +67,6 @@
         CallSvc.StateChanged -= OnState;
         CallSvc.MeetingRingClosed -= OnClosed;
         CallSvc.MeetingRingAnswered -= OnAnswered;
-        Notifs.InviteShownAsRing = null;
+        if (notifs is not null) notifs.InviteShownAsRing = null;
     }
 }

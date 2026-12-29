@@ -80,7 +80,7 @@ public class MeetingRoomBookingTests
         Assert.Equal(MeetingRoomAccess.Invited, (await Card(inv.Id)).Access);
         Assert.Equal(MeetingRoomAccess.Invited, (await Card(guest.Id)).Access);
         Assert.Equal(MeetingRoomAccess.Locked, (await Card(outsider.Id)).Access);
-        Assert.Equal(MeetingRoomAccess.Locked, (await Card(decl.Id)).Access);
+        Assert.Equal(MeetingRoomAccess.Invited, (await Card(decl.Id)).Access);   // may change their mind
         Assert.Equal(MeetingRoomAccess.Free, (await svc.ListAsync(org.Id, default)).Single(r => r.Key == "robusta").Access);
 
         Assert.True((await Card(org.Id)).Now!.IsOrganizer);
@@ -244,7 +244,7 @@ public class MeetingRoomBookingTests
     }
 
     [Fact]
-    public async Task Declining_while_inside_moves_the_person_out_on_the_next_tick()
+    public async Task Declining_while_inside_does_not_put_the_person_out()
     {
         using var t = new TestDb(); var org = t.AddUser("O1"); var inv = t.AddUser("I1");
         var id = await BookAsync(t, org.Id, DateTime.UtcNow.AddMinutes(-5), 60, attendees: inv.Id);
@@ -252,7 +252,7 @@ public class MeetingRoomBookingTests
         lk.Put("kalosi", org.Id.ToString(), inv.Id.ToString());
         Decline(t, id, inv.Id);
         await TickAsync(t, lk, DateTime.UtcNow);
-        Assert.Equal([(FakeRoomAdmin.Media("kalosi", id), inv.Id.ToString())], lk.Removed);
+        Assert.Empty(lk.Removed);
     }
 
     [Fact]

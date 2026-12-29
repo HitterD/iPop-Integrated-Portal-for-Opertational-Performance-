@@ -196,7 +196,7 @@ public class MeetingKitTests
 
         var open = Detail(ctx, Meeting("room", start), start.AddMinutes(-9));
         var link = open.Find("a.bigjoin");
-        Assert.Equal("/calls?tab=rooms&join=kalosi", link.GetAttribute("href"));
+        Assert.Matches(@"^/calls\?tab=scheduled&meeting=[0-9a-f-]{36}&join=1$", link.GetAttribute("href"));
         Assert.Contains("Join Kalosi", link.TextContent);
 
         var voice = Detail(ctx, Meeting("voice", start), start.AddMinutes(-9));

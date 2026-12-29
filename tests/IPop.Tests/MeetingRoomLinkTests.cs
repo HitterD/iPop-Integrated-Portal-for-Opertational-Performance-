@@ -223,7 +223,7 @@ public class MeetingRoomLinkTests
     }
 
     [Fact]
-    public async Task A_locked_room_holds_everyone_new_invited_too_but_not_the_organizer_or_people_inside()
+    public async Task A_locked_room_holds_everyone_who_is_not_invited_or_inside()
     {
         using var t = new TestDb(); var org = t.AddUser("O1"); var a = t.AddUser("A1"); var b = t.AddUser("B1"); var x = t.AddUser("X1");
         var kit = Make(t);
@@ -237,8 +237,9 @@ public class MeetingRoomLinkTests
         var (check, join) = await kit.Links.JoinAsync(x.Id, m.MeetingCode, m.RoomPassword, default);
         Assert.Null(join);
         Assert.Equal(MeetingLinkState.Locked, check.Link!.State);
-        // The room-key path (Calls › Meeting Rooms, old /calls?tab=rooms&join= links) is held the same way.
-        Assert.Equal("room_locked", (await kit.Rooms.JoinAsync(a.Id, "kalosi", null, default)).Error);
+        // The room-key path (Calls › Meeting Rooms, old /calls?tab=rooms&join= links) lets the same people in.
+        Assert.Equal("password_required", (await kit.Rooms.JoinAsync(x.Id, "kalosi", null, default)).Error);
+        Assert.Null((await kit.Rooms.JoinAsync(a.Id, "kalosi", null, default)).Error);   // invited
         Assert.Null((await kit.Rooms.JoinAsync(org.Id, "kalosi", null, default)).Error);
         Assert.Null((await kit.Rooms.JoinAsync(b.Id, "kalosi", null, default)).Error);   // inside now: a reconnect
 

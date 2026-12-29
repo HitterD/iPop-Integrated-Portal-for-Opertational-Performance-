@@ -105,7 +105,7 @@ public sealed class MeetingInviteRingTests
         var ring = Assert.Single(h.Hub.Sent, s => s.Method == MeetingRingEvents.Ring);
         Assert.Equal($"user:{h.Budi.Id}", ring.Group);
         Assert.DoesNotContain(m.RoomPassword!, ring.Json);
-        Assert.DoesNotContain(h.Andi.Nik, ring.Json);
+        Assert.DoesNotContain("nik", ring.Json, StringComparison.OrdinalIgnoreCase);
         using var db = h.T.Verify();
         var note = db.NotificationDeliveries.Include(d => d.Request).Single(d => d.UserId == h.Budi.Id).Request;
         Assert.Equal(("meeting.invited", $"/calls?tab=scheduled&meeting={m.Id}"), (note.EventType, note.TargetUrl));
@@ -181,7 +181,7 @@ public sealed class MeetingInviteRingTests
         h.Edit(db =>
         {
             var budi = db.Users.Single(u => u.Id == h.Budi.Id);
-            if (why == "busy") budi.PresenceManualStatus = "busy";
+            if (why == "busy") (budi.PresenceManualStatus, budi.PresenceLastSeenAt) = ("busy", DateTime.UtcNow);
             if (why == "quiet") db.NotificationPreferences.Add(new NotificationPreference { Id = Guid.NewGuid(), UserId = budi.Id, QuietHoursEnabled = true, QuietStart = "00:00", QuietEnd = "23:59" });
             if (why == "call")
             {
