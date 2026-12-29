@@ -113,7 +113,8 @@ public sealed partial class PopupManager(IPopClient api, SettingsService setting
         ChatAlerts.OpenPopupOf(open.Where(w => !w.IsDisposed), w => (w.Notice.Module, w.Notice.TargetUrl), n.EventType, n.TargetUrl);
 
     private void Remember((string Tag, string Group) toast, IEnumerable<Notice> items) => ToastRecord.Remember(state.Toasts,
-        new ToastRecord { Tag = toast.Tag, Group = toast.Group, Ids = [.. items.Select(n => n.Id)], At = items.Min(n => n.At) });
+        new ToastRecord { Tag = toast.Tag, Group = toast.Group, Ids = [.. items.Select(n => n.Id)], At = items.Min(n => n.At),
+            InviteUrl = items.ToList() is [{ EventType: "meeting.invited" } one] ? one.TargetUrl : null });
 
     /// Chat and iDesk ticket chat: one toast per conversation even when many messages piled up.
     private static bool IsConversation(Notice n) => n.Module == "chat" || (n.Module == "tickets" && n.EventType == "ticket.message_created");

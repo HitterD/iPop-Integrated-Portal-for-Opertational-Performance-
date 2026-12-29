@@ -79,6 +79,9 @@ public sealed class RingGate<T> where T : class
     public bool Ends(MeetingRingEnded e) =>
         Current is { } c && (e.RingId == Guid.Empty ? c.MeetingId == e.MeetingId : c.RingId == e.RingId);
 
+    /// Joined or declined on another device, with or without a card here: its invitation, if still on its way, is not shown.
+    public void Answered(Guid meetingId, DateTime now) => answered[meetingId] = now;
+
     /// The server ended this ring, maybe before its card was up: it never gets one.
     public void Over(Guid ringId) => over.Add(ringId);
 

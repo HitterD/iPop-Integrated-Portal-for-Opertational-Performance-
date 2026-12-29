@@ -75,6 +75,15 @@ public class NotifierMeetingRingTests
     }
 
     [Fact]
+    public void Answered_elsewhere_without_a_card_covers_the_invitation_still_on_its_way()
+    {
+        var gate = new RingGate<string>();
+        gate.Answered(Meeting, T0);
+        Assert.True(Absorb(gate, "late", T0.AddSeconds(5)));
+        Assert.False(Absorb(gate, "much later", T0.AddMinutes(2)));
+    }
+
+    [Fact]
     public void One_card_at_a_time_and_an_ended_ring_never_returns()
     {
         var gate = new RingGate<string>();

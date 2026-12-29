@@ -32,6 +32,11 @@ public sealed partial class NotifierApp
         {
             if (ringGate.Ends(e)) EndRing(missed: false);
             if (e.RingId != Guid.Empty) ringGate.Over(e.RingId);
+            // Answered in the web or on another device, card here or not: the invitation is dealt with.
+            if (e.Reason is not ("joined" or "declined")) return;
+            Log.Info("ring", "meeting " + e.Reason + " elsewhere; its invitation is taken down");
+            ringGate.Answered(e.MeetingId, DateTime.UtcNow);
+            popups.TakeInvites(e.MeetingId);
         });
         // Gone in the last seconds = it ran out on the server a moment before the card's own timer.
         mine.Gone += id => Ui(() => { if (ringGate.Current?.RingId == id) EndRing(missed: ringEndsAt - Environment.TickCount64 < 3000); });
@@ -62,7 +67,7 @@ public sealed partial class NotifierApp
         var left = ring.Left() - TimeSpan.FromMilliseconds(Environment.TickCount64 - started);
         if (!ReferenceEquals(ringFeed, feedNow) || left <= TimeSpan.Zero || !ringGate.Offer(ring)) return;
 
-        ringGate.Hold(popups.TakeInvites(n => MeetingRing.IsInviteOf(ring.MeetingId, n.EventType, n.TargetUrl, n.TargetKey)));
+        ringGate.Hold(popups.TakeInvites(ring.MeetingId));
         Log.Info("ring", "meeting ring");
         var window = new MeetingRingWindow(ring, state.HideContent == true);
         window.Answered += action => Post(() => _ = AnswerRingAsync(window, action));

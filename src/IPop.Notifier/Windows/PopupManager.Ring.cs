@@ -17,34 +17,34 @@ public sealed partial class PopupManager
         if (recentToasts.Count > 20) recentToasts.RemoveAt(0);
     }
 
-    /// Takes down an invitation that came before its ring (window, waiting card, pending one, toast) and returns it. A
-    /// window the person opened themselves or is using stays.
-    public List<Notice> TakeInvites(Func<Notice, bool> invite)
+    /// Takes down a meeting's invitation (window, waiting card, pending one, toast) and returns what can be shown again:
+    /// it came before its ring, or the meeting was answered somewhere else. It stays in the Inbox. A window the person
+    /// opened themselves or is using stays.
+    public List<Notice> TakeInvites(Guid meetingId)
     {
+        bool Invite(Notice n) => MeetingRing.IsInviteOf(meetingId, n.EventType, n.TargetUrl, n.TargetKey);
         var taken = new List<Notice>();
         var queued = waiting.ToList();
         waiting.Clear();
-        foreach (var n in queued) if (invite(n)) taken.Add(n); else waiting.Enqueue(n);
+        foreach (var n in queued) if (Invite(n)) taken.Add(n); else waiting.Enqueue(n);
         var pending = backlog.ToList();
         backlog.Clear();
         foreach (var n in pending)
-            if (invite(n)) { taken.Add(n); state.Shown.Add(n.Id); backlogTotal--; }
+            if (Invite(n)) { taken.Add(n); MarkShown(n); backlogTotal--; }
             else backlog.Enqueue(n);
-        foreach (var w in open.Where(w => !w.IsDisposed && !w.Manual && !w.Writing && !w.Acted && invite(w.Notice)).ToList())
+        foreach (var w in open.Where(w => !w.IsDisposed && !w.Manual && !w.Writing && !w.Acted && Invite(w.Notice)).ToList())
         {
             taken.Add(w.Notice);
             w.Close();
         }
-        foreach (var n in recentToasts.Where(invite).ToList())
+        foreach (var t in state.Toasts.Where(t => MeetingRing.IsInviteOf(meetingId, "meeting.invited", t.InviteUrl, null)).ToList())
         {
-            foreach (var t in state.Toasts.Where(t => t.Ids is [var only] && only == n.Id).ToList())
-            {
-                Toasts.Remove(t.Tag, t.Group);
-                state.Toasts.Remove(t);
-                taken.Add(n);
-            }
-            recentToasts.Remove(n);
+            Toasts.Remove(t.Tag, t.Group);
+            state.Toasts.Remove(t);
+            taken.AddRange(recentToasts.Where(n => t.Ids.Contains(n.Id)));
         }
+        recentToasts.RemoveAll(Invite);
+        state.Save();
         return taken.DistinctBy(n => n.Id).ToList();
     }
 
