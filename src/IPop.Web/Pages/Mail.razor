@@ -1278,8 +1278,8 @@
 
         if (detail?.Folder == "draft")
         {
-            WithComposer(c => c.OpenDraft(detail));
-            return;
+            // Refused: it stays an ordinary opened message (on the phone, Back returns to the list).
+            if (WithComposer(c => c.OpenDraft(detail))) return;
         }
 
         if (detail?.Folder == "inbox" && !detail.IsRead)
@@ -2122,8 +2122,8 @@
         try
         {
             open(c);
-            composerOpen = true;
-            return true;
+            // It may refuse (the draft is being sent): what counts is whether it is really open.
+            return composerOpen = c.IsOpen;
         }
         catch (Exception ex)
         {
