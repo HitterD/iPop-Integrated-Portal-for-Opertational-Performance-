@@ -74,9 +74,14 @@ public partial class MailComposer
     // The browser uploads the picked files itself (MailUploadBridge): up to 500 MB each, with progress.
     private async Task UploadPickedAsync(string inputSelector)
     {
-        if (RefuseWhileSending()) return;
+        if (RefuseWhileSending()) { await ForgetPickedAsync(inputSelector); return; }
         var mine = Uploads;
-        if (mine.Running) { Toasts.Show("Wait for the current upload to finish.", ToastKind.Info); return; }
+        if (mine.Running)
+        {
+            Toasts.Show("Wait for the current upload to finish.", ToastKind.Info);
+            await ForgetPickedAsync(inputSelector);
+            return;
+        }
         try
         {
             mine.List.Clear();
@@ -94,6 +99,13 @@ public partial class MailComposer
             mine.List.FailUploading("Couldn't be uploaded. Check your connection and try again.");
         }
         finally { StateHasChanged(); }
+    }
+
+    /// Refused files must not stay selected: the browser reports no change when the same file is picked again.
+    private async Task ForgetPickedAsync(string inputSelector)
+    {
+        try { await JS.InvokeVoidAsync("ipop.clearFileInput", inputSelector); }
+        catch (JSException) { /* a cached page without it: as before */ }
     }
 
     /// From the NAS picker, which drops its result itself when its message has gone (@key="Uploads").

@@ -41,7 +41,7 @@ public sealed class KeptEditCleanupWorker(IServiceScopeFactory scopes, ILogger<K
         var kept = scope.ServiceProvider.GetRequiredService<KeptEdits>();
         var office = scope.ServiceProvider.GetRequiredService<OnlyOfficeCommands>();
         var now = (clock ?? TimeProvider.System).GetUtcNow().UtcDateTime;
-        var refusedBefore = now - KeptEdits.Retention;
+        var refusedBefore = KeptEdits.ExpiredBefore(now);
         var openedBefore = now - RecentlyOpened;
         var due = await db.KeptEdits.AsNoTracking()
             .Where(k => k.ClosedAt == null && k.RefusedAt < refusedBefore && (k.OpenedAt == null || k.OpenedAt < openedBefore))

@@ -225,7 +225,7 @@ public static class OnlyOfficeEndpoints
                 async Task<IResult> NotSavedAsync(string reason)
                 {
                     if (!string.IsNullOrWhiteSpace(payload.Key))
-                        await TrackAsync(k => k.RefusedAsync(payload.Key, server, cleanPath, reason, editors, closed));
+                        await TrackAsync(k => k.RefusedAsync(payload.Key, server, cleanPath, reason, editors, closed, editors.Count > 0 || KeptEdits.MayHaveChanged(signed.Value)));
                     if (!closed) await TrackAsync(k => k.TellSaveAsync(signed.Value, server, cleanPath, saved: false));
                     return Results.Json(new { error = 1 });
                 }

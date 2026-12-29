@@ -5,14 +5,17 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using IPop.Api.Endpoints;
 using IPop.Application.Files;
+using IPop.Application.Notifications;
 using IPop.Application.Rbac;
 using IPop.Application.Realtime;
+using IPop.Infrastructure.Notifications;
 using IPop.Infrastructure.Persistence;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 using Xunit;
 
 namespace IPop.Tests.NasConnect;
@@ -32,6 +35,17 @@ public class OnlyOfficeAccountTests
         public Task<bool> IsAllowedAsync(Guid userId, string permissionCode, string? departmentCode, CancellationToken ct = default) => Task.FromResult(true);
     }
 
+    private sealed class Hasher : IPop.Application.Auth.IPasswordHasher { public string Hash(string p) => p; public bool Verify(string p, string h) => p == h; }
+    private sealed class Quiet : INotificationRealtimeBroadcaster { public Task BroadcastAsync(IReadOnlyList<NotificationDeliveryState> d, CancellationToken ct = default) => Task.CompletedTask; }
+
+    /// Which notifications no longer wait for something. (The real one ignores "download" until the Notifications part, #371.)
+    internal sealed class NeedsSpy : INotificationNeeds
+    {
+        public readonly List<(Guid User, string Key, string Needs)> Resolved = [];
+        public Task ResolveAsync(IReadOnlyCollection<Guid> userIds, string targetKey, string needs, CancellationToken ct) { Resolved.AddRange(userIds.Select(u => (u, targetKey, needs))); return Task.CompletedTask; }
+        public Task RequireAsync(IReadOnlyCollection<Guid> userIds, string targetKey, string needs, DateTime? until, CancellationToken ct) => Task.CompletedTask;
+    }
+
     internal sealed class Pushes : IRealtime
     {
         public readonly List<(string Nik, string Event, object? Payload)> Sent = [];
@@ -48,11 +62,14 @@ public class OnlyOfficeAccountTests
     internal sealed class Office : IAsyncDisposable
     {
         public readonly Pushes Pushes = new();
+        public readonly NeedsSpy Settled = new();
         /// The Document Server's kept copies ("forgotten" files) and the documents someone has open, by document key.
         public readonly Dictionary<string, string> Copies = [];
         public readonly HashSet<string> Open = [];
         public readonly List<string> Commands = [];
         public bool Down;
+        /// Someone opens and closes the document without typing or Save: then the callback has no "notmodified".
+        public bool Untouched;
         public IServiceProvider Services => _app.Services;
         public HttpClient Http => _http;
         public void Be(Guid user) => _nik = user == Colleague ? "99702" : user == S.Me ? "99701" : "99703";
@@ -86,6 +103,9 @@ public class OnlyOfficeAccountTests
             b.Services.AddScoped<IFileAccessService>(_ => o.S.Svc());
             b.Services.AddSingleton<IPermissionEvaluator, AllowAll>();
             b.Services.AddSingleton<IRealtime>(o.Pushes);
+            b.Services.AddScoped<INotificationGatewayService>(sp => new NotificationGatewayService(sp.GetRequiredService<IPopDbContext>(), new Hasher(),
+                NullLogger<NotificationGatewayService>.Instance, new Quiet()));
+            b.Services.AddSingleton<INotificationNeeds>(o.Settled);
             b.Services.AddScoped<KeptEdits>();
             b.Services.AddHttpClient<OnlyOfficeCommands>();
             var app = o._app = b.Build();
@@ -159,6 +179,7 @@ public class OnlyOfficeAccountTests
                 ["users"] = new JsonArray(editors.TakeLast(1).Select(e => (JsonNode)e.ToString()).ToArray()),
                 ["history"] = Copies.ContainsKey(key) ? new JsonObject() : new JsonObject { ["changes"] = new JsonArray(editors.Select(e => (JsonNode)new JsonObject { ["user"] = new JsonObject { ["id"] = e.ToString() } }).ToArray()) },
             };
+            if (status == 2 && !Untouched) body["notmodified"] = false;
             return _http.PostAsJsonAsync(url, new { token = OnlyOfficeJwt.Sign(body, Secret, DateTimeOffset.UtcNow, TimeSpan.FromMinutes(5)) });
         }
 

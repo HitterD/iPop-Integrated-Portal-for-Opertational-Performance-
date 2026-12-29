@@ -52,7 +52,7 @@
             <button type="button" class="nc-btn2" aria-pressed="@(previewOpen ? "true" : "false")" @onclick="TogglePreview">
                 <i data-lucide="@(previewOpen ? "pencil" : "eye")"></i><span class="nc-lbl-sm">@(previewOpen ? "Editing" : "Preview")</span>
             </button>
-            <button type="button" class="nc-btn2 primary" disabled="@(PublishBusy || conflict || loading)" @onclick="PublishAsync">
+            <button type="button" class="nc-btn2 primary" disabled="@(PublishBusy || conflict || !BodyReady)" @onclick="PublishAsync">
                 <i data-lucide="@(PublishBusy ? "loader-circle" : scheduleOn ? "calendar-clock" : "send")" class="@(PublishBusy ? "nc-spin" : "")"></i>
                 <span class="nc-lbl-sm">@PublishLabel</span>
             </button>
@@ -79,6 +79,15 @@
                 <button type="button" class="nc-btn2" @onclick="CopyConflictAsync"><i data-lucide="clipboard-copy"></i>Copy my text</button>
                 <button type="button" class="nc-btn2 primary" @onclick="ReloadAfterConflictAsync"><i data-lucide="refresh-cw"></i>Reload</button>
             </div>
+        </div>
+    }
+
+    else if (rte?.LoadFailed == true)
+    {
+        <div class="nc-conflict" role="alert">
+            <i data-lucide="alert-circle"></i>
+            <div><b>The post text did not load</b><span>Nothing was changed. Reload the page before you edit or publish it.</span></div>
+            <div class="nc-conflict-actions"><button type="button" class="nc-btn2" @onclick="() => Nav.NavigateTo(Nav.Uri, forceLoad: true)"><i data-lucide="refresh-cw"></i>Reload</button></div>
         </div>
     }
 
@@ -166,6 +175,8 @@
                                 UploadUrl="@MediaUploadUrl("image")"
                                 VideoUploadUrl="@MediaUploadUrl("video")"
                                 MediaUrls="@mediaUrls"
+                                MediaKind="MediaKind"
+                                Loaded="StateHasChanged"
                                 Disabled="@Locked"
                                 OnMediaUploaded="OnMediaUploaded"
                                 UploadProgress="OnRteUploadProgress"
@@ -411,7 +422,7 @@
             </div>
 
             <div class="nc-side-actions">
-                <button type="button" class="nc-btn2 primary" disabled="@(PublishBusy || conflict || loading)" @onclick="PublishAsync">
+                <button type="button" class="nc-btn2 primary" disabled="@(PublishBusy || conflict || !BodyReady)" @onclick="PublishAsync">
                     <i data-lucide="@(PublishBusy ? "loader-circle" : scheduleOn ? "calendar-clock" : "send")" class="@(PublishBusy ? "nc-spin" : "")"></i>
                     <span>@PublishLabel</span>
                 </button>

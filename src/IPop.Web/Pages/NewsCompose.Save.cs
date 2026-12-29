@@ -119,8 +119,8 @@ public partial class NewsCompose
         return new AppDtos.NewsDraftSnapshotDto(
             Type: string.IsNullOrEmpty(formType) ? "news" : formType,
             Title: title,
-            Body: body,
-            BodyFormat: "html",
+            Body: plainBody ?? body,
+            BodyFormat: plainBody is null ? "html" : "plain",
             RequiresAcknowledgement: formRequiresAck,
             AckDueAt: formRequiresAck ? formAckDueAt?.ToUniversalTime() : null,
             IsPinned: pinOn,
@@ -270,7 +270,8 @@ public partial class NewsCompose
 
     private async Task CopyConflictAsync()
     {
-        var text = title + "\n\n" + (rte is null ? body : await rte.GetHtmlAsync());
+        await PullBodyAsync();
+        var text = title + "\n\n" + body;
         try
         {
             await JS.InvokeVoidAsync("navigator.clipboard.writeText", text);

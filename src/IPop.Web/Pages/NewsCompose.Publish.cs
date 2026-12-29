@@ -55,19 +55,32 @@ public partial class NewsCompose
         await InvokeAsync(StateHasChanged);
     }
 
+    /// Takes over what was typed just now and is not reported yet. True when there was something.
+    private async Task<bool> PullBodyAsync()
+    {
+        // While the post is still on its way, the empty editor is not an answer.
+        if (rte?.Holds(body) != true) return false;
+        var html = await rte.GetHtmlAsync();
+        if (html == body) return false;
+        body = html;
+        plainBody = null;
+        return true;
+    }
+
     /// Flushes the editor and saves. Returns false when the draft is not in a state that could be
     /// promoted/previewed safely: a conflict, a failed save, or an edit that arrived mid-save.
     private async Task<bool> FlushAndSaveAsync()
     {
         try
         {
-            if (rte is not null)
+            if (await PullBodyAsync())
             {
-                var html = await rte.GetHtmlAsync();
-                if (!string.IsNullOrEmpty(html) && html != body) body = html;
+                dirty = true;
+                editSeq++;
+                saveState = NewsSaveState.Dirty;
             }
         }
-        catch { }
+        catch { return false; }
         if (conflict) return false;
         if (draftId is null) return true;
         if (!dirty && saveState is NewsSaveState.Saved or NewsSaveState.Idle) return true;
@@ -83,7 +96,7 @@ public partial class NewsCompose
 
     private async Task PublishAsync()
     {
-        if (draftId is not { } id || PublishBusy || conflict) return;
+        if (draftId is not { } id || PublishBusy || conflict || !BodyReady) return;
 
         // Take the lock BEFORE any await: the form freezes now, so the snapshot the promote call
         // reads cannot drift and a double-click cannot start a second publish.

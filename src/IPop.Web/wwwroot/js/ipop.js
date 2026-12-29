@@ -945,6 +945,13 @@ window.ipop = {
     }
     if (input) input.click();
   },
+  // Mail: files refused by the page are forgotten, so picking the same file again raises change. An upload that is
+  // running already holds its own File objects and goes on.
+  clearFileInput(selector) {
+    const input = document.querySelector(selector);
+    if (input) input.value = "";
+    ipop._mailRejected = [];
+  },
   // Chat: clipboard paste + drag-drop for attachments (bound to composer wrap)
   _chatPaste: null,
   chatBindPaste(wrap, dotNet) {

@@ -2,9 +2,20 @@ using IPop.Web.Services;
 
 namespace IPop.Web.Components.Mail;
 
-/// Cleaning up drafts: the old one after a send, and "Discard".
+/// Storing a message in its draft, and cleaning up drafts: the old one after a send, and "Discard".
 public partial class MailComposer
 {
+    /// Call it holding saveGate. The HTTP calls are never cancelled: a POST dropped mid-flight may still have created the
+    /// draft, and the next save would then create a second one. The slot is read after the gate, so a previous save's
+    /// POST id is already there.
+    private async Task<bool> StoreDraftAsync(DraftSlot slot, MailSendRequest req)
+    {
+        if (slot.Id is { } draftId) return (await MailSvc.UpdateDraftAsync(draftId, req))?.Success == true;
+        if (await MailSvc.SaveDraftAsync(req) is not { Success: true } res) return false;
+        slot.Id = res.MailId;
+        return true;
+    }
+
     /// The mail is out; its old draft must not linger in Drafts as a duplicate. Awaited, retried once, and the person
     /// is told when it still could not be removed.
     private async Task RemoveSentDraftAsync(Guid draftId)
@@ -30,10 +41,16 @@ public partial class MailComposer
         CancelAutosave();
         dirtySince = null;
         _ = ClearUnloadStashAsync();
+        // Another message may be opened during the waits below: only this one is discarded and closed.
+        var (mine, slot) = (session, draftSlot);
+        slot.Discarded = true;
         await WaitForSaveAsync();
-        if (editingDraftId.HasValue)
-            await MailSvc.DiscardDraftAsync(editingDraftId.Value);
-        Close();
+        if (slot.Id is { } draftId)
+        {
+            slot.Id = null;
+            await MailSvc.DiscardDraftAsync(draftId);
+        }
+        if (mine == session) Close();
         await OnDiscard.InvokeAsync();
     }
 }

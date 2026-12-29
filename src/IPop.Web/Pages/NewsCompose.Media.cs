@@ -23,7 +23,7 @@ public partial class NewsCompose
         {
             if (coverMode == "none") return null;
             if (coverMode == "manual" && coverMediaId is { } manual && mediaUrls.TryGetValue(manual, out var u)) return u;
-            foreach (var mid in BodyMediaIds("image"))
+            foreach (var mid in BodyMediaIds().Where(m => MediaKind(m) == "image"))
                 if (mediaUrls.TryGetValue(mid, out var url)) return url;
             return null;
         }
@@ -36,18 +36,14 @@ public partial class NewsCompose
         _ => "Cover follows the first image in the body."
     };
 
-    private IEnumerable<Guid> BodyMediaIds(string? kind = null)
+    private IEnumerable<Guid> BodyMediaIds()
     {
-        var html = body ?? "";
-        var pattern = kind is null
-            ? "data-news-media=\"([0-9a-fA-F-]{36})\""
-            : $"data-news-media=\"([0-9a-fA-F-]{{36}})\"[^>]*data-news-kind=\"{kind}\"|data-news-kind=\"{kind}\"[^>]*data-news-media=\"([0-9a-fA-F-]{{36}})\"";
-        foreach (System.Text.RegularExpressions.Match m in System.Text.RegularExpressions.Regex.Matches(html, pattern))
-        {
-            var raw = m.Groups[1].Success ? m.Groups[1].Value : m.Groups[2].Value;
-            if (Guid.TryParse(raw, out var g)) yield return g;
-        }
+        foreach (System.Text.RegularExpressions.Match m in System.Text.RegularExpressions.Regex.Matches(body, "data-news-media=\"([0-9a-fA-F-]{36})\""))
+            if (Guid.TryParse(m.Groups[1].Value, out var g)) yield return g;
     }
+
+    /// The stored body carries ids only; whether one is an image or a video comes from the media list.
+    private string? MediaKind(Guid id) => mediaRefs.GetValueOrDefault(id)?.Kind;
 
     private void RemoveCover()
     {
@@ -161,7 +157,7 @@ public partial class NewsCompose
 
     private void TrackMedia(AppDtos.NewsComposerMediaDto dto)
     {
-        if (!string.IsNullOrEmpty(dto.StreamUrl)) mediaUrls[dto.MediaId] = dto.StreamUrl!;
+        if (!string.IsNullOrEmpty(dto.StreamUrl)) mediaUrls[dto.MediaId] = NewsBody.ResolveMediaUrl(dto.StreamUrl!, Http.BaseAddress);
         mediaRefs[dto.MediaId] = new NewsComposerMediaRef(dto.MediaId, dto.Kind, dto.StreamUrl, dto.FileName, dto.Size);
     }
 
