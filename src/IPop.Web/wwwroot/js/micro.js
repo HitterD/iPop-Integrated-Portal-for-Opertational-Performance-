@@ -159,21 +159,24 @@ window.ipopMicro = (() => {
       const ghost = glide.cloneNode(false);
       ghost.classList.add('out');
       glide.after(ghost);
-      const base = ghost.style.transform;
-      ghost.animate([{ transform: base }, { transform: `${base} translateX(${width + 20}px)` }],
+      ghost.animate([{ transform: 'none' }, { transform: `translateX(${width + 20}px)` }],
         { duration: 200, easing: 'cubic-bezier(.4, 0, 1, 1)', fill: 'forwards' }).onfinish = () => ghost.remove();
-      const to = `translateY(${top}px)`;
-      glide.animate([{ transform: `${to} translateX(${width + 20}px)` }, { transform: to }],
+      glide.animate([{ transform: `translateX(${width + 20}px)` }, { transform: 'none' }],
         { duration: 340, delay: 70, easing: 'cubic-bezier(.16, 1, .3, 1)', fill: 'backwards' });
     }
-    if (from === undefined || +from !== top) revealNavItem(item, from !== undefined && moved);
     glide.dataset.top = top;
     glide.style.opacity = '1';
     glide.style.left = left + 'px';
     glide.style.right = 'auto';
     glide.style.width = width + 'px';
     glide.style.height = height + 'px';
-    glide.style.transform = `translateY(${top}px)`;
+    // `top`, never translateY: at 125%/150% a row falls between device pixels. Layout snaps a plain box to whole
+    // pixels, a transformed one is anti-aliased, which left a grey line along the tab's upper and lower edge.
+    glide.style.top = top + 'px';
+    glide.style.transform = 'none';
+    // Only now that the tab is placed: its lower curve adds to the menu's scroll height, so scrolling earlier
+    // stopped short on the last row and left it under the "More" fade.
+    if (from === undefined || +from !== top) revealNavItem(item, from !== undefined && moved);
     shapePanelCorner(item);
   }
 
@@ -191,9 +194,12 @@ window.ipopMicro = (() => {
   function revealNavItem(item, smooth) {
     const scroller = item.closest('.nav-scroll');
     if (!scroller || scroller.scrollHeight <= scroller.clientHeight) return;
-    const room = 26, top = offsetIn(item, scroller).top, bottom = top + item.offsetHeight;
+    const room = 36, top = offsetIn(item, scroller).top, bottom = top + item.offsetHeight;
     let to = null;
-    if (top - room < scroller.scrollTop) to = top - room;
+    // The last row goes to the very end, so no "More" fade is left lying over it.
+    const rows = scroller.querySelectorAll('.nav-item');
+    if (item === rows[rows.length - 1]) to = scroller.scrollHeight;
+    else if (top - room < scroller.scrollTop) to = top - room;
     else if (bottom + room > scroller.scrollTop + scroller.clientHeight) to = bottom + room - scroller.clientHeight;
     if (to === null) return;
     scroller.scrollTo({ top: to, behavior: smooth && !reduced() ? 'smooth' : 'auto' });
