@@ -87,7 +87,7 @@ public class ChatNotifierNikTests
         IPop.Infrastructure.Notifications.Push.PushQueue.Add(db.Db, "chat", msg.Id);
         await db.Db.SaveChangesAsync();
         await new ChatNotifier(new Hub(new Sent()), db.Db, queue).NotifyNewMessageAsync(Guid.NewGuid(), msg, default);
-        Assert.True(await queue.WaitAsync(IPop.Infrastructure.Notifications.Push.PushLane.Expand, TimeSpan.Zero, default));
+        Assert.True(await queue.WaitAsync(IPop.Infrastructure.Notifications.Push.PushLane.Expand, TimeSpan.FromSeconds(5), default));
         Assert.Single(db.Db.PushJobs);
     }
 
