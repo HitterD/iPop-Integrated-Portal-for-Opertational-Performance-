@@ -1,0 +1,32 @@
+@using IPop.Web.Services
+@* The empty list says what belongs in this folder, or that a filter is hiding the mail. *@
+@{ var (icon, title, text) = Words; }
+<div class="mlx-empty-list">
+    <i data-lucide="@icon" @key="icon"></i>
+    <b>@title</b>
+    <span>@text</span>
+</div>
+
+@code {
+    [Parameter] public MailFolder Folder { get; set; }
+    /// Set = a label view, which spans folders.
+    [Parameter] public string? Label { get; set; }
+    /// A search, tag or other filter is on.
+    [Parameter] public bool Filtered { get; set; }
+    [Parameter] public bool UnreadTab { get; set; }
+
+    private (string Icon, string Title, string Text) Words =>
+        Filtered ? ("search", "No mail matches", "Clear the filter to see the whole folder.")
+        : Label is not null ? ("tag", $"No mail in {Label}", "Mail you give this label will show up here.")
+        : UnreadTab ? ("mail-open", "No unread mail", "You have read everything in your inbox.")
+        : Folder switch
+        {
+            MailFolder.Sent => ("send", "No sent mail yet", "Mail you send will show up here."),
+            MailFolder.Draft => ("file-pen-line", "No drafts", "Mail you start but do not send is saved here."),
+            MailFolder.Scheduled => ("calendar-clock", "Nothing scheduled", "Mail you schedule waits here until it is sent."),
+            MailFolder.Starred => ("star", "No starred mail", "Star a mail to find it here quickly."),
+            MailFolder.Archive => ("archive", "Archive is empty", "Mail you archive is kept here."),
+            MailFolder.Trash => ("trash-2", "Trash is empty", "Deleted mail stays here until you remove it forever."),
+            _ => ("inbox", "Your inbox is empty", "New mail will show up here."),
+        };
+}

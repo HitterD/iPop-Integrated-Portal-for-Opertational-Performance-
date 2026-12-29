@@ -1,0 +1,12 @@
+@* Inbox only: All | Unread above the list. Every other filter stays behind the filter icon. *@
+<div class="mlx-seg mlx-tabs" role="group" aria-label="Show">
+    <button type="button" class="@(Unread ? "" : "on")" aria-pressed="@(Unread ? "false" : "true")" @onclick="() => OnPick.InvokeAsync(false)">All</button>
+    <button type="button" class="@(Unread ? "on" : "")" aria-pressed="@(Unread ? "true" : "false")" @onclick="() => OnPick.InvokeAsync(true)"><span>Unread</span>@if (Count > 0) { <small>@Count.ToString("N0")</small> }</button>
+</div>
+
+@code {
+    [Parameter] public bool Unread { get; set; }
+    [Parameter] public int Count { get; set; }
+    /// true = Unread.
+    [Parameter] public EventCallback<bool> OnPick { get; set; }
+}

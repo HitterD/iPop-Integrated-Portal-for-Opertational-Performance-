@@ -57,7 +57,7 @@ public sealed partial class MailService
         if (matched.Count > skip + pageSize && items.Count > 0)
         {
             var last = items[^1];
-            next = new ListCursor(last.IsPinned, last.ReceivedAt ?? DateTime.MinValue, last.Id).Encode();
+            next = new ListCursor(last.IsPinned, (IsScheduledList(folder, search) ? last.ScheduledAt : null) ?? last.ReceivedAt ?? DateTime.MinValue, last.Id).Encode();
         }
         return new PagedResult<MailSummaryDto>(items, total, page, pageSize, next);
     }

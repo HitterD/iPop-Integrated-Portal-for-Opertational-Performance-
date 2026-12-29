@@ -1,0 +1,48 @@
+/* Mail list and reading pane details: recipients and read state on my own mail, the Inbox tabs, the folding Tags section,
+   the EPop chip and attachment names. Tokens come from mail-layout.css; load after mail-layout.css, mail-editor.css and mail-tags.css. */
+
+/* "To: Name +2" (MailListRow) */
+.mlr-from.mlr-to { display: flex; gap: 4px; }
+.mlr-to .k { flex: none; font-weight: 500; color: var(--ink-2); }
+.mlr-to .nm { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.mlr-to .mo { flex: none; font-weight: 600; color: var(--ink-2); }
+.mlr-to .none { font-weight: 500; color: var(--ink-2); }
+
+/* Read state (MailRowReceipt) */
+.mlr-meta .mlr-rc { display: inline-flex; align-items: center; gap: 3px; color: var(--ink-2); font-variant-numeric: tabular-nums; }
+.mlr-meta .mlr-rc .lucide { width: 14px; height: 14px; }
+.mlr-meta .mlr-rc.all { color: color-mix(in srgb, var(--mlx-green) 76%, var(--ink)); }
+
+/* All | Unread (MailListTabs) */
+.mlx .mlx-tabs { width: 100%; margin: 0; }
+.mlx .mlx-tabs button small { font-size: 11.5px; font-weight: 550; color: var(--ink-2); font-variant-numeric: tabular-nums; }
+.mlx .mlx-tabs button:focus-visible, .mtag-fold:focus-visible { outline: 2px solid var(--mlx-green, var(--accent)); outline-offset: -2px; }
+
+/* Tags heading + rows */
+.mtag-fold { display: inline-flex; align-items: center; gap: 4px; height: 22px; margin: 0 0 0 -4px; padding: 0 4px; border: 0; border-radius: 6px; background: transparent; font: inherit; color: inherit; letter-spacing: inherit; text-transform: inherit; cursor: pointer; }
+.mtag-fold:hover { background: var(--mlx-fill-2, var(--ph-fill-2)); }
+.mtag-fold .lucide { width: 12px; height: 12px; transition: transform .2s var(--mlx-ease, ease); }
+.mtag-fold[aria-expanded="false"] .lucide { transform: rotate(-90deg); }
+.mtag-mine { padding: 6px 9px 2px; font-size: 11px; font-weight: 600; color: var(--ink-2); flex: none; }
+.m-mail-tags .mlx-ldot { width: 10px; height: 10px; border-radius: 50%; margin: 0 10px; flex: none; }
+
+/* EPop chip next to the title */
+.mlx .mlx-epop { --c: #8a6d1c; }
+.mlx .mlx-epop .lucide { width: 12px; height: 12px; }
+[data-theme="dark"] .mlx .mlx-epop { color: color-mix(in srgb, var(--c) 58%, var(--ink)); }
+
+/* Attachment cards: more room for the name (js/mail-fit.js cuts long ones in the middle) */
+.mlx .att-cards { grid-template-columns: repeat(auto-fill, minmax(min(100%, 270px), 1fr)); }
+.mlx .att-card { padding: 2px; max-width: none; }
+.mlx .att-meta { flex: 1; }
+
+@media (prefers-reduced-motion: reduce) { .mtag-fold .lucide { transition: none; } }
+
+@media (max-width: 767px), (max-height: 500px) and (max-width: 932px) and (pointer: coarse) {
+  .mlx .mlx-tabs button { height: 40px; font-size: 15px; }
+  .mlx .mlx-tabs button small { font-size: 13px; }
+  .m-mail-lbls-h .mtag-fold { height: 44px; margin: -12px 0 -12px -4px; }
+  .m-mail-lbls-h .mtag-fold .lucide { width: 16px; height: 16px; }
+  .m-mail-tags .mtag-mine { margin: 0; padding: 12px 16px 4px; font-size: 13px; }
+  .mlr-meta .mlr-rc .lucide { width: 16px; height: 16px; }
+}

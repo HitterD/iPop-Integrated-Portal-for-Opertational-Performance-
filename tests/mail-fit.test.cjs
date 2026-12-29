@@ -26,3 +26,24 @@ test('at least one item, even on a very narrow line', () => {
 test('bad measurements fall back to one item', () => {
   assert.equal(fitCount({ available: NaN, widths: [30, 100], gap: 4, moreWidth: 30 }), 1);
 });
+
+// Attachment names: long ones are cut in the middle so the end and the extension stay in view.
+const { middle } = require('../src/IPop.Web/wwwroot/js/mail-fit.js');
+const upTo = n => t => t.length <= n;
+
+test('a name that fits is left alone', () => {
+  assert.equal(middle('Ringkasan.docx', upTo(40)), 'Ringkasan.docx');
+});
+
+test('a long name keeps its beginning, its last words and the extension', () => {
+  const name = '11. UPTIME INFRASTRUCTURE - Laporan Ketersediaan Server dan Listrik November 2026 (revisi 2).pdf';
+  const out = middle(name, upTo(60));
+  assert.ok(out.length <= 60 && out.length > 50, out);
+  assert.match(out, /^11\. UPTIME INFRA.*….*\(revisi 2\)\.pdf$/);
+});
+
+test('a long name without spaces still ends with its extension', () => {
+  const out = middle('a'.repeat(200) + '.xlsx', upTo(50));
+  assert.ok(out.length <= 50);
+  assert.match(out, /^a+…a+\.xlsx$/);
+});

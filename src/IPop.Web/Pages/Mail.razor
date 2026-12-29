@@ -128,85 +128,27 @@
                     </button>
                     <b class="mlx-title">@ListTitle</b>
                     <small class="mlx-count">@(Phone.IsPhone && activeFolder == MailFolder.Inbox && labelFilter is null ? $"{FolderBadge(MailFolder.Inbox):N0} unread" : AllCount.ToString("N0"))</small>
-                    @if (NewCount > 0 && activeFolder == MailFolder.Inbox && labelFilter is null) { <span class="mlx-new">@NewCount new</span> }
                 </div>
                 <div class="mlx-search-wrap">
                     <label class="mlx-search" @onkeydown="OnSearchKey">
                         <i data-lucide="search"></i>
                         <input type="search" placeholder="Search mail" aria-label="Search mail" value="@search" @oninput="OnSearch" />
-                        <button type="button" class="mlx-fl @(advSearchOpen || AdvancedActive || tabFilter != "all" ? "on" : "")" title="Filters" aria-label="Filters" aria-expanded="@(advSearchOpen ? "true" : "false")" @onclick="() => advSearchOpen = !advSearchOpen">
+                        <button type="button" class="mlx-fl @(advSearchOpen || FilterCount > 0 ? "on" : "")" title="Filters" aria-label="Filters" aria-expanded="@(advSearchOpen ? "true" : "false")" @onclick="() => advSearchOpen = !advSearchOpen">
                             <i data-lucide="list-filter"></i>
-                            @if (AdvancedCount + (tabFilter != "all" ? 1 : 0) > 0) { <span class="v6-search-filter-n">@(AdvancedCount + (tabFilter != "all" ? 1 : 0))</span> }
+                            @if (FilterCount > 0) { <span class="v6-search-filter-n">@FilterCount</span> }
                         </button>
                     </label>
                     @if (advSearchOpen)
                     {
-                        <div class="mlx-catch" @onclick="() => advSearchOpen = false"></div>
-                        <div class="mail-filter-pop" role="dialog" aria-label="Filter mail" @onkeydown="OnFilterKey">
-                            <div class="mfp-head">
-                                <span>Filter</span>
-                                <button type="button" class="mfp-x" aria-label="Close" @onclick="() => advSearchOpen = false"><i data-lucide="x"></i></button>
-                            </div>
-                            <div class="mfp-field">
-                                <span>Show</span>
-                                <div class="mfp-chips">
-                                    <button type="button" class="mfp-chip @(tabFilter == "all" ? "on" : "")" @onclick='() => SetTabFilter("all")'>All <small>@AllCount</small></button>
-                                    <button type="button" class="mfp-chip @(tabFilter == "unread" ? "on" : "")" @onclick='() => SetTabFilter("unread")'>Unread <small>@UnreadCount</small></button>
-                                    <button type="button" class="mfp-chip @(tabFilter == "starred" ? "on" : "")" @onclick='() => SetTabFilter("starred")'>Starred <small>@StarredCount</small></button>
-                                </div>
-                            </div>
-                            <label class="mfp-field">
-                                <span>From</span>
-                                <input type="text" placeholder="Name of the sender" @bind="advFrom" @bind:event="oninput" />
-                            </label>
-                            <label class="mfp-field">
-                                <span>Contains</span>
-                                <input type="text" placeholder="Subject or words in the message" @bind="advQuery" @bind:event="oninput" />
-                            </label>
-                            <div class="mfp-field">
-                                <span>Date</span>
-                                <div class="mfp-chips">
-                                    <button type="button" class="mfp-chip @(DatePreset == "7" ? "on" : "")" @onclick='() => SetDatePreset("7")'>Last 7 days</button>
-                                    <button type="button" class="mfp-chip @(DatePreset == "30" ? "on" : "")" @onclick='() => SetDatePreset("30")'>Last 30 days</button>
-                                    <button type="button" class="mfp-chip @(DatePreset == "year" ? "on" : "")" @onclick='() => SetDatePreset("year")'>This year</button>
-                                </div>
-                                <div class="mfp-dates">
-                                    <AppDatePicker @bind-Value="advDateFrom" AllowClear="true" AriaLabel="From date" />
-                                    <span class="mfp-to">to</span>
-                                    <AppDatePicker @bind-Value="advDateTo" AllowClear="true" AriaLabel="To date" />
-                                </div>
-                            </div>
-                            <div class="mfp-field">
-                                <span>Show only</span>
-                                <div class="mfp-chips">
-                                    <button type="button" class="mfp-chip @(advHasAttachment ? "on" : "")" aria-pressed="@(advHasAttachment ? "true" : "false")" @onclick="() => advHasAttachment = !advHasAttachment">
-                                        <i data-lucide="paperclip"></i> Has attachment
-                                    </button>
-                                </div>
-                            </div>
-                            @if (DisplayLabels.Count > 0)
-                            {
-                                <div class="mfp-field">
-                                    <span>Label</span>
-                                    <div class="mfp-chips">
-                                        @foreach (var l in DisplayLabels)
-                                        {
-                                            var name = l.Name;
-                                            <button type="button" class="mfp-chip @(advLabel == name ? "on" : "")" aria-pressed="@(advLabel == name ? "true" : "false")" @onclick='() => advLabel = advLabel == name ? "" : name'>
-                                                <span class="label-dot" style="background:@l.Color"></span>@name
-                                            </button>
-                                        }
-                                    </div>
-                                </div>
-                            }
-                            <div class="mfp-foot">
-                                <button type="button" class="mfp-link" disabled="@(!AdvancedActive && string.IsNullOrWhiteSpace(search) && tabFilter == "all")" @onclick="ClearFilters">Clear all</button>
-                                <button type="button" class="mfp-apply" @onclick="ApplyFilters">Show results</button>
-                            </div>
-                        </div>
+                        <MailFilterPop HasTabs="HasTabs" Tab="@tabFilter" OnTab="SetTabFilter" AllCount="AllCount" UnreadCount="UnreadCount" StarredCount="StarredCount"
+                                       Starred="starOnly" StarredChanged="SetStarOnly" @bind-From="advFrom" @bind-Query="advQuery"
+                                       @bind-DateFrom="advDateFrom" @bind-DateTo="advDateTo" @bind-HasAttachment="advHasAttachment"
+                                       Labels="DisplayLabels" @bind-Label="advLabel" CanClear="@(AdvancedActive || Narrowed || tabFilter != "all")"
+                                       OnClear="ClearFilters" OnApply="ApplyFilters" OnClose="() => advSearchOpen = false" />
                     }
                 </div>
                 <button type="button" class="mlx-ib mlx-refresh" title="Sync mailbox" aria-label="Sync mailbox" @onclick="ReloadAll"><i data-lucide="refresh-cw"></i></button>
+                @if (HasTabs) { <MailListTabs Unread="@(tabFilter == "unread")" Count="UnreadCount" OnPick='u => SetTabFilter(u ? "unread" : "all")' /> }
                 @TagStrip
 
                 @if (Items.Count > 0 && selected.Count > 0)
@@ -268,14 +210,15 @@
                 </div>
             }
 
-            @if (AdvancedActive || !string.IsNullOrWhiteSpace(search) || labelFilter is not null || tagFilter is not null || tabFilter != "all")
+            @if (Narrowed || labelFilter is not null)
             {
                 <div class="mlx-banner">
                     <i data-lucide="search"></i>
                     <span>
                         Showing @Items.Count of @pageTotal @(pageTotal == 1 ? "result" : "results")
                         @if (!string.IsNullOrWhiteSpace(search)) { <text> for "@search"</text> }
-                        @if (tabFilter != "all") { <text> · @(tabFilter == "unread" ? "Unread" : "Starred")</text> }
+                        @if (UnreadParam == true) { <text> · Unread</text> }
+                        @if (StarredParam == true) { <text> · Starred</text> }
                         @if (labelFilter is not null) { <span class="mlr-chip k1" style="--c:@LabelColor(labelFilter);margin-left:4px"><i></i><span>@labelFilter</span></span> }
                         @TagPill
                     </span>
@@ -290,11 +233,7 @@
                 }
                 else if (Items.Count == 0)
                 {
-                    <div class="mlx-empty-list">
-                        <i data-lucide="@(FolderEmptyIcon(activeFolder))"></i>
-                        <b>Nothing in @ListTitle</b>
-                        <span>Messages land here. Press C to write a new mail.</span>
-                    </div>
+                    <MailEmptyList Folder="activeFolder" Label="@labelFilter" Filtered="Narrowed" UnreadTab="@(tabFilter == "unread")" />
                 }
                 else
                 {
@@ -302,18 +241,18 @@
                     @foreach (var it in Items)
                     {
                         var item = it;
-                        var day = DayGroup(item.ReceivedAt ?? item.ScheduledAt);
+                        var day = DayGroup(RowAt(item));
                         if (day != lastDay)
                         {
                             lastDay = day;
                             @* Keyed by the group's first row: pinned rows come first, so the same day label
-                               ("Earlier") can appear twice, and duplicate sibling keys crash the page. *@
+                               ("November") can appear twice, and duplicate sibling keys crash the page. *@
                             <div class="mlx-day" @key="@("day-" + item.Id)">@day</div>
                         }
                         <MailListRow @key="item.Id" Item="item" Comfortable="@(Phone.IsPhone || density == MailListDensity.Comfortable)"
                                      Selected="@(selectedMail == item.Id)" Checked="@selected.Contains(item.Id)"
                                      ExtraClass="@(returningIds.Contains(item.Id) ? "mi-returning" : null)"
-                                     Time="@FormatTime(item.ReceivedAt ?? item.ScheduledAt)" LabelColor="LabelColor" Highlight="Hl" ParseSubject="ParseSubject"
+                                     Time="@FormatTime(RowAt(item))" LabelColor="LabelColor" Highlight="Hl" ParseSubject="ParseSubject"
                                      OnOpen="OpenDetail" OnCheck="ToggleSelect" Actions="RowActions(item)" />
                     }
                 }
@@ -442,6 +381,7 @@
                                     <button type="button" title="Remove label @lbl.Name" aria-label="Remove label @lbl.Name" disabled="@labelBusy" @onclick="() => ToggleDetailLabel(lbl)"><i data-lucide="x"></i></button>
                                 </span>
                             }
+                            @if (DetailFromEpop) { <span class="mlx-lpill mlx-epop" title="Imported from EPop"><i data-lucide="archive"></i>@MailEpop.Label</span> }
                             <span class="mlx-addl-wrap">
                                 <button type="button" class="mlx-addl @(labelMenuOpen ? "on" : "")" aria-haspopup="dialog" aria-expanded="@(labelMenuOpen ? "true" : "false")" @onclick="ToggleLabelPop"><i data-lucide="plus"></i>Label</button>
                                 @if (labelMenuOpen)
@@ -752,8 +692,8 @@
     private string RailTitle(MailFolder f, int badge) => badge > 0 ? $"{FolderLabel(f)} · {badge}" : FolderLabel(f);
 
     // ── Subject tags: markup pieces (logic in Mail.Tags.cs) ──
-    private RenderFragment TagsSection => @<text>@if (TagSvc is not null) { <MailTagSidebar Official="Official" Mine="MyTags" Unread="TagUnread" Active="@tagFilter" OnPick="PickTag" OnManage="OpenMyTags" /> }</text>;
-    private RenderFragment TagsSheetSection => @<text>@if (TagSvc is not null) { <IPop.Web.Components.Phone.Mail.MailTagSheetSection Official="Official" Mine="MyTags" Unread="TagUnread" Active="@tagFilter" OnPick="PickTag" OnManage="OpenMyTags" /> }</text>;
+    private RenderFragment TagsSection => @<text>@if (TagSvc is not null) { <MailTagSidebar Official="Official" Mine="MyTags" Unread="TagUnread" Active="@tagFilter" OnPick="PickTag" OnManage="OpenMyTags" Folded="tagsFolded" OnFold="ToggleTagsFolded" /> }</text>;
+    private RenderFragment TagsSheetSection => @<text>@if (TagSvc is not null) { <IPop.Web.Components.Phone.Mail.MailTagSheetSection Official="Official" Mine="MyTags" Unread="TagUnread" Active="@tagFilter" OnPick="PickTag" OnManage="OpenMyTags" Folded="tagsFolded" OnFold="ToggleTagsFolded" /> }</text>;
     private RenderFragment TagStrip => @<text>@if (TagSvc is not null && Phone.IsPhone) { <MailTagStrip Official="Official" Mine="MyTags" Unread="TagUnread" Active="@tagFilter" OnPick="PickTag" /> }</text>;
     private RenderFragment MyTagsDialog => @<text>@if (myTagsOpen && TagSvc is not null) { <MailMyTagsDialog OnClose="CloseMyTags" /> }</text>;
     private RenderFragment TagPill => @<text>@if (tagFilter is not null)
@@ -791,7 +731,7 @@
     private string LabelColor(string name)
         => serverLabels.FirstOrDefault(l => l.Name.Equals(name, StringComparison.OrdinalIgnoreCase))?.Color ?? LabelInk(name);
 
-    /// The open mail's labels as chips (the EPop archive label is the icon, not a chip).
+    /// The open mail's labels as chips (the EPop archive label has its own chip: the importer set it, so it cannot be removed here).
     private IReadOnlyList<MailLabel> DetailLabels => detail is null ? []
         : serverLabels.Where(l => detail.LabelIds.Contains(l.Id) && !MailEpop.IsImported([l.Name])).ToList();
 
@@ -843,17 +783,6 @@
         finally { labelBusy = false; StateHasChanged(); }
     }
 
-    /// Day groups in the list: Today · Yesterday · This week · Earlier.
-    private static string DayGroup(DateTime? t)
-    {
-        if (t is null) return "Earlier";
-        var d = t.Value.ToLocalTime().Date;
-        if (d >= DateTime.Today) return "Today";
-        if (d == DateTime.Today.AddDays(-1)) return "Yesterday";
-        if (d > DateTime.Today.AddDays(-7)) return "This week";
-        return "Earlier";
-    }
-
     protected override async Task OnInitializedAsync()
     {
         composerOpen = composerRef?.IsOpen == true;
@@ -869,6 +798,7 @@
             await JS.InvokeVoidAsync("ipop.icons");
         }
         _mailSub = Auth.On(IPop.Application.Realtime.RealtimeEvents.MailChanged, OnMailChanged);
+        WatchReceipts();
         // mailChanged pushes sent while the hub was down are lost: re-read once it's back.
         Auth.HubReconnected += OnMailChanged;
     }
@@ -900,8 +830,6 @@
             var folderAtStart = activeFolder;
             var searchAtStart = search;
             var q = string.IsNullOrWhiteSpace(search) ? null : search;
-            bool? unreadOnly = tabFilter == "unread" ? true : null;
-            bool? starredOnly = tabFilter == "starred" ? true : null;
 
             var c = await CountsAndLabelsAsync();
             var fresh = new List<MailSummary>();
@@ -910,7 +838,7 @@
             var pages = Math.Max(1, page);
             for (var p = 1; p <= pages; p++)
             {
-                var res = await MailSvc.GetFolderAsync(activeFolder, p, pageSize, q, starredOnly, unreadOnly, labelFilter, advDateFrom, advDateTo, advHasAttachment ? true : null, tag: tagFilter);
+                var res = await MailSvc.GetFolderAsync(activeFolder, p, pageSize, q, StarredParam, UnreadParam, labelFilter, advDateFrom, advDateTo, advHasAttachment ? true : null, tag: tagFilter);
                 if (res is null) return;
                 total = res.TotalCount;
                 cursor = res.NextCursor;
@@ -922,7 +850,7 @@
             if (gen != _listGen || folderAtStart != activeFolder || searchAtStart != search || loading || loadingMore) return;
 
             if (c is not null) counts = c;
-            Items = fresh;
+            Items = WithOpened(fresh, ref total);
             pageTotal = total;
             nextCursor = cursor;
             selected.IntersectWith(Items.Select(i => i.Id));
@@ -944,6 +872,7 @@
             var me = Auth.Me ?? await Auth.LoadMeAsync();
             try { await JS.InvokeAsync<bool>("ipopMailLayout.bind", ".mail-page", me?.Nik); } catch (JSException) { }
             density = MailListDensity.Parse(await Auth.GetUserSettingAsync(MailListDensity.Key));
+            tagsFolded = await Auth.GetUserSettingAsync(TagsFoldedKey) == "1";
             StateHasChanged();
             // Read receipts: the tracker watches [data-mail-seen] bodies in the reading pane (spec 2026-10-14 §3).
             _seenRef = DotNetObjectReference.Create(MailSeenReporter);
@@ -1117,8 +1046,6 @@
         : activeFolder == MailFolder.Starred ? (counts?.StarredTotal ?? 0)
         : Items.Count(i => i.IsStarred);
 
-    private int NewCount => counts?.InboxUnread ?? 0;
-
     /// "Load more" continues after the last mail on screen (server cursor), so mail moved away meanwhile
     /// cannot make one unseen mail slip past the page edge. No cursor = the server has no more rows.
     private string? nextCursor;
@@ -1151,29 +1078,6 @@
         (advDateFrom is not null || advDateTo is not null ? 1 : 0) + (advHasAttachment ? 1 : 0) +
         (string.IsNullOrWhiteSpace(advLabel) ? 0 : 1);
 
-    /// Which quick date chip the current range matches, so it shows as selected.
-    private string DatePreset
-    {
-        get
-        {
-            if (advDateTo is not null || advDateFrom is null) return "";
-            var f = advDateFrom.Value.Date;
-            var today = DateTime.Today;
-            if (f == today.AddDays(-7)) return "7";
-            if (f == today.AddDays(-30)) return "30";
-            if (f == new DateTime(today.Year, 1, 1)) return "year";
-            return "";
-        }
-    }
-
-    private void SetDatePreset(string key)
-    {
-        if (DatePreset == key) { advDateFrom = null; advDateTo = null; return; }
-        var today = DateTime.Today;
-        advDateFrom = key switch { "7" => today.AddDays(-7), "30" => today.AddDays(-30), _ => new DateTime(today.Year, 1, 1) };
-        advDateTo = null;
-    }
-
     private async Task ApplyFilters()
     {
         advSearchOpen = false;
@@ -1186,12 +1090,6 @@
         await ResetAdvancedSearch();
     }
 
-    private async Task OnFilterKey(KeyboardEventArgs e)
-    {
-        if (e.Key == "Enter") await ApplyFilters();
-        else if (e.Key == "Escape") advSearchOpen = false;
-    }
-
     private void OnSearchKey(KeyboardEventArgs e)
     {
         if (e.Key == "Escape") advSearchOpen = false;
@@ -1200,7 +1098,7 @@
     private async Task ResetAdvancedSearch()
     {
         advFrom = ""; advQuery = ""; advDateFrom = null; advDateTo = null; advHasAttachment = false; advLabel = "";
-        labelFilter = null; search = ""; tabFilter = "all"; tagFilter = null;
+        labelFilter = null; search = ""; ResetTabs(); tagFilter = null;
         UpdateHeader();
         await LoadPage(1);
     }
@@ -1245,6 +1143,7 @@
         mFolderSheet = false;
         labelFilter = labelFilter == name ? null : name;
         advLabel = labelFilter ?? "";
+        ResetTabs();
         UpdateHeader();
         await LoadPage(1);
         UpdateHeader();
@@ -1256,6 +1155,7 @@
         // A label view spans folders, so picking a folder leaves it.
         var leftLabel = labelFilter is not null;
         labelFilter = null; advLabel = "";
+        if (leftLabel || activeFolder != f) ResetTabs();
         if (activeFolder == f) { if (leftLabel) UpdateHeader(); await LoadPage(1); return; }
         activeFolder = f;
         selected.Clear();
@@ -1287,6 +1187,7 @@
 
         if (detail is { IsRead: false })
         {
+            keptUnread = id;
             await MailSvc.MarkReadAsync(id);
             var c = await CountsAndLabelsAsync();
             if (c is not null) counts = c;
@@ -2233,6 +2134,7 @@
     /// let every network/JSON failure escape to the ErrorBoundary and blank the page.
     private async Task RunAction(Func<Task> f)
     {
+        keptUnread = null;   // the person acted on the list: it shows what the server has again
         try { await f(); }
         catch (Exception ex) when (ex is not OperationCanceledException) { Toasts.Show(ex.Message, ToastKind.Error); }
     }
@@ -2258,14 +2160,6 @@
         MailFolder.Starred => "star",
         MailFolder.Archive => "archive",
         MailFolder.Trash => "trash-2",
-        _ => "inbox"
-    };
-
-    private string FolderEmptyIcon(MailFolder f) => f switch
-    {
-        MailFolder.Draft => "file-pen-line",
-        MailFolder.Scheduled => "calendar-clock",
-        MailFolder.Trash => "trash",
         _ => "inbox"
     };
 
@@ -2319,6 +2213,7 @@
         cts?.Cancel();
         cts?.Dispose();
         _mailSub?.Dispose();
+        _receiptSub?.Dispose();
         DisposeTags();
         Auth.HubReconnected -= OnMailChanged;
         _liveCts?.Cancel();
