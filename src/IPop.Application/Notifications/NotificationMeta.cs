@@ -15,9 +15,10 @@ public sealed record NotificationMeta(IReadOnlyList<NotificationTag>? Tags = nul
 /// What a notification waits for (NotificationDelivery.Needs).
 public static class NotificationNeed
 {
-    public const string Reply = "reply", Sign = "sign", Rsvp = "rsvp", Ack = "ack", Task = "task", Call = "call", Urgent = "urgent";
+    public const string Reply = "reply", Sign = "sign", Rsvp = "rsvp", Ack = "ack", Task = "task", Call = "call", Urgent = "urgent",
+        Download = "download";   // edits that were not saved, until NeedsUntil (KeptEditNotice)
 
-    private static readonly string[] All = [Reply, Sign, Rsvp, Ack, Task, Call, Urgent];
+    private static readonly string[] All = [Reply, Sign, Rsvp, Ack, Task, Call, Urgent, Download];
     public static bool IsKnown(string? needs) => needs is not null && All.Contains(needs);
 }
 

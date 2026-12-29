@@ -114,6 +114,7 @@ public partial class Notifications
         var changed = selectedItem?.Key != item.Key;
         selectedItem = item;
         chosenKey = item.Key;
+        linkedKey = null;
         showPrefs = false;
         if (changed)
         {

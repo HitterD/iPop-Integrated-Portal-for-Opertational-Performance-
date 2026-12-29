@@ -25,7 +25,7 @@ public static class NotificationEffects
     public static bool IsImportant(string? eventType, string? targetUrl, string? level) =>
         level is "urgent" or "sign"
         || NotificationCategory.Of(eventType, targetUrl) == NotificationCategory.Mention
-        || (eventType ?? "").Trim().ToLowerInvariant() is "chat.emergency" or "meeting.invited" or "meeting.reminder" or "calendar.reminder" or "hub.ask" or "hub.remind";
+        || (eventType ?? "").Trim().ToLowerInvariant() is "chat.emergency" or "meeting.invited" or "meeting.reminder" or "calendar.reminder" or "hub.ask" or "hub.remind" or KeptEditNotice.EventType;
 }
 
 /// Hide content: a pop-up says who or which app, not what. The sender's name is the title of mail and chat already; every

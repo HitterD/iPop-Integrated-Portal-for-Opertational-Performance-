@@ -10,6 +10,7 @@
 @inject ToastService Toasts
 @inject NotificationState Notifs
 @inject PhoneState Phone
+@using IPop.Web.Components.Files
 @using IPop.Web.Components.Notifications
 @using IPop.Web.Components.Phone.Notifications
 
@@ -276,7 +277,7 @@
                         {
                             <button type="button" class="nf-tb @(muted ? "on" : "")" data-a="mute" title="@MuteLabel(kind, muted)" aria-label="@MuteLabel(kind, muted)" aria-pressed="@(muted ? "true" : "false")" @onclick="() => ToggleMuteCategory(kind)"><i data-lucide="@(muted ? "bell-off" : "bell")"></i><span>@MuteLabel(kind, muted)</span></button>
                             <span class="notifs-dt-bar-title"></span>
-                            @if (n.EventType != "call.missed" && TargetOf(n) is not null)
+                            @if (CanOpen(n))
                             {
                                 <button type="button" class="nf-btn nf-open" data-a="open" title="@OpenLabel(n)" @onclick="() => NavigateToTarget(n)"><i data-lucide="arrow-up-right"></i><span class="lg">@OpenLabel(n)</span><span class="sm">Open</span></button>
                             }
@@ -285,8 +286,9 @@
                     </header>
                     var facts = FactsOf(n);
                     var quick = QuickOf(n);
+                    var keptEdit = KeptEditOf(n);
                     <div class="notifs-dt-body k-@kind" @key="n.Key">
-                        <div class="nf-dt @(facts is null ? "" : "has-facts") @(kind == "tickets" ? "facts-first" : "")">
+                        <div class="nf-dt @(facts is null && keptEdit is null ? "" : "has-facts") @(kind == "tickets" ? "facts-first" : "")">
                             <div class="nf-dt-h">
                                 <div class="notifs-dt-meta">
                                     <span class="nf-ico lg"><i data-lucide="@IconOf(n)"></i></span>
@@ -298,7 +300,7 @@
 
                                 <h2 class="notifs-dt-title">@Heading(n)</h2>
 
-                                @if (n.Tags.Count > 0 || need is not null)
+                                @if (n.Tags.Count > 0 || (need is not null && keptEdit is null))
                                 {
                                     <div class="nf-dt-tags">
                                         @foreach (var tag in n.Tags)
@@ -311,17 +313,17 @@
                                         }
                                     </div>
                                 }
+                                @if (keptEdit is not null && snoozed) { @SnoozedLine(n) }
                             </div>
 
+                            @if (keptEdit is { } copy)
+                            {
+                                <KeptEditPreview @key="copy" Id="copy" />
+                            }
+                            else
+                            {
                             <div class="nf-dt-m">
-                                @if (snoozed)
-                                {
-                                    <div class="notifs-dt-snz">
-                                        <i data-lucide="alarm-clock"></i>
-                                        <span>Snoozed until @SnoozeLabel(n.SnoozedUntil!.Value)</span>
-                                        <button type="button" class="nf-link" @onclick="UnsnoozeSelected">Unsnooze</button>
-                                    </div>
-                                }
+                                @if (snoozed) { @SnoozedLine(n) }
 
                                 @if (UnreadInChat(n) is > 0 and var chatNew)
                                 {
@@ -412,6 +414,7 @@
                                     </section>
                                 }
                             </div>
+                            }
 
                             @if (facts is { } f)
                             {
@@ -423,7 +426,7 @@
                     {
                         <footer class="nf-mfoot">
                             <button type="button" class="nf-soft nf-done" data-a="done" @onclick="() => DoneOne(n)"><i data-lucide="@(n.IsDone ? "undo-2" : "check")"></i><span>@doneText</span></button>
-                            @if (n.EventType != "call.missed" && TargetOf(n) is not null)
+                            @if (CanOpen(n))
                             {
                                 <button type="button" class="nf-primary" data-a="open" @onclick="() => NavigateToTarget(n)"><i data-lucide="arrow-up-right"></i><span>@OpenLabel(n)</span></button>
                             }
@@ -455,4 +458,13 @@ else if (snoozeMenuOpen)
 @if (moreMenuOpen)
 {
     <ContextMenu @ref="moreMenu" Items="MoreItems" OnClosed="() => moreMenuOpen = false" />
+}
+
+@code {
+    private RenderFragment SnoozedLine(NotificationItemDto n) =>
+        @<div class="notifs-dt-snz">
+            <i data-lucide="alarm-clock"></i>
+            <span>Snoozed until @SnoozeLabel(n.SnoozedUntil!.Value)</span>
+            <button type="button" class="nf-link" @onclick="UnsnoozeSelected">Unsnooze</button>
+        </div>;
 }

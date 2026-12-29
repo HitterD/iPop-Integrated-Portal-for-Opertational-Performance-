@@ -29,7 +29,7 @@ public partial class NotificationState
     /// Opening a room means its messages are being read — drop that room's card.
     public void ClearChatBanner(Guid roomId) => DismissChatPopup(roomId);
 
-    private void AddBanner(ShellNotificationItem item, bool stays = false)
+    private void AddBanner(ShellNotificationItem item, bool stays = false, Guid? keptEdit = null)
     {
         while (_activeBanners.Count >= 3)
         {
@@ -38,7 +38,7 @@ public partial class NotificationState
             DismissBanner(oldest.Id);
         }
 
-        var banner = new ShellNotificationBanner(item.Id, item) { Stays = stays };
+        var banner = new ShellNotificationBanner(item.Id, item) { Stays = stays, KeptEdit = keptEdit };
         _activeBanners.Add(banner);
         BannersChanged?.Invoke();
 

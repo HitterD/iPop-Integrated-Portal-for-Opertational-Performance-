@@ -1,3 +1,4 @@
+@using IPop.Web.Components.Files
 @using IPop.Web.Services
 @inject NotificationState Notifs
 @inject NavigationManager Nav
@@ -27,9 +28,19 @@
                     </span>
                 </div>
                 <div class="nb-title">@item.Title</div>
-                @if (Notifs.CurrentShowPreview && !string.IsNullOrWhiteSpace(item.Body))
+                @if (b.KeptEdit is not null && KeptEditText(b.Id) is { } keptText)
+                {
+                    <div class="nb-desc @(keptStates[b.Id] == "failed" ? "err" : "")" role="status">@keptText</div>
+                }
+                else if (Notifs.CurrentShowPreview && !string.IsNullOrWhiteSpace(item.Body))
                 {
                     <div class="nb-desc">@NotificationPreview.Of(item.Body, item.TargetUrl)</div>
+                }
+                @if (b.KeptEdit is { } copy)
+                {
+                    <div class="nb-acts" @onclick:stopPropagation>
+                        <KeptEditDownloadButton @key="copy" Id="copy" OnState="s => KeptEditState(b.Id, s)" OnDone="() => KeptEditDone(b.Id)" />
+                    </div>
                 }
             </div>
             <button type="button" class="apple-banner-close" title="Close" aria-label="Close notification" @onclick="() => Notifs.DismissBanner(b.Id)" @onclick:stopPropagation>
@@ -78,6 +89,25 @@
     private void OnPreferencesChanged()
     {
         _ = InvokeAsync(StateHasChanged);
+    }
+
+    // ── Edits that were not saved: the button is Files' own, the sentence above it follows what the download does ──
+    private readonly Dictionary<Guid, string> keptStates = [];
+
+    private string? KeptEditText(Guid banner) => keptStates.GetValueOrDefault(banner) switch
+    {
+        "failed" => "The download didn’t finish. Your copy is still available.",
+        "done" => "Your copy is downloaded. The file on the NAS is unchanged.",
+        _ => null,   // the notification's own text
+    };
+
+    private void KeptEditState(Guid banner, string state) => keptStates[banner] = state;
+
+    /// Downloaded: the card has done its work, and the notification counts as read.
+    private Task KeptEditDone(Guid banner)
+    {
+        keptStates.Remove(banner);
+        return Notifs.MarkReadAsync(banner);
     }
 
     private async Task HandleClick(ShellNotificationBanner banner)
