@@ -236,14 +236,14 @@ public class MeetingRoomServiceTests
         }
         var svc = Make(t, new FakeRoomAdmin());
 
-        foreach (var who in new[] { org.Id, guest.Id })
+        foreach (var who in new[] { org.Id, guest.Id, declined.Id })   // "can't go" keeps the way in (2026-12-29)
         {
             var rooms = await svc.ListAsync(who, default);
             Assert.Equal("Salary review", rooms.Single(r => r.Key == "arabika").Now!.Title);
             var next = rooms.Single(r => r.Key == "toraja").Next!;
             Assert.Equal(("Layoff planning", "User ORG"), (next.Title, next.OrganizerName));
         }
-        foreach (var who in new[] { outsider.Id, declined.Id })
+        foreach (var who in new[] { outsider.Id })
         {
             var rooms = await svc.ListAsync(who, default);
             var current = rooms.Single(r => r.Key == "arabika").Now!;

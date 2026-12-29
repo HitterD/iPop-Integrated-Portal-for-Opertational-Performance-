@@ -29,10 +29,12 @@ public partial class NotificationState
     /// Opening a room means its messages are being read — drop that room's card.
     public void ClearChatBanner(Guid roomId) => DismissChatPopup(roomId);
 
-    private void AddBanner(ShellNotificationItem item, bool stays = false, Guid? keptEdit = null)
+    private void AddBanner(ShellNotificationItem item, bool stays = false, Guid? keptEdit = null, Guid? joinMeeting = null)
     {
         // A newer copy of the same document: one card, not two that stay.
         if (keptEdit is not null && _activeBanners.FirstOrDefault(b => b.KeptEdit == keptEdit) is { } older) DismissBanner(older.Id);
+        // Rung and missed twice for one meeting: one card.
+        if (joinMeeting is { } meeting) CloseMissedRing(meeting);
         while (_activeBanners.Count >= 3)
         {
             // The oldest that would leave by itself anyway; one that stays (the summary) is not pushed out by newer ones.
@@ -40,11 +42,12 @@ public partial class NotificationState
             DismissBanner(oldest.Id);
         }
 
-        var banner = new ShellNotificationBanner(item.Id, item) { Stays = stays, KeptEdit = keptEdit };
+        var banner = new ShellNotificationBanner(item.Id, item) { Stays = stays, KeptEdit = keptEdit, JoinMeeting = joinMeeting };
         _activeBanners.Add(banner);
         BannersChanged?.Invoke();
 
         if (!stays) _ = StartBannerTimer(banner, 5000);
+        if (joinMeeting is not null) WatchMissedRing(banner);
     }
 
     private async Task StartBannerTimer(ShellNotificationBanner banner, int durationMs)

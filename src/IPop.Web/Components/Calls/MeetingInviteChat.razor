@@ -1,7 +1,10 @@
-@* Invite panel → iPop Chat (mockup 3d): pick chats or people, send the invitation as an ordinary message from me. It goes
-   through the normal chat API without a link-preview card, so the link is never looked up. People by user id, never a NIK. *@
+@* Invite panel → Invite in iPop (mockup 3d): people picked here are put on the meeting by the server (POST …/invite): they get the
+   invitation, need no link or passcode, and are rung when the meeting is running. A group gets the invitation text as an
+   ordinary chat message from me, without a link-preview card. People by user id, never a NIK. *@
 @implements IDisposable
+@using System.Net.Http.Json
 @using IPop.Application.Chat
+@using IPop.Application.MeetingRooms
 @using IPop.Application.Search
 @inject AuthState Auth
 @inject HubApi Chats
@@ -10,10 +13,10 @@
 
 <div class="minv-chat">
     <div class="minv-chat-h">
-        <button type="button" class="minv-back" aria-label="Back to the invitation" disabled="@sending" @onclick="() => OnClose.InvokeAsync(null)"><i data-lucide="chevron-left"></i></button>
-        <b>Send in iPop Chat</b>
+        @if (Text is not null) { <button type="button" class="minv-back" aria-label="Back to the invitation" disabled="@sending" @onclick="() => OnClose.InvokeAsync(null)"><i data-lucide="chevron-left"></i></button> }
+        <b>Invite in iPop</b>
     </div>
-    <label class="minv-search"><i data-lucide="search"></i><input type="text" placeholder="Search people or groups" aria-label="Search people or groups" autocomplete="off" value="@q" @ref="searchRef" @oninput="SearchAsync" /></label>
+    <label class="minv-search"><i data-lucide="search"></i><input type="text" placeholder="@SearchHint" aria-label="@SearchHint" autocomplete="off" value="@q" @ref="searchRef" @oninput="SearchAsync" /></label>
     <div class="minv-list" role="group" aria-label="People and groups">
         @if (rows is null)
         {
@@ -21,7 +24,7 @@
         }
         else if (rows.Count == 0)
         {
-            <p class="minv-note" role="status">@(q.Trim().Length < 2 ? "No recent chats. Search for a person or a group." : "No people or groups found.")</p>
+            <p class="minv-note" role="status">@(q.Trim().Length < 2 ? "Search for a person." : "Nobody found.")</p>
         }
         @foreach (var r in rows ?? [])
         {
@@ -35,16 +38,20 @@
         }
     </div>
     @if (error is not null) { <p class="minv-note bad" role="alert">@error</p> }
-    <button type="button" class="minv-primary minv-send" disabled="@(sending || picked.Count == 0)" @onclick="SendAsync"><i data-lucide="send"></i>@(sending ? "Sending…" : picked.Count > 0 ? $"Send to {picked.Count}" : "Send")</button>
+    <button type="button" class="minv-primary minv-send" disabled="@(sending || picked.Count == 0)" @onclick="SendAsync"><i data-lucide="user-plus"></i>@(sending ? "Inviting…" : picked.Count > 0 ? $"Invite {picked.Count}" : "Invite")</button>
 </div>
 
 @code {
-    [Parameter, EditorRequired] public string Text { get; set; } = "";
-    /// Back (null) or sent ("Invitation sent to 2 chats.").
+    [Parameter, EditorRequired] public Guid MeetingId { get; set; }
+    /// The invitation as text, for groups. Null: someone without the passcode, people only.
+    [Parameter] public string? Text { get; set; }
+    /// Back (null) or done ("Invited 2 people. Calling them now.").
     [Parameter] public EventCallback<string?> OnClose { get; set; }
 
     /// Id = the chat, or the person when there is no direct chat yet (it is made when sending).
     private sealed record Row(Guid Id, string Name, bool Group, bool IsRoom, Guid? UserId, string? Note, string? Color);
+
+    private string SearchHint => Text is null ? "Search people" : "Search people or groups";
 
     private List<Row>? rows;
     private readonly Dictionary<Guid, Row> picked = [];
@@ -82,7 +89,7 @@
                     .Select(p => new Row(p.Id, p.Name, false, false, p.Id, p.Mark ?? p.Department, null)));
             }
             // What is picked stays in sight whatever is searched next.
-            return picked.Values.Concat(list.Where(r => !picked.ContainsKey(r.Id))).ToList();
+            return picked.Values.Concat(list.Where(r => !picked.ContainsKey(r.Id) && (r.UserId is not null || (r.Group && Text is not null)))).ToList();
         }
         catch (Exception e) when (e is HttpRequestException or TaskCanceledException or System.Text.Json.JsonException) { return picked.Values.ToList(); }
     }
@@ -98,22 +105,67 @@
     {
         if (sending || picked.Count == 0) return;
         sending = true; error = null;
-        var sent = 0;
+        var done = new List<string>();
+        var problems = new List<string>();
         try
         {
-            foreach (var r in picked.Values.ToList())
+            await InvitePeopleAsync(done, problems);
+            var groups = 0;
+            foreach (var r in picked.Values.Where(r => r.Group).ToList())
             {
-                var room = r.IsRoom ? r.Id : await Chats.DirectRoomAsync(r.Id);
-                if (room is not { } id || !await Chats.ShareToChatAsync(id, Text)) continue;
-                sent++;
+                if (Text is null || !await Chats.ShareToChatAsync(r.Id, Text)) { problems.Add($"Couldn't send to {r.Name}. Try again."); continue; }
+                groups++;
                 picked.Remove(r.Id);        // Try again sends only to the ones that failed.
             }
+            if (groups > 0) done.Add(groups == 1 ? "Invitation sent to 1 group." : $"Invitation sent to {groups} groups.");
         }
         finally { sending = false; }
         if (disposed) return;
-        if (picked.Count == 0) await OnClose.InvokeAsync(sent == 1 ? "Invitation sent to 1 chat." : $"Invitation sent to {sent} chats.");
-        else error = (sent > 0 ? $"Sent to {sent}. " : "") + $"Couldn't send to {string.Join(", ", picked.Values.Select(r => r.Name))}. Try again.";
+        if (problems.Count == 0) await OnClose.InvokeAsync(string.Join(" ", done));
+        else error = string.Join(" ", done.Concat(problems));
     }
+
+    private async Task InvitePeopleAsync(List<string> done, List<string> problems)
+    {
+        var people = picked.Values.Where(r => !r.Group && r.UserId is not null).ToList();
+        if (people.Count == 0) return;
+        MeetingInviteResponse? answer = null;
+        string? why = null;
+        try
+        {
+            using var res = await Auth.SendAsync(HttpMethod.Post, $"/api/meeting-rooms/meetings/{MeetingId}/invite", new { userIds = people.Select(p => p.UserId) });
+            if (res.IsSuccessStatusCode) answer = await res.Content.ReadFromJsonAsync<MeetingInviteResponse>();
+            else why = res.StatusCode switch
+            {
+                System.Net.HttpStatusCode.Conflict => (await res.Content.ReadFromJsonAsync<Problem>())?.Message,
+                System.Net.HttpStatusCode.TooManyRequests => "Too many invitations in a short time. Wait a minute, then try again.",
+                System.Net.HttpStatusCode.NotFound => "You can't invite people to this meeting any more.",
+                _ => null,
+            };
+        }
+        catch (Exception e) when (e is HttpRequestException or TaskCanceledException or System.Text.Json.JsonException) { }
+        if (answer is null) { problems.Add(why ?? "Couldn't invite. Check your connection and try again."); return; }
+
+        var (invited, rang) = (0, 0);
+        foreach (var r in answer.Results)
+        {
+            if (people.FirstOrDefault(p => p.UserId == r.UserId) is not { } person) continue;
+            if (r.Rang) rang++;
+            switch (r.Result)
+            {
+                case MeetingInviteOutcome.Removed: problems.Add($"{person.Name} was taken off this meeting. Only the organizer can invite them again."); continue;
+                case MeetingInviteOutcome.NotFound: problems.Add($"{person.Name} can't be invited."); continue;
+                case MeetingInviteOutcome.AlreadyIn: done.Add($"{person.Name} is already in the meeting."); break;
+                case MeetingInviteOutcome.AlreadyInvited: if (!r.Rang) done.Add($"{person.Name} is already invited."); break;
+                default: invited++; break;
+            }
+            picked.Remove(person.Id);
+        }
+        if (invited > 0) done.Insert(0, invited == 1 ? "Invited 1 person." : $"Invited {invited} people.");
+        if (rang > 0) done.Add(rang == 1 ? "Calling them now." : $"Calling {rang} people now.");
+    }
+
+    private sealed record Problem(string? Message);
 
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {

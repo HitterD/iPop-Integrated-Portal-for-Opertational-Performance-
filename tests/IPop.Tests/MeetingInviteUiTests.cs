@@ -108,7 +108,7 @@ public class MeetingInviteUiTests
     // ---------------------------------------------------------------- iPop Chat
 
     [Fact]
-    public void Chat_sends_the_text_without_a_link_preview_and_retries_only_the_failed_ones()
+    public void Groups_get_the_text_without_a_link_preview_and_only_the_failed_ones_are_retried()
     {
         var api = new Api { Invitation = Dto(), FailRoom = Room2 };
         using var ctx = Context(api);
@@ -118,13 +118,13 @@ public class MeetingInviteUiTests
         Assert.True(cut.Find(".minv-send").HasAttribute("disabled"));
         cut.FindAll(".minv-pick")[0].Click();
         cut.FindAll(".minv-pick")[1].Click();
-        Assert.Contains("Send to 2", cut.Find(".minv-send").TextContent);
+        Assert.Contains("Invite 2", cut.Find(".minv-send").TextContent);
         cut.Find(".minv-send").Click();
-        cut.WaitForAssertion(() => Assert.Contains("Sent to 1. Couldn't send to", cut.Find(".minv-note.bad").TextContent));
+        cut.WaitForAssertion(() => Assert.Contains("Invitation sent to 1 group. Couldn't send to", cut.Find(".minv-note.bad").TextContent));
 
         api.FailRoom = null;
         cut.Find(".minv-send").Click();
-        cut.WaitForAssertion(() => Assert.Contains("Invitation sent to 1 chat.", cut.Find(".minv-status").TextContent));
+        cut.WaitForAssertion(() => Assert.Contains("Invitation sent to 1 group.", cut.Find(".minv-status").TextContent));
         Assert.Equal(3, api.Messages.Count);                       // two, then the failed one again
         Assert.Single(api.Messages, m => m.Room == Room1);
         foreach (var (_, body) in api.Messages)
@@ -134,6 +134,51 @@ public class MeetingInviteUiTests
             Assert.True(e.GetProperty("linkPreviewOff").GetBoolean());
         }
         Assert.DoesNotContain(api.Paths, p => p.Contains("083920") || p.Contains("link-preview"));
+    }
+
+    [Fact]
+    public void People_are_invited_by_the_server_and_the_answer_says_what_happened_to_each()
+    {
+        var api = new Api { Invitation = Dto(), WithPeople = true };
+        using var ctx = Context(api);
+        var cut = Panel(ctx);
+        cut.Find(".minv-s-chat").Click();
+        cut.WaitForAssertion(() => Assert.Equal(4, cut.FindAll(".minv-pick").Count));
+        cut.FindAll(".minv-pick").Single(b => b.TextContent.Contains("Andi")).Click();
+        cut.FindAll(".minv-pick").Single(b => b.TextContent.Contains("Budi")).Click();
+        api.InviteAnswer = $$"""{"results":[{"userId":"{{Andi}}","result":"invited","rang":true},{"userId":"{{Budi}}","result":"removed","rang":false}]}""";
+        cut.Find(".minv-send").Click();
+        cut.WaitForAssertion(() => Assert.Contains("Budi was taken off this meeting.", cut.Find(".minv-note.bad").TextContent));
+        Assert.Contains("Invited 1 person. Calling them now.", cut.Find(".minv-note.bad").TextContent);
+        Assert.Contains(Andi.ToString(), Assert.Single(api.Invites));
+        Assert.Empty(api.Messages);                                   // no link by chat: being invited is enough
+        Assert.Contains("Invite 1", cut.Find(".minv-send").TextContent); // only Budi is left
+    }
+
+    [Fact]
+    public void A_guest_inside_the_meeting_invites_people_without_seeing_a_passcode_or_groups()
+    {
+        var api = new Api { Status = HttpStatusCode.NotFound, WithPeople = true, InviteAnswer = $$"""{"results":[{"userId":"{{Andi}}","result":"invited","rang":true}]}""" };
+        using var ctx = Context(api);
+        var cut = ctx.Render<MeetingInvitePanel>(p => p.Add(c => c.MeetingId, Meeting).Add(c => c.InMeeting, true));
+        cut.WaitForAssertion(() => Assert.Equal(2, cut.FindAll(".minv-pick").Count));
+        Assert.Empty(cut.FindAll(".minv-copy, .minv-back"));
+        cut.FindAll(".minv-pick").Single(b => b.TextContent.Contains("Andi")).Click();
+        cut.Find(".minv-send").Click();
+        cut.WaitForAssertion(() => Assert.Contains("Invited 1 person. Calling them now.", cut.Find("[role=status]").TextContent));
+    }
+
+    [Fact]
+    public void In_a_locked_room_the_server_refusal_is_shown()
+    {
+        var api = new Api { Invitation = Dto(), WithPeople = true, InviteStatus = HttpStatusCode.Conflict, InviteAnswer = """{"code":"room_locked","message":"The room is locked. Only the organizer can invite people."}""" };
+        using var ctx = Context(api);
+        var cut = Panel(ctx);
+        cut.Find(".minv-s-chat").Click();
+        cut.WaitForAssertion(() => Assert.Equal(4, cut.FindAll(".minv-pick").Count));
+        cut.FindAll(".minv-pick").Single(b => b.TextContent.Contains("Andi")).Click();
+        cut.Find(".minv-send").Click();
+        cut.WaitForAssertion(() => Assert.Contains("Only the organizer can invite people.", cut.Find(".minv-note.bad").TextContent));
     }
 
     // ---------------------------------------------------------------- after booking
@@ -186,7 +231,7 @@ public class MeetingInviteUiTests
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
-    public void In_the_meeting_invitees_get_Invite_and_a_passcode_guest_does_not(bool invited)
+    public void In_the_meeting_everyone_gets_Invite_and_only_invitees_see_the_passcode(bool invited)
     {
         var api = new Api { Invitation = Dto() };
         if (invited) api.MeetingJson = $$"""{"id":"{{Meeting}}","organizerId":"{{Guid.NewGuid()}}","roomPassword":"083920","meetingCode":"482193706"}""";
@@ -198,8 +243,9 @@ public class MeetingInviteUiTests
         if (!invited)
         {
             cut.WaitForAssertion(() => Assert.Contains(api.Paths, p => p == $"/api/meetings/{Meeting}"));
-            Assert.Empty(cut.FindAll(".mr-invite"));
-            Assert.Single(cut.FindAll(".mr-copy"));
+            Assert.Single(cut.FindAll("button.mr-invite:not([disabled])"));
+            Assert.Empty(cut.FindAll(".mr-copy"));
+            Assert.DoesNotContain("083", WithoutIds(cut.Markup));
             return;
         }
         cut.WaitForAssertion(() => cut.Find("button.mr-invite"));
@@ -251,7 +297,6 @@ public class MeetingInviteUiTests
         state.OnMeetingChanged(Meeting);
         await Until(() => state.RoomPassword is null && state.MeetingCode is null);
         var cut = ctx.Render<MeetingRoomOverlay>();
-        Assert.Empty(cut.FindAll(".mr-invite"));
         Assert.DoesNotContain("555", WithoutIds(cut.Markup));
     }
 
@@ -337,6 +382,8 @@ public class MeetingInviteUiTests
         return ctx;
     }
 
+    private static readonly Guid Andi = Guid.Parse("a0000000-0000-4000-8000-0000000000a1"), Budi = Guid.Parse("a0000000-0000-4000-8000-0000000000b1");
+
     private sealed class Api : HttpMessageHandler
     {
         private static readonly JsonSerializerOptions Web = new(JsonSerializerDefaults.Web);
@@ -345,6 +392,11 @@ public class MeetingInviteUiTests
         public string? MeetingJson { get; set; }
         public HttpStatusCode MeetingStatus { get; set; } = HttpStatusCode.OK;
         public Guid? FailRoom { get; set; }
+        /// Two direct chats (Andi, Budi) next to the two groups.
+        public bool WithPeople { get; set; }
+        public string? InviteAnswer { get; set; }
+        public HttpStatusCode InviteStatus { get; set; } = HttpStatusCode.OK;
+        public List<string> Invites { get; } = [];
         private readonly List<string> paths = [];
         private readonly List<(Guid Room, string Body)> messages = [];
         public List<string> Paths { get { lock (paths) return [.. paths]; } }
@@ -359,6 +411,12 @@ public class MeetingInviteUiTests
             if (path == $"/api/meetings/{Meeting}" && MeetingJson is { } m) return Raw(MeetingStatus, m);
             if (path == "/api/chat/rooms" && uri.Query.Contains("groups"))
                 return Raw(HttpStatusCode.OK, $$"""{"items":[{"id":"{{Room1}}","type":"group","name":"Ops","lastMessageAt":"2026-12-22T02:00:00Z"},{"id":"{{Room2}}","type":"group","name":"ICT","lastMessageAt":"2026-12-22T01:00:00Z"}],"total":2,"page":1,"pageSize":15}""");
+            if (path == $"/api/meeting-rooms/meetings/{Meeting}/invite" && InviteAnswer is { } answer)
+            {
+                Invites.Add(await request.Content!.ReadAsStringAsync(ct));
+                return Raw(InviteStatus, answer);
+            }
+            if (path == "/api/chat/rooms" && WithPeople) return Raw(HttpStatusCode.OK, $$"""{"items":[{"id":"{{Guid.NewGuid()}}","type":"dm","recipientName":"Andi","recipientUserId":"{{Andi}}","lastMessageAt":"2026-12-22T02:00:00Z"},{"id":"{{Guid.NewGuid()}}","type":"dm","recipientName":"Budi","recipientUserId":"{{Budi}}","lastMessageAt":"2026-12-22T01:00:00Z"}],"total":2,"page":1,"pageSize":15}""");
             if (path == "/api/chat/rooms") return Raw(HttpStatusCode.OK, """{"items":[],"total":0,"page":1,"pageSize":15}""");
             if (request.Method == HttpMethod.Post && path.EndsWith("/messages"))
             {

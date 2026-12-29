@@ -43,6 +43,12 @@
                         <KeptEditDownloadButton @key="b.Id" Id="copy" OnState="s => KeptEditState(b.Id, copy, s)" OnDone="() => KeptEditDone(b.Id)" />
                     </div>
                 }
+                @if (b.JoinMeeting is { } meeting)
+                {
+                    <div class="nb-acts" @onclick:stopPropagation>
+                        <button type="button" class="toast-action" data-a="join" @onclick="() => JoinAsync(b.Id, meeting)"><i data-lucide="video" aria-hidden="true"></i>Join</button>
+                    </div>
+                }
             </div>
             <button type="button" class="apple-banner-close" title="Close" aria-label="Close notification" @onclick="() => Notifs.DismissBanner(b.Id)" @onclick:stopPropagation>
                 <i data-lucide="x"></i>
@@ -128,6 +134,13 @@
         var targetUrl = NotificationState.GetRedirectUrl(banner.Item);
         await Notifs.MarkReadAsync(banner.Id);
         Nav.NavigateTo(targetUrl);
+    }
+
+    /// Join on a missed ring: straight to the meeting (its page says so when it is over by then).
+    private async Task JoinAsync(Guid banner, Guid meeting)
+    {
+        await Notifs.MarkReadAsync(banner);
+        Nav.NavigateTo(IPop.Application.Hall.HallBooking.JoinUrl(meeting));
     }
 
     private static string FormatTime(DateTime dt)

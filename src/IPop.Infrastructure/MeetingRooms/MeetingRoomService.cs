@@ -196,7 +196,7 @@ public sealed class MeetingRoomService(IPopDbContext db, ILiveKitRoomAdmin liveK
             if (!await RecordingBoundary.EndPreviousAsync(db, egress, media, key, admitted.MeetingId, DateTime.UtcNow, ct))
                 return new(null, "media_unavailable", []);
             if (verifiedMeetingId is { } wanted && wanted != admitted.MeetingId) return new(null, "no_booking", []);
-            // Lock room: nobody new, invited people included; the organizer and whoever is inside now (a reconnect) pass.
+            // Lock room: only invited people; a guest who is not inside now (a reconnect passes) stays out.
             // Checked inside AdmitAsync AFTER the passcode, so the lock is not told to someone without it.
             var lockedOut = admitted.OrganizerId != userId && people.All(p => p.Identity != me)
                 && await db.Meetings.AsNoTracking().AnyAsync(m => m.Id == admitted.MeetingId && m.RoomLockedAt != null, ct);
@@ -235,7 +235,7 @@ public sealed class MeetingRoomService(IPopDbContext db, ILiveKitRoomAdmin liveK
     {
         var access = await RoomAccess.ForAsync(db, key, userId, DateTime.UtcNow, occupied, ct);
         if (access.Current is not { } booking) return "no_booking";
-        if (RoomAccess.MayEnter(access.Role)) return lockedOut ? "room_locked" : null;
+        if (RoomAccess.MayEnter(access.Role)) return lockedOut && access.Role == "guest" ? "room_locked" : null;
         if (access.Role == "removed") return MeetingRemovals.Error;
         if (verifiedMeetingId != booking.MeetingId)
         {

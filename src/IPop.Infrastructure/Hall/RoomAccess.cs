@@ -192,11 +192,12 @@ public static class RoomAccess
     /// allowed in this one are moved out at that moment.
     public static DateTime WindowStart(Booking b) => b.StartAt - Early;
 
+    /// Someone who declined stays "invited": they may change their mind and walk in without a passcode (owner decision 2026-12-29).
     /// "organizer" | "invited" | "removed" (taken off the meeting: not even with the passcode) | "guest" | "outsider" for <paramref name="userId"/> in booking <paramref name="b"/>.
     public static async Task<string> RoleAsync(IPopDbContext db, Booking b, Guid userId, CancellationToken ct)
     {
         if (b.OrganizerId == userId) return "organizer";
-        if (await db.MeetingAttendees.AsNoTracking().AnyAsync(a => a.MeetingId == b.MeetingId && a.UserId == userId && a.RsvpStatus != "decline", ct))
+        if (await db.MeetingAttendees.AsNoTracking().AnyAsync(a => a.MeetingId == b.MeetingId && a.UserId == userId, ct))
             return "invited";
         // Before the guest pass: a join at the same moment may still have written one.
         if (await MeetingRooms.MeetingRemovals.IsRemovedAsync(db, b.MeetingId, userId, ct)) return "removed";
@@ -215,7 +216,7 @@ public static class RoomAccess
 
         if (Open() is { Count: > 0 } asked)
             await SetAsync(db.MeetingAttendees.AsNoTracking()
-                .Where(a => asked.Contains(a.MeetingId) && a.UserId == userId && a.RsvpStatus != "decline").Select(a => a.MeetingId), "invited");
+                .Where(a => asked.Contains(a.MeetingId) && a.UserId == userId).Select(a => a.MeetingId), "invited");
         if (Open() is { Count: > 0 } notInvited)
             await SetAsync(db.MeetingRemovedAttendees.AsNoTracking()
                 .Where(x => notInvited.Contains(x.MeetingId) && x.UserId == userId).Select(x => x.MeetingId), "removed");

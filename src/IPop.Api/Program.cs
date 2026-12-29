@@ -96,6 +96,7 @@ builder.Services.AddRateLimiter(o =>
     o.AddPolicy(IPop.Api.Endpoints.MailTagEndpoints.RateLimitPolicy, http => System.Threading.RateLimiting.RateLimitPartition.GetFixedWindowLimiter(
         http.User.FindFirst("nik")?.Value ?? http.Connection.RemoteIpAddress?.ToString() ?? "unknown",
         _ => new System.Threading.RateLimiting.FixedWindowRateLimiterOptions { PermitLimit = 60, Window = TimeSpan.FromMinutes(1) }));
+    IPop.Api.Endpoints.MeetingInviteEndpoints.AddRateLimit(o);
     // Browser error reports (js/client-error.js): anonymous, 30 per client address per minute.
     IPop.Api.Endpoints.ClientErrorEndpoints.AddRateLimit(o);
     // An open /notifications list asking which of its rows still exist: 120 per signed-in user per minute.
@@ -321,6 +322,11 @@ builder.Services.AddHostedService<IPop.Infrastructure.Projects.TimerAutoStopWork
 builder.Services.AddHostedService<IPop.Infrastructure.Meetings.MeetingReminderWorker>();
 builder.Services.AddScoped<IPop.Application.MeetingRooms.IMeetingRoomService, IPop.Infrastructure.MeetingRooms.MeetingRoomService>();
 builder.Services.AddScoped<IPop.Application.MeetingRooms.IRoomBookingWriter, IPop.Api.MeetingRooms.RoomMeetingCreator>();
+builder.Services.AddScoped<IPop.Infrastructure.MeetingRooms.MeetingInvites>();
+builder.Services.AddScoped<IPop.Infrastructure.MeetingRooms.MeetingRings>();
+builder.Services.AddScoped<IPop.Application.Notifications.IMeetingRings>(sp => sp.GetRequiredService<IPop.Infrastructure.MeetingRooms.MeetingRings>());
+builder.Services.AddScoped<IPop.Api.MeetingRooms.MeetingRingSignal>();
+builder.Services.AddScoped<IPop.Application.Notifications.IMeetingRingAnswers>(sp => sp.GetRequiredService<IPop.Api.MeetingRooms.MeetingRingSignal>());
 builder.Services.AddScoped<IPop.Application.MeetingRooms.IMeetingLinkService, IPop.Infrastructure.MeetingRooms.MeetingLinkService>();
 // Wrong passcode counts (5 / 5 min per user, shared by links, Meeting ID form and room passcode sheet), in memory: one
 // API instance, resets on restart.

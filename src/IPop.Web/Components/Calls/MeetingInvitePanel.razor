@@ -1,7 +1,8 @@
 @* Meeting rooms 10, PR B (mockup 3): the one Invite panel, used after booking, in the booking detail (Calls and Calendar), in a
    mail invitation and inside the meeting. Copy invitation first; Copy link, iPop Chat, Email and WhatsApp under it. Every
    button sends the same text and link (MeetingInvitationText). GET /api/meeting-rooms/meetings/{id}/invitation answers only the
-   organizer and invitees; it is read again when the meeting changes, so an old passcode is never shared. *@
+   organizer and invitees; it is read again when the meeting changes, so an old passcode is never shared. "Invite in iPop" puts
+   people on the meeting on the server; a guest inside the meeting (no passcode to share) gets only that. *@
 @implements IDisposable
 @using IPop.Application.Hall
 @using IPop.Application.MeetingRooms
@@ -19,7 +20,7 @@
     {
         @if (picking)
         {
-            <MeetingInviteChat @key="@("chat")" Text="@MeetingInvitationText.Full(m, Nav.BaseUri)" OnClose="ChatClosed" />
+            <MeetingInviteChat @key="@("chat")" MeetingId="MeetingId" Text="@MeetingInvitationText.Full(m, Nav.BaseUri)" OnClose="ChatClosed" />
         }
         else
         {
@@ -32,7 +33,7 @@
                 <button type="button" class="minv-primary minv-copy" @onclick="@(() => CopyAsync(MeetingInvitationText.Full(m, Nav.BaseUri), "Invitation copied."))"><i data-lucide="clipboard-copy"></i>Copy invitation</button>
                 <div class="minv-share" role="group" aria-label="Share the invitation">
                     <button type="button" class="minv-s-link" @onclick="@(() => CopyAsync(MeetingInvitationText.Link(m, Nav.BaseUri), "Link copied."))"><i data-lucide="link"></i><span>Copy link</span></button>
-                    <button type="button" class="minv-s-chat" @ref="chatRef" @onclick="OpenChat"><i data-lucide="messages-square"></i><span>iPop Chat</span></button>
+                    <button type="button" class="minv-s-chat" @ref="chatRef" @onclick="OpenChat"><i data-lucide="user-plus"></i><span>Invite in iPop</span></button>
                     <button type="button" class="minv-s-mail" @onclick="EmailAsync"><i data-lucide="mail"></i><span>Email</span></button>
                     <button type="button" class="minv-s-wa" @onclick="WhatsAppAsync"><svg class="minv-wa" viewBox="0 0 24 24" aria-hidden="true"><path d="M3.5 20.5l1.3-4.2A8.6 8.6 0 1 1 8 19.3z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" /><path d="M9 8.2c.5-.4 1-.2 1.2.3l.7 1.7-.8 1c.8 1.5 1.9 2.6 3.5 3.3l.9-1 1.8.9c.1 1.1-.8 2-2 2-3.3-.2-6.4-3.3-6.5-6.3 0-.8.5-1.5 1.2-1.9z" fill="currentColor" /></svg><span>WhatsApp</span></button>
                 </div>
@@ -51,6 +52,11 @@
     {
         <div class="minv-err" role="status"><span>The invitation can't be loaded right now.</span><button type="button" class="minv-retry" @onclick="LoadAsync">Retry</button></div>
     }
+    else if (missing && InMeeting)
+    {
+        @if (status is not null) { <p class="minv-note" role="status">@status</p> }
+        <MeetingInviteChat @key="guestRound" MeetingId="MeetingId" OnClose="@(s => { status = s; guestRound++; })" />
+    }
     else if (missing)
     {
         <div class="minv-err" role="status"><span>This invitation is no longer available.</span></div>
@@ -68,6 +74,8 @@
     [Parameter] public string? Stamp { get; set; }
     /// Shows nothing (instead of a note) when this viewer may not share the meeting: a mail recipient who is not invited.
     [Parameter] public bool Quiet { get; set; }
+    /// Opened inside the meeting: a guest has no invitation to share, but may invite people.
+    [Parameter] public bool InMeeting { get; set; }
     /// Before the mail draft opens: the host closes its dialog or minimizes the meeting, so the draft is on top.
     [Parameter] public EventCallback OnLeave { get; set; }
 
@@ -75,7 +83,7 @@
     private bool failed, missing, picking, statusOk, disposed;
     private string? status, manual;
     private (Guid, string?)? loaded;
-    private int version;
+    private int version, guestRound;
     private ElementReference chatRef;
     private bool focusChat;
     private IDisposable? changedSub;

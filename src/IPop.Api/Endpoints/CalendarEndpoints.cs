@@ -76,6 +76,7 @@ public static partial class CalendarEndpoints
             var log = MeetingEndpoints.NotifyLog(http);
             var gone = await GroupEventAccess.RecheckCreatedAsync(db, ev!.MeetingId, ct);
             await NotifyChangedAsync(db, realtime, ev!.MeetingId, gone.Append(ownerId).Append(userId.Value), ct);
+            await IPop.Api.MeetingRooms.MeetingRingSignal.RingAsync(http, ev!.MeetingId, ownerId, invited.Except(gone).ToList(), ct);
             await NotifyInvitedAsync(db, notifs, ev!, ownerId, invited.Except(gone).ToList(), log, ct, actedBy);
             if (actedBy is { } by) await CalendarDelegateEndpoints.NotifyOwnerOfChangeAsync(db, notifs, log, ownerId, by, "added", ev!.Title, ct);
             return Results.Ok(await LoadDetailAsync(db, ev!.Id, userId.Value, ct));
@@ -132,6 +133,7 @@ public static partial class CalendarEndpoints
             await MeetingNeeds.MovedEventAsync(db, realtime, id, log);
             await NotifyChangedAsync(db, realtime, ev!.MeetingId, before.Append(ownerId).Append(userId.Value), ct);
             await IPop.Infrastructure.MeetingRooms.MeetingRemovals.RefreshInboxesAsync(db, realtime, before, ct);
+            await IPop.Api.MeetingRooms.MeetingRingSignal.RingAsync(http, ev!.MeetingId, ownerId, invited, ct);
             await NotifyInvitedAsync(db, notifs, ev!, ownerId, invited, log, ct, actedBy);
             if (actedBy is { } by) await CalendarDelegateEndpoints.NotifyOwnerOfChangeAsync(db, notifs, log, ownerId, by, "changed", ev!.Title, ct);
             return Results.Ok(await LoadDetailAsync(db, id, userId.Value, ct));

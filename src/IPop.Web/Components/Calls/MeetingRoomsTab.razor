@@ -136,7 +136,7 @@
     private bool pwBusy;
     internal const string WrongPasswordText = "That passcode isn’t right.";
     internal const string RemovedText = "You’re no longer invited to this meeting. Ask the organizer to invite you again.";
-    internal const string LockedText = "The room is locked. Nobody new can join for now.";
+    internal const string LockedText = "The room is locked. Only invited people can join.";
     internal const string TooManyText = "Too many tries. Wait a few minutes and try again.";
     internal const string NoBookingText = "This room isn’t booked. Use it now or book it first.";
 
@@ -189,6 +189,8 @@
             if (disposed) return;
             // Consume the link: a reload or Back must not join again. (The parent then clears JoinKey; the key is captured.)
             Nav.NavigateTo("/calls?tab=rooms", replace: true);
+            // The link names only the room (older notifications, the Notifier): my own meeting there comes before whoever is in it now.
+            if (await Rooms.MineInRoomAsync(key) is { } mine && !disposed) { Nav.NavigateTo($"/calls/m/{mine}"); return; }
             await JoinAsync(key);
         }
     }

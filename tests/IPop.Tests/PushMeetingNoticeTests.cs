@@ -97,7 +97,7 @@ public class PushMeetingNoticeTests
     [InlineData("meeting.invited", "Meeting invite: Sync", "Sari invited you to \"Sync\" on 22 Dec, 10:00. Passcode: 483 920",
         "Sari invited you to \"Sync\" on 22 Dec, 10:00. No passcode needed to join.", "/calls?tab=scheduled&meeting=1")]
     [InlineData("meeting.reminder", "Meeting Reminder: Sync", "Meeting \"Sync\" starts at 22 Dec 2026 10:00. Passcode: 483 920",
-        "Meeting \"Sync\" starts at 22 Dec 2026 10:00. No passcode needed to join.", "/calls?tab=rooms&join=kalosi")]
+        "Meeting \"Sync\" starts at 22 Dec 2026 10:00. No passcode needed to join.", "/calls?tab=scheduled&meeting=1&join=1")]
     [InlineData("meeting.updated", "New passcode: Sync", "Sari changed the passcode of \"Sync\". The old link no longer works. Passcode: 483 920",
         "Sari changed the passcode of \"Sync\". The old link no longer works. No passcode needed to join.", "/calls?tab=scheduled&meeting=1")]
     public async Task Invitees_see_the_passcode_in_iPop_but_no_push_carries_it(string type, string title, string stored, string pushed, string url)

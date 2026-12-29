@@ -86,7 +86,7 @@ public sealed class MeetingRoomBookingWorker(IServiceProvider services, ILogger<
                 tracker.ObserveFailed(key);
             }
         }
-        try { await CleanupChatAsync(db, nowUtc, held, unknown, ct); }
+        try { await CleanupChatAsync(db, nowUtc, held, unknown, ct); await CleanupRingsAsync(db, nowUtc, ct); }
         catch (Exception e) when (!ct.IsCancellationRequested) { logger?.LogWarning(e, "Meeting room chat cleanup failed"); }
         return due;
     }
@@ -129,6 +129,13 @@ public sealed class MeetingRoomBookingWorker(IServiceProvider services, ILogger<
             }
         }
         return NextDue(next, nowUtc);
+    }
+
+    /// Rings are over after 30 seconds; the rows only guard against ringing again.
+    private static Task CleanupRingsAsync(IPopDbContext db, DateTime nowUtc, CancellationToken ct)
+    {
+        var day = nowUtc.AddDays(-1);
+        return db.MeetingRings.Where(r => r.StartedAt < day).ExecuteDeleteAsync(ct);
     }
 
     /// How long a booking's chat outlives its end (once nobody of that booking is in the room any more).
