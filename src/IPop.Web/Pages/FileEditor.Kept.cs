@@ -15,22 +15,36 @@ public partial class FileEditor
 
     private KeptEditDto? kept;
     private KeptStep keptStep;
-    private bool saveRefused;   // the last Save pressed on this page did not reach the NAS
+    private bool unsaved;   // the last Save pressed here did not reach the NAS, or the document was opened from a kept copy
+    private string? openFile;
     private IDisposable? keptSub, saveSub;
     private readonly CancellationTokenSource keptStop = new();
 
-    private bool NotSaved => kept is not null || saveRefused;
+    private bool NotSaved => kept is not null || unsaved;
+
+    /// The page is reused when only the address changes: nothing of the previous document may stay.
+    private void ForgetPreviousFile()
+    {
+        var file = $"{ServerParam}\n{PathParam}\n{ModeParam}";
+        if (file == openFile) return;
+        openFile = file;
+        (kept, keptStep, unsaved) = (null, KeptStep.None, false);
+    }
 
     private void WatchKeptEdits()
     {
         keptSub = KeptEditCopies.OnChanged(Auth, item => _ = InvokeAsync(() => OnKeptEdit(item)));
-        saveSub = KeptEditCopies.OnSave(Auth, save => _ = InvokeAsync(() =>
-        {
-            if (ViewOnly || !IsThisFile(save.Server, save.Path)) return;
-            saveRefused = !save.Saved;
-            StateHasChanged();
-        }));
+        saveSub = KeptEditCopies.OnSave(Auth, save => _ = InvokeAsync(() => OnDocumentSave(save)));
         Auth.ConnectionStateChanged += OnKeptConnection;
+    }
+
+    internal void OnDocumentSave(DocumentSaveDto save)
+    {
+        if (ViewOnly || !IsThisFile(save.Server, save.Path)) return;
+        unsaved = !save.Saved;
+        // The copy may still be listed until the document is closed, but everything typed here is on the NAS now.
+        if (save.Saved && keptStep == KeptStep.None) kept = null;
+        StateHasChanged();
     }
 
     private void StopKeptEdits()
@@ -62,7 +76,7 @@ public partial class FileEditor
             // Saved after all: the user signed in with the first account again. "available" while the editor is open here means
             // that this copy was closed somewhere else; the edits of this page are still not saved.
             kept = item.State == "saved" ? null : item;
-            if (kept is null) saveRefused = false;
+            if (kept is null) unsaved = false;
         }
         else if (keptStep is KeptStep.Preparing or KeptStep.Slow && IsAnswer(item))
         {
@@ -91,8 +105,8 @@ public partial class FileEditor
             while (keptStep is KeptStep.Preparing or KeptStep.Slow)
             {
                 await Task.Delay(AskEvery, keptStop.Token);
-                if (keptStep is not (KeptStep.Preparing or KeptStep.Slow)) return;
-                if ((await KeptEditCopies.GetAsync(Auth, id)).Item is { } item && IsAnswer(item)) { await OnKeptEdit(item); return; }
+                if (keptStep is not (KeptStep.Preparing or KeptStep.Slow) || kept?.Id != id) return;   // answered, or another file
+                if ((await KeptEditCopies.GetAsync(Auth, id)).Item is { } item && kept?.Id == id && IsAnswer(item)) { await OnKeptEdit(item); return; }
                 if (keptStep == KeptStep.Preparing && DateTime.UtcNow - since >= SlowAfter) { keptStep = KeptStep.Slow; StateHasChanged(); }
             }
         }

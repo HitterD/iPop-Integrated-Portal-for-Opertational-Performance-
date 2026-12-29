@@ -134,8 +134,9 @@ public sealed class KeptEdits(IPopDbContext db, IRealtime realtime, ILogger<Kept
     public Task<int> DownloadedAsync(Guid id, Guid userId, CancellationToken ct) =>
         db.Set<KeptEditAuthor>().Where(a => a.KeptEditId == id && a.UserId == userId).ExecuteUpdateAsync(s => s.SetProperty(a => a.DownloadedAt, Now), ct);
 
-    public Task OpenedAsync(string docKey, CancellationToken ct) =>
-        db.KeptEdits.Where(k => k.DocKey == docKey && k.ClosedAt == null).ExecuteUpdateAsync(s => s.SetProperty(k => k.OpenedAt, Now), ct);
+    /// <summary>Notes that the document is in use. True: it holds edits that are not on the NAS yet, because it opens from their copy.</summary>
+    public async Task<bool> OpenedAsync(string docKey, CancellationToken ct) => await
+        db.KeptEdits.Where(k => k.DocKey == docKey && k.ClosedAt == null).ExecuteUpdateAsync(s => s.SetProperty(k => k.OpenedAt, Now), ct) > 0;
 
     public Task GoneAsync(Guid id, string state, CancellationToken ct) =>
         db.KeptEdits.Where(k => k.Id == id && k.ClosedAt == null)

@@ -23,6 +23,7 @@ public class KeptEditUiTests
         public HttpStatusCode Download = HttpStatusCode.OK;
         public TaskCompletionSource? Hold;
         public bool Down;
+        public bool OpensFromCopy;
         public readonly List<string> Calls = [];
 
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage req, CancellationToken ct)
@@ -38,7 +39,7 @@ public class KeptEditUiTests
             if (path.EndsWith("/downloaded")) return new(HttpStatusCode.NoContent);
             if (path == $"/api/onlyoffice/kept-edits/{Id}") return Item is null ? new(HttpStatusCode.NotFound) : Json(JsonSerializer.Serialize(Item, JsonSerializerOptions.Web));
             if (path == "/api/onlyoffice/kept-edits") return Json(JsonSerializer.Serialize(new[] { Item }, JsonSerializerOptions.Web));
-            return Json("""{"serverUrl":"https://docs.example/onlyoffice","document":{"key":"k"}}""");
+            return Json("""{"serverUrl":"https://docs.example/onlyoffice","document":{"key":"k"}""" + (OpensFromCopy ? ""","hasUnsavedEdits":true}""" : "}"));
         }
         private static HttpResponseMessage Json(string json) => new(HttpStatusCode.OK) { Content = new StringContent(json, Encoding.UTF8, "application/json") };
     }
@@ -48,6 +49,7 @@ public class KeptEditUiTests
         var ctx = new BunitContext();
         ctx.JSInterop.Mode = JSRuntimeMode.Loose;
         ctx.JSInterop.SetupModule(m => m.Identifier == "import").Mode = JSRuntimeMode.Loose;
+        ctx.JSInterop.Setup<bool>("ipop.initOnlyOffice", _ => true).SetResult(true);
         var api = new Server();
         var http = new HttpClient(api) { BaseAddress = new Uri("http://localhost/") };
         var ph = new PhoneState(ctx.JSInterop.JSRuntime); ph.OnPhoneChanged(phone);
@@ -208,6 +210,68 @@ public class KeptEditUiTests
 
         await cut.InvokeAsync(() => cut.Instance.OnKeptEdit(api.Item! with { State = "saved" }));   // back on the first account, saved
         Assert.Empty(cut.FindAll(".ed-strip"));
+    }
+
+    /// Back on the first account after a refusal: the copy stays listed until the document is closed, so no "saved" item comes.
+    [Fact]
+    public async Task A_good_save_after_a_refusal_shows_saved_again()
+    {
+        var (ctx, api) = New();
+        using var _ = ctx;
+        var cut = await EditorAsync(ctx);
+        DocumentSaveDto Save(bool saved, string path = "/home/Plans/Plan.docx") => new("spj", path, saved);
+        await cut.InvokeAsync(() => cut.Instance.OnKeptEdit(Editing(api)));
+        await cut.InvokeAsync(() => cut.Instance.OnDocumentSave(Save(false)));
+        await cut.InvokeAsync(() => cut.Instance.OnDocumentSave(Save(true, "/home/Plans/Other.docx")));
+        Assert.Contains("Not saved", cut.Markup);
+
+        await cut.InvokeAsync(() => cut.Instance.OnDocumentSave(Save(true)));
+        Assert.Empty(cut.FindAll(".ed-strip"));
+        Assert.Contains("Saved to NAS", cut.Markup);
+        Assert.Contains(cut.FindAll("header button"), b => b.TextContent.Contains("Download"));
+
+        await cut.InvokeAsync(() => cut.Instance.OnKeptEdit(Editing(api)));   // refused once more
+        Assert.Single(cut.FindAll(".ed-strip"));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]   // while the first document is waiting for its copy
+    public async Task Another_document_on_the_same_page_starts_clean(bool closing)
+    {
+        FileEditor.AskEvery = TimeSpan.FromMilliseconds(20);
+        var (ctx, api) = New();
+        using var _ = ctx;
+        var cut = await EditorAsync(ctx);
+        await cut.InvokeAsync(() => cut.Instance.OnKeptEdit(Editing(api)));
+        await cut.InvokeAsync(() => cut.Instance.OnDocumentSave(new("spj", "/home/Plans/Plan.docx", false)));
+        if (closing) { api.Item = Editing(api); cut.Find(".ed-strip button").Click(); }
+
+        ctx.Services.GetRequiredService<NavigationManager>().NavigateTo("/files/editor?server=spj&path=%2Fict%2FOther.docx");
+        cut.WaitForAssertion(() => Assert.Equal(2, ctx.JSInterop.Invocations.Count(i => i.Identifier == "ipop.initOnlyOffice")));
+        Assert.Contains("Other.docx", cut.Find(".ed-name").TextContent);
+        await cut.InvokeAsync(() => cut.Instance.OnEditorReady());
+        api.Item = api.Item! with { State = "available", RefusedAt = api.Item.RefusedAt.AddMinutes(1) };
+        await Task.Delay(100);   // the copy of the first document is ready now
+
+        Assert.Empty(cut.FindAll(".ed-strip"));
+        Assert.DoesNotContain("Your edited copy", cut.Markup);
+        Assert.Contains("Saved to NAS", cut.Markup);
+    }
+
+    /// ONLYOFFICE opens the kept copy, not the file on the NAS. Saving works again, so there is no strip: only an honest status.
+    [Fact]
+    public async Task A_document_opened_from_its_copy_is_not_saved_until_it_is_saved()
+    {
+        var (ctx, api) = New();
+        using var _ = ctx;
+        api.OpensFromCopy = true;
+        var cut = await EditorAsync(ctx);
+        await cut.InvokeAsync(() => cut.Instance.OnDocumentStateChange(false));
+        Assert.Equal("Not saved", cut.Find(".ed-status.error").TextContent.Trim());
+        Assert.Empty(cut.FindAll(".ed-strip"));
+        await cut.InvokeAsync(() => cut.Instance.OnDocumentSave(new("spj", "/home/Plans/Plan.docx", true)));
+        Assert.Contains("Saved to NAS", cut.Markup);
     }
 
     /// The button used to call a script function that did not exist.

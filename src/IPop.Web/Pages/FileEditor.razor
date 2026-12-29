@@ -129,6 +129,7 @@
 
     protected override async Task OnParametersSetAsync()
     {
+        ForgetPreviousFile();
         if (string.IsNullOrWhiteSpace(ServerParam) || string.IsNullOrWhiteSpace(PathParam))
         {
             errorMessage = "Invalid server or document path parameters.";
@@ -184,6 +185,7 @@
         {
             var cleanServer = ServerParam?.Trim() ?? "";
             var cleanPath = PathParam?.Trim() ?? "";
+            var asked = openFile;
 
             var res = await Auth.SendAsync(HttpMethod.Get, ConfigUrl(cleanServer, cleanPath));
             if (!res.IsSuccessStatusCode)
@@ -197,6 +199,8 @@
             }
             var configJson = await res.Content.ReadFromJsonAsync<System.Text.Json.JsonElement>();
             var serverUrl = configJson.TryGetProperty("serverUrl", out var s) ? s.GetString() ?? "http://localhost:8088" : "http://localhost:8088";
+
+            if (configJson.TryGetProperty("hasUnsavedEdits", out var u) && u.ValueKind == System.Text.Json.JsonValueKind.True && asked == openFile) unsaved = true;
 
             // Sedikit delay agar DOM siap
             await Task.Delay(50);
