@@ -229,6 +229,54 @@ public class KeptEditTests
         Assert.Null(Assert.Single(await ListAsync(o, o.S.Me)).DownloadedAt);
     }
 
+    /// One per person and copy, when it can be downloaded: not at every Save and not at every closing.
+    [Fact]
+    public async Task Each_editor_gets_one_notification_when_the_copy_is_ready()
+    {
+        await using var o = await Office.StartAsync();
+        await o.S.SignIn("oldaccount");
+        var doc = await o.OpenAsync(HomeDoc);
+        await o.S.SignIn("newaccount");
+        Assert.False(await o.SaveAsync(doc, 6, o.S.Me, o.Colleague));
+        await using var db = o.S.H.Tdb.Verify();
+        Assert.Empty(await db.NotificationRequests.ToListAsync());
+
+        for (var i = 0; i < 3; i++) Assert.False(await o.SaveAsync(doc, 2, o.S.Me, o.Colleague));
+
+        var item = Assert.Single(await ListAsync(o, o.S.Me));
+        var sent = await db.NotificationRequests.AsNoTracking().ToListAsync();
+        Assert.Equal(new[] { o.S.Me, o.Colleague }.Select(u => $"files-kept-edit:{item.Id}:{u}").Order(), sent.Select(r => r.IdempotencyKey).Order());
+        Assert.All(sent, r =>
+        {
+            Assert.Equal(("files.edits_kept", "Edits not saved: a.docx", "high", $"/notifications?open=kept-edit:{item.Id}"), (r.EventType, r.Title, r.Priority, r.TargetUrl));
+            Assert.Equal($"The file on the NAS is unchanged. Download your copy by {item.ExpiresAt.AddHours(7).ToString("d MMM", System.Globalization.CultureInfo.InvariantCulture)}.", r.Body);
+        });
+        var rows = await db.NotificationDeliveries.AsNoTracking().ToListAsync();
+        Assert.Equal(new[] { o.S.Me, o.Colleague }.Order(), rows.Select(d => d.UserId).Order());
+        Assert.All(rows, d => Assert.Equal($"kept-edit:{item.Id}", d.TargetKey));
+        Assert.DoesNotContain("account", string.Concat(sent.Select(r => r.Title + r.Body)));
+    }
+
+    /// "Download by" goes away for the one who downloaded, and for everyone when there is nothing to download any more.
+    [Fact]
+    public async Task Downloading_or_saving_settles_the_notification()
+    {
+        await using var o = await Office.StartAsync();
+        await o.S.SignIn("old");
+        var doc = await o.OpenAsync(HomeDoc);
+        await o.S.SignIn("new");
+        Assert.False(await o.SaveAsync(doc, 2, o.S.Me, o.Colleague));
+        var id = Assert.Single(await ListAsync(o, o.S.Me)).Id;
+
+        await o.Http.PostAsync($"{Url}/{id}/downloaded", null);
+        Assert.Equal([(o.S.Me, $"kept-edit:{id}", "download")], o.Settled.Resolved);
+
+        o.Settled.Resolved.Clear();
+        await o.S.SignIn("old");
+        Assert.True(await o.SaveAsync(doc, 2, o.S.Me));
+        Assert.Equal(new[] { o.S.Me, o.Colleague }.Order(), o.Settled.Resolved.Select(r => r.User).Order());
+    }
+
     /// Opened by someone who has signed out since; the one who typed simply may not write there.
     [Fact]
     public async Task The_reason_is_the_one_of_the_person_who_typed()
