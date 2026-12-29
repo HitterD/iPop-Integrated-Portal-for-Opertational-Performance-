@@ -108,10 +108,13 @@ public sealed class DashboardService(IPopDbContext db, ILiveKitTokenService? liv
 
         var topRooms = rooms.Take(8).ToList(); // the page shows 4, and up to 8 on a tall, wide monitor
         var topIds = topRooms.Select(r => r.Id).ToList();
-        var lastMsgs = await db.ChatMessages.AsNoTracking()
-            .Where(m => topIds.Contains(m.RoomId) && m.ThreadParentId == null && m.Type != "system")
-            .GroupBy(m => m.RoomId)
-            .Select(g => g.OrderByDescending(m => m.CreatedAt).Select(m => new { m.RoomId, m.Content, m.IsDeleted, m.CreatedAt }).First())
+        // One index look-up (RoomId, CreatedAt) per room, as in Chat's room list: a GroupBy(...).First() here became
+        // ROW_NUMBER() over every message these rooms ever had. topIds only holds rooms I am in now.
+        var lastIds = db.ChatRooms.Where(r => topIds.Contains(r.Id))
+            .Select(r => db.ChatMessages.Where(m => m.RoomId == r.Id && m.ThreadParentId == null && m.Type != "system")
+                .OrderByDescending(m => m.CreatedAt).Select(m => (Guid?)m.Id).FirstOrDefault());
+        var lastMsgs = await db.ChatMessages.AsNoTracking().Where(m => lastIds.Contains(m.Id))
+            .Select(m => new { m.RoomId, m.Content, m.IsDeleted, m.CreatedAt })
             .ToListAsync(ct);
         var dmPeers = await db.ChatRoomMembers.AsNoTracking()
             .Where(m => topIds.Contains(m.RoomId) && m.UserId != userId)
