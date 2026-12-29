@@ -6,7 +6,7 @@
 // Kill switch: set wwwroot/sw-kill to {"off":true} AND bump SW_VERSION (so browsers install the changed
 // worker); on activate it sees the switch, drops the ipop-shell-/ipop-fw- caches and unregisters itself.
 // Payload (PushDispatcher.PushPayload): { kind, title, body, url, tag, requireInteraction, callId, actionToken, apiBase }
-//   kind: "notif" | "chat" (grouped per room tag) | "call" (sticky, Answer/Decline) | "close" (dismiss tag) | "test"
+//   kind: "notif" | "chat" (grouped per room tag) | "call" (sticky, Answer/Decline) | "meeting-ring" (sticky, Join/Decline) | "close" (dismiss tag) | "test"
 
 importScripts("js/open-target.js?v=20261223-target"); // ipopOpenTarget; same ?v= as index.html
 
@@ -75,7 +75,7 @@ self.addEventListener("message", e => e.waitUntil((async () => {
 
 // ───────────────────────── App-shell cache ─────────────────────────
 // Bump SW_VERSION on every deploy that changes caching; activate deletes older ipop-shell-/ipop-fw- caches.
-const SW_VERSION = "w3-20261222boot";
+const SW_VERSION = "w3-20261229ring";
 const SHELL = "ipop-shell-" + SW_VERSION;
 const FW = "ipop-fw-" + SW_VERSION;
 let NAV_TIMEOUT_MS = 4000;
@@ -308,8 +308,8 @@ async function onPush(e) {
     // sound "none": the server wants this one seen, not heard (a KPI mail).
     silent: !alert || d.sound === "none" || (d.kind !== "test" && (prefs?.soundEnabled === false || prefs?.volume === 0)),
   };
-  if (d.kind === "call") {
-    options.actions = [{ action: "jawab", title: "Answer" }, { action: "tolak", title: "Decline" }];
+  if (d.kind === "call" || d.kind === "meeting-ring") {
+    options.actions = [{ action: "jawab", title: d.kind === "call" ? "Answer" : "Join" }, { action: "tolak", title: "Decline" }];
     options.renotify = true;
     // Phones ignore requireInteraction and play the toast sound once. A long ring-like
     // vibration makes an incoming call noticeable in a pocket (Android; ignored elsewhere).
@@ -336,11 +336,11 @@ self.addEventListener("notificationclick", e => {
 });
 
 async function onClick(d, action) {
-  if (d.kind === "call" && action === "tolak") {
+  if ((d.kind === "call" || d.kind === "meeting-ring") && action === "tolak") {
     if (!d.token) return;
     const base = d.apiBase || self.location.origin;
     try {
-      await fetch(`${base}/api/push/call-action`, {
+      await fetch(`${base}/api/push/${d.kind === "call" ? "call-action" : "meeting-ring-action"}`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ token: d.token, action: "decline" }),

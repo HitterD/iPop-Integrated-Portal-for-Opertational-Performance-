@@ -74,5 +74,12 @@ async function push(d) { let task; events.push({data:{json:()=>d},waitUntil(p){t
   const mail=async sound=>{const n=shown.length;await push({kind:'notif',acct:'a'.repeat(16),tag:'notif:m',title:'M',sound});assert.equal(shown.length,n+1);return shown.at(-1).options;};
   let o=await mail('none');assert.equal(o.silent,true);assert.equal(o.vibrate,undefined,'silent with vibrate is refused by the browser');
   for(const s of [undefined,'normal','long']){o=await mail(s);assert.equal(o.silent,false);assert.deepEqual(Array.from(o.vibrate),[200,100,200]);}
+  // A meeting ring rings like a call, with its own buttons; Decline is a POST, Join a page inside iPop.
+  await push({kind:'meeting-ring',acct:'a'.repeat(16),tag:'meeting:1',title:'Ring',requireInteraction:true,actionToken:'tok',apiBase:'https://api.test',url:'/calls?meeting=1&join=1'});
+  o=shown.at(-1).options;assert.equal(o.requireInteraction,true);assert.equal(o.silent,false);assert.deepEqual(Array.from(o.actions,x=>x.title),['Join','Decline']);assert.ok(o.vibrate.length>=6);
+  const click=async action=>{let task;events.notificationclick({action,notification:{data:o.data,close(){}},waitUntil(p){task=p;}});await task;};
+  const opened=[];context.self.clients.openWindow=async u=>{opened.push(u);};reports.length=0;
+  await click('tolak');assert.deepEqual(reports,[['https://api.test/api/push/meeting-ring-action',{token:'tok',action:'decline'}]]);assert.equal(opened.length,0);
+  await click('jawab');assert.deepEqual(opened,['https://ipop.test/calls?meeting=1&join=1']);assert.equal(reports.length,1);
   console.log('Push worker tests passed: focus/background/cooldown, calls, repair, account privacy, preferences, failure diagnostics, bounded state.');
 })().catch(e=>{console.error(e);process.exitCode=1;});
