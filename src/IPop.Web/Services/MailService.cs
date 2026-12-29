@@ -49,7 +49,7 @@ public sealed class MailService(AuthState Auth, HttpClient http)
         => await PostAsync<SendMailResult>("/api/mail/drafts", req, ct);
 
     public async Task<SendMailResult?> UpdateDraftAsync(Guid id, MailSendRequest req, CancellationToken ct = default)
-        => await PutAsync<SendMailResult>($"/api/mail/drafts/{id}", req, ct);
+        => await SendWithErrorAsync($"/api/mail/drafts/{id}", req, ct, HttpMethod.Put);
 
     public async Task<SendMailResult?> DiscardDraftAsync(Guid id, CancellationToken ct = default)
         => await DeleteAsync<SendMailResult>($"/api/mail/drafts/{id}", ct);
@@ -58,9 +58,9 @@ public sealed class MailService(AuthState Auth, HttpClient http)
         => SendWithErrorAsync($"/api/mail/{id}/forward", req, ct);
 
     /// Send/forward keep the server's code and message ("This mail would go to 1,204 people…").
-    private async Task<SendMailResult?> SendWithErrorAsync(string url, MailSendRequest req, CancellationToken ct)
+    private async Task<SendMailResult?> SendWithErrorAsync(string url, MailSendRequest req, CancellationToken ct, HttpMethod? method = null)
     {
-        using var resp = await Auth.SendAsync(HttpMethod.Post, url, req);
+        using var resp = await Auth.SendAsync(method ?? HttpMethod.Post, url, req);
         if (resp.IsSuccessStatusCode) return await resp.Content.ReadFromJsonAsync<SendMailResult>(cancellationToken: ct);
         string? code = null, message = null;
         int? count = null;
@@ -223,12 +223,6 @@ public sealed class MailService(AuthState Auth, HttpClient http)
     private async Task<T?> PostAsync<T>(string url, object body, CancellationToken ct)
     {
         using var resp = await Auth.SendAsync(HttpMethod.Post, url, body);
-        if (!resp.IsSuccessStatusCode) return default;
-        return await resp.Content.ReadFromJsonAsync<T>(cancellationToken: ct);
-    }
-    private async Task<T?> PutAsync<T>(string url, object body, CancellationToken ct)
-    {
-        using var resp = await Auth.SendAsync(HttpMethod.Put, url, body);
         if (!resp.IsSuccessStatusCode) return default;
         return await resp.Content.ReadFromJsonAsync<T>(cancellationToken: ct);
     }

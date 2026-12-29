@@ -540,6 +540,7 @@
             return;
         }
         if (RefuseWhileBeingSent(draft.Id)) return;
+        KeepUnsavedApart(draft.Id);
         ResetState();
         editingDraftId = draft.Id;
         inReplyToId = draft.InReplyToId;

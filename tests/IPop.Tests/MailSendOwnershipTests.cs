@@ -13,7 +13,7 @@ namespace IPop.Tests;
 /// A send belongs to the message it was started for (item 944). The composer is one instance for the whole session and the
 /// server can be slow: whatever is open by the time the answer comes must be left alone, its draft too, and a message that
 /// could not be sent must come back as a draft. Every case on desktop and phone.
-public sealed class MailSendOwnershipTests
+public sealed partial class MailSendOwnershipTests
 {
     private sealed record Call(string Method, string Path, JsonElement Body);
 
@@ -24,6 +24,7 @@ public sealed class MailSendOwnershipTests
         public Queue<TaskCompletionSource<bool>> Sends { get; } = [];
         public TaskCompletionSource? DraftGate { get; set; }
         public bool DraftsFail { get; set; }
+        public Guid? DeletedDraft { get; set; }
         public Guid NewDraftId { get; } = Guid.NewGuid();
 
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage req, CancellationToken ct)
@@ -43,6 +44,8 @@ public sealed class MailSendOwnershipTests
             {
                 if (DraftGate is { } g && req.Method != HttpMethod.Delete) await g.Task;
                 if (DraftsFail && req.Method != HttpMethod.Delete) return new(HttpStatusCode.InternalServerError);
+                if (DeletedDraft is { } d && path.EndsWith(d.ToString()))
+                    return new(HttpStatusCode.NotFound) { Content = JsonContent.Create(new { code = "draft_not_found", message = "draft_not_found" }) };
                 return Ok(new { success = true, mailId = path.Length > "/api/mail/drafts/".Length ? Guid.Parse(path[^36..]) : NewDraftId });
             }
             if (path == "/api/meetings") return Ok(new { });
