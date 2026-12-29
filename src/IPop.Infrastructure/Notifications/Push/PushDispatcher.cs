@@ -15,7 +15,7 @@ using Microsoft.Extensions.Logging;
 namespace IPop.Infrastructure.Notifications.Push;
 
 /// What the service worker (wwwroot/sw.js) receives. Kind drives its behaviour:
-/// "notif" | "chat" (grouped per room tag) | "call" (sticky, Answer/Decline) | "close" (dismiss Tag) | "test".
+/// "notif" | "chat" (grouped per room tag) | "call" (sticky, Answer/Decline) | "meeting-ring" (sticky, Join/Decline) | "close" (dismiss Tag) | "test".
 /// DeliveryId/JobId identify the outbox rows (diagnostics); Acct is the account binding the
 /// service worker compares with the signed-in account before showing anything.
 public sealed record PushPayload(
@@ -42,8 +42,11 @@ public sealed record PushPayload(
 /// <see cref="PushWorker"/>, never on a request.
 public sealed partial class PushDispatcher(IPopDbContext db, IWebPushTransport transport, IDataProtectionProvider dataProtection,
     ILogger<PushDispatcher> log, IDesktopToastSink? desktop = null, INativePushTransport? native = null,
-    IPop.Application.Realtime.IRealtime? realtime = null, NotificationOptions? options = null)
+    IPop.Application.Realtime.IRealtime? realtime = null, NotificationOptions? options = null, PushOptions? settings = null, PushGate? services = null,
+    IMeetingRings? meetingRings = null)
 {
+    private readonly PushOptions push = settings ?? new PushOptions();
+    private readonly PushGate gate = services ?? new PushGate();
     private readonly NotificationOptions opts = options ?? NotificationOptions.Default;
     private bool NativeOn => native is { IsConfigured: true };
     private bool AnyOn => transport.IsConfigured || NativeOn;
@@ -71,54 +74,12 @@ public sealed partial class PushDispatcher(IPopDbContext db, IWebPushTransport t
 
     // ── Worker entry points ───────────────────────────────────────────────────
 
-    /// One pass: expand due jobs, then send due deliveries. Returns how much work was done.
+    /// One pass over everything: expand due jobs, then send due deliveries. Returns how much work was done.
     public async Task<int> ProcessAsync(DateTime now, CancellationToken ct)
     {
         var n = await ExpandDueJobsAsync(now, ct);
         n += await SendDueAsync(now, ct);
         return n;
-    }
-
-    public async Task<int> ExpandDueJobsAsync(DateTime now, CancellationToken ct)
-    {
-        var due = await db.PushJobs.AsNoTracking()
-            .Where(j => j.ExpandedAt == null && j.NextAttemptAt <= now)
-            .OrderBy(j => j.NextAttemptAt).Take(Batch)
-            .Select(j => new { j.Id, j.NextAttemptAt })
-            .ToListAsync(ct);
-        var done = 0;
-        foreach (var d in due)
-        {
-            // Claim: whoever moves NextAttemptAt first owns the job until the lease passes.
-            var claimed = await db.PushJobs.Where(j => j.Id == d.Id && j.ExpandedAt == null && j.NextAttemptAt == d.NextAttemptAt)
-                .ExecuteUpdateAsync(s => s.SetProperty(j => j.NextAttemptAt, now + Lease).SetProperty(j => j.Attempts, j => j.Attempts + 1), ct);
-            if (claimed == 0) continue;
-            var job = await db.PushJobs.FirstAsync(j => j.Id == d.Id, ct);
-            try
-            {
-                await ExpandAsync(job, now, ct);
-                job.ExpandedAt = now;
-                job.LastError = null;
-            }
-            catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
-            catch (Exception ex)
-            {
-                db.ChangeTracker.Clear();
-                job = await db.PushJobs.FirstAsync(j => j.Id == d.Id, ct);
-                job.LastError = job.Attempts >= PushJob.MaxExpandAttempts ? "max-attempts" : "expand-error";
-                if (job.Attempts >= PushJob.MaxExpandAttempts)
-                {
-                    job.ExpandedAt = now;
-                    log.LogError(ex, "Web push job {JobId} ({Kind}) dropped after {Attempts} expansion attempts.", job.Id, job.Kind, job.Attempts);
-                }
-                else job.NextAttemptAt = now.AddSeconds(Math.Min(300, 5 * Math.Pow(2, job.Attempts)));
-                log.LogWarning("Web push job {JobId} ({Kind}) expansion failed: {Error}.", job.Id, job.Kind, ex.GetType().Name);
-            }
-            await db.SaveChangesAsync(ct);
-            db.ChangeTracker.Clear();
-            done++;
-        }
-        return done;
     }
 
     /// Creates the per-browser rows. Calls diff against earlier rings so each ring/close is queued once.
@@ -137,6 +98,7 @@ public sealed partial class PushDispatcher(IPopDbContext db, IWebPushTransport t
             return;
         }
         if (job.Kind == "call") { await ExpandCallAsync(job, now, ct); return; }
+        if (job.Kind == MeetingRingKind) { await ExpandMeetingRingAsync(job, now, ct); return; }
 
         var audience = await AudienceAsync(job, null, now, ct);
         if (audience is null || audience.Users.Count == 0 || audience.ExpiresAt <= now) return;
@@ -145,6 +107,7 @@ public sealed partial class PushDispatcher(IPopDbContext db, IWebPushTransport t
         var live = await PushSessions.LiveAsync(db, subs.ConvertAll(s => new PushSessions.Device(s.Id, s.UserId, s.Endpoint, s.SessionFamilyId, s.LastSeenAt)), now, ct);
         subs.RemoveAll(s => !live.ContainsKey(s.Id));   // before nativeUsers: a signed-out app must not silence the phone's browser
         var nativeUsers = subs.Where(s => NativePush.IsNative(s.Endpoint)).Select(s => s.UserId).ToHashSet();
+        var ringing = await WaitForRingAsync(job, audience.Users, now, ct);
         foreach (var s in subs)
         {
             if (!Deliverable(s.Endpoint)) continue;
@@ -154,7 +117,9 @@ public sealed partial class PushDispatcher(IPopDbContext db, IWebPushTransport t
             // The native Android app owns this user's phone notifications; the phone browser would duplicate them
             // and open the browser on tap.
             if (nativeUsers.Contains(s.UserId) && IsAndroidBrowser(s.Endpoint, s.Label)) continue;
-            db.PushDeliveries.Add(NewDelivery(job, s.Id, s.UserId, s.Endpoint, audience.Kind, null, audience.ExpiresAt, now));
+            var row = NewDelivery(job, s.Id, s.UserId, s.Endpoint, audience.Kind, null, audience.ExpiresAt, now);
+            if (!NativePush.IsNative(s.Endpoint) && ringing.TryGetValue(s.UserId, out var until)) row.NextAttemptAt = until;
+            db.PushDeliveries.Add(row);
         }
     }
 
@@ -192,46 +157,6 @@ public sealed partial class PushDispatcher(IPopDbContext db, IWebPushTransport t
     /// A device can get this push only if its transport is on (Web Push for browsers, FCM for the native app).
     private bool Deliverable(string endpoint) => NativePush.IsNative(endpoint) ? NativeOn : transport.IsConfigured;
 
-    private async Task ExpandCallAsync(PushJob job, DateTime now, CancellationToken ct)
-    {
-        if (job.RefId is not { } callId) return;
-        var room = await LoadCallAsync(callId, ct);
-        if (room is null) return;
-        var invited = Invited(room, now);
-
-        // Earlier rings/closes of this call, per user and ring start.
-        var history = await db.PushDeliveries.AsNoTracking()
-            .Where(d => d.Job.Kind == "call" && d.Job.RefId == callId)
-            .Select(d => new { d.UserId, d.Kind, d.Key }).Distinct().ToListAsync(ct);
-        var rung = history.Where(h => h.Kind == "call").Select(h => (h.UserId, h.Key)).ToHashSet();
-        var closed = history.Where(h => h.Kind == "close").Select(h => (h.UserId, h.Key)).ToHashSet();
-
-        var plan = new List<(Guid UserId, string Kind, string Key, DateTime Expires)>();
-        foreach (var (u, since) in invited)
-        {
-            var key = since.Ticks.ToString();
-            if (!rung.Contains((u, key))) plan.Add((u, "call", key, since + CallRingTimeout));
-        }
-        // Close a ring once the user is no longer invited. A re-invite replaces the toast via the same tag,
-        // so no close is sent while any ring of theirs is live (it would dismiss the new one).
-        foreach (var (u, key) in rung)
-            if (!closed.Contains((u, key)) && !invited.ContainsKey(u))
-                plan.Add((u, "close", key!, now + TimeSpan.FromHours(12)));
-        plan.RemoveAll(p => p.Expires <= now);
-        if (plan.Count == 0) return;
-
-        var users = plan.Select(p => p.UserId).Distinct().ToList();
-        var subs = await db.PushSubscriptions.AsNoTracking().Where(s => users.Contains(s.UserId))
-            .Select(s => new { s.Id, s.UserId, s.Endpoint, s.Label, s.SessionFamilyId, s.LastSeenAt }).ToListAsync(ct);
-        var live = await PushSessions.LiveAsync(db, subs.ConvertAll(s => new PushSessions.Device(s.Id, s.UserId, s.Endpoint, s.SessionFamilyId, s.LastSeenAt)), now, ct);
-        // A "close" still goes everywhere: it only takes a ringing toast away.
-        var nativeUsers = subs.Where(s => NativePush.IsNative(s.Endpoint) && live.ContainsKey(s.Id)).Select(s => s.UserId).ToHashSet();
-        foreach (var p in plan)
-        foreach (var s in subs.Where(s => s.UserId == p.UserId && Deliverable(s.Endpoint) && (p.Kind == "close" || live.ContainsKey(s.Id))
-                     && !(nativeUsers.Contains(s.UserId) && IsAndroidBrowser(s.Endpoint, s.Label))))
-            db.PushDeliveries.Add(NewDelivery(job, s.Id, s.UserId, s.Endpoint, p.Kind, p.Key, p.Expires, now));
-    }
-
     private static PushDelivery NewDelivery(PushJob job, Guid subId, Guid userId, string endpoint, string kind, string? key,
         DateTime expires, DateTime now) => new()
     {
@@ -239,113 +164,6 @@ public sealed partial class PushDispatcher(IPopDbContext db, IWebPushTransport t
         Provider = ProviderOf(endpoint), Status = Status.Queued, NextAttemptAt = now, ExpiresAt = expires,
         CreatedAt = now, UpdatedAt = now,
     };
-
-    public async Task<int> SendDueAsync(DateTime now, CancellationToken ct)
-    {
-        var due = await db.PushDeliveries.AsNoTracking()
-            .Where(d => (d.Status == Status.Queued || d.Status == Status.Retrying || d.Status == Status.Sending) && d.NextAttemptAt <= now)
-            .OrderBy(d => d.NextAttemptAt).Take(Batch)
-            .Select(d => new { d.Id, d.Status, d.NextAttemptAt })
-            .ToListAsync(ct);
-        var claimedIds = new List<Guid>();
-        foreach (var d in due)
-        {
-            var n = await db.PushDeliveries.Where(x => x.Id == d.Id && x.Status == d.Status && x.NextAttemptAt == d.NextAttemptAt)
-                .ExecuteUpdateAsync(s => s.SetProperty(x => x.Status, Status.Sending).SetProperty(x => x.NextAttemptAt, now + Lease), ct);
-            if (n == 1) claimedIds.Add(d.Id);
-        }
-        if (claimedIds.Count == 0) return 0;
-
-        var rows = await db.PushDeliveries.Include(d => d.Job).Where(d => claimedIds.Contains(d.Id)).ToListAsync(ct);
-        var subIds = rows.Select(r => r.SubscriptionId).Distinct().ToList();
-        var subs = await db.PushSubscriptions.Where(s => subIds.Contains(s.Id)).ToDictionaryAsync(s => s.Id, ct);
-        var live = await PushSessions.LiveAsync(db, subs.Values.Select(PushSessions.Device.Of).ToList(), now, ct);
-        var gone = new HashSet<Guid>();
-
-        foreach (var group in rows.GroupBy(r => r.JobId))
-        {
-            var job = group.First().Job;
-            var users = group.Select(r => r.UserId).Distinct().ToList();
-            Audience? audience = null;
-            CallRoomDto? call = null;
-            if (job.Kind == "call") call = job.RefId is { } cid ? await LoadCallAsync(cid, ct) : null;
-            else audience = await AudienceAsync(job, users, now, ct);
-
-            foreach (var row in group)
-            {
-                row.Attempts++;
-                row.UpdatedAt = now;
-                if (now >= row.ExpiresAt) { Finish(row, Status.Expired, "expired"); continue; }
-                if (!subs.TryGetValue(row.SubscriptionId, out var sub) || gone.Contains(sub.Id)) { Finish(row, Status.Suppressed, "unsubscribed"); continue; }
-                // The browser now belongs to someone else (re-subscribed after an account switch).
-                if (sub.UserId != row.UserId) { Finish(row, Status.Suppressed, "rebound"); continue; }
-                // Locked, signed out or the tab closed since this was queued. A "close" only takes a toast away, so it still goes.
-                if (!live.TryGetValue(sub.Id, out var tabCheck) && row.Kind != "close") { Finish(row, Status.Suppressed, "signed-out"); continue; }
-
-                var payload = job.Kind == "call" ? CallPayload(call, row, now) : audience?.PayloadFor(row.UserId);
-                if (payload is null) { Finish(row, Status.Suppressed, job.Kind == "call" ? "stale-call" : "not-authorized"); continue; }
-                payload = HidePasscodes(payload) with
-                {
-                    ApiBase = sub.ApiBase, DeliveryId = row.Id.ToString("N"), JobId = job.Id.ToString("N"), Acct = AcctOf(sub.UserId), TabCheck = tabCheck,
-                };
-                var urgent = job.Kind == "call" || job.Kind == "test" || (audience?.Urgent ?? false);
-                var ttl = row.ExpiresAt - now;
-                var outcome = NativePush.IsNative(sub.Endpoint)
-                    ? (native is { IsConfigured: true } n
-                        ? await n.SendAsync(sub, payload, ttl, urgent, ct)
-                        : new PushSendOutcome(PushSendResult.Rejected, "native-disabled"))
-                    : await transport.SendAsync(sub, JsonSerializer.Serialize(payload, Json), ttl, urgent,
-                        // A close for one message must not replace a newer message of that chat still waiting at the push service.
-                        payload is { Kind: "close", MessageId: not null } ? null : TopicOf(payload.Tag), ct);
-                Apply(row, outcome, now);
-                if (row.Status == Status.Gone) gone.Add(sub.Id);
-                // Final failures used to vanish into debug logs; a toast nobody got must be visible.
-                else if (row.Status is Status.AuthError or Status.Rejected or Status.Failed)
-                    log.LogWarning("Web push {Kind} delivery {DeliveryId} for user {UserId} failed permanently: {Status} ({Code}).",
-                        job.Kind, row.Id, row.UserId, row.Status, row.Code ?? "-");
-            }
-        }
-
-        if (gone.Count > 0)
-        {
-            db.PushSubscriptions.RemoveRange(subs.Values.Where(s => gone.Contains(s.Id)));
-            log.LogInformation("Removed {Count} expired push subscription(s).", gone.Count);
-        }
-        await db.SaveChangesAsync(ct);
-        db.ChangeTracker.Clear();
-        foreach (var g in rows.GroupBy(r => (r.Status, r.Code)))
-            log.LogDebug("Web push: {Count} delivery(ies) {Status} ({Code}).", g.Count(), g.Key.Status, g.Key.Code ?? "-");
-        return rows.Count;
-    }
-
-    private static void Finish(PushDelivery row, string status, string code)
-    {
-        row.Status = status;
-        row.Code = code;
-    }
-
-    /// Maps a transport outcome to the row: accepted is final, transient errors back off
-    /// (honouring Retry-After) inside the original deadline, everything else is final.
-    internal static void Apply(PushDelivery row, PushSendOutcome outcome, DateTime now)
-    {
-        row.Code = outcome.Code;
-        switch (outcome.Result)
-        {
-            case PushSendResult.Sent:
-                row.Status = Status.Accepted; row.AcceptedAt = now; row.Code = null; return;
-            case PushSendResult.Gone:
-                row.Status = Status.Gone; return;
-            case PushSendResult.AuthError:
-                row.Status = Status.AuthError; return;
-            case PushSendResult.Rejected:
-                row.Status = Status.Rejected; return;
-        }
-        var backoff = TimeSpan.FromSeconds(Math.Min(300, 5 * Math.Pow(2, row.Attempts - 1)));
-        var wait = outcome.RetryAfter is { } ra && ra > backoff ? ra : backoff;
-        if (row.Attempts >= PushDelivery.MaxAttempts) { row.Status = Status.Failed; row.Code = "max-attempts"; }
-        else if (now + wait >= row.ExpiresAt) { row.Status = Status.Expired; }
-        else { row.Status = Status.Retrying; row.NextAttemptAt = now + wait; }
-    }
 
     /// Drops outbox history past the retention window (deliveries cascade with their job).
     public Task<int> PurgeAsync(DateTime now, CancellationToken ct)
@@ -370,6 +188,7 @@ public sealed partial class PushDispatcher(IPopDbContext db, IWebPushTransport t
         "close" => Task.FromResult<Audience?>(CloseAudience(job, only)),
         "test" => Task.FromResult<Audience?>(TestAudience(job, only)),
         DigestKind => DigestAudienceAsync(job, only, now, ct),
+        MeetingRingKind => MeetingRingAudienceAsync(job, now, ct),
         _ => Task.FromResult<Audience?>(null),
     };
 
@@ -393,7 +212,8 @@ public sealed partial class PushDispatcher(IPopDbContext db, IWebPushTransport t
         if (!AnyOn) return;
 
         var since = now - NotificationCleanup.ToastLife;
-        var shown = db.PushDeliveries.AsNoTracking().Where(d => users.Contains(d.UserId) && d.CreatedAt >= since && d.Status == Status.Accepted);
+        var shown = db.PushDeliveries.AsNoTracking().Where(d => users.Contains(d.UserId) && d.CreatedAt >= since
+            && (d.Status == Status.Accepted || d.Status == Status.Sending));   // on its way counts: the close waits for it
         var mention = $"chat-mention-{job.RefId:N}";
         shown = room is null ? shown.Where(d => d.Job.RefId == job.RefId && d.Kind != "close")
             : job.EventType == "message" ? shown.Where(d => d.Job.RefId == job.RefId && d.Kind != "close"
@@ -583,6 +403,8 @@ public sealed partial class PushDispatcher(IPopDbContext db, IWebPushTransport t
             users = users.Where(u => !silenced.ContainsKey(u)).ToList();
         }
         var recipients = users.ToHashSet();
+        // Answered while it rang: nothing left to tell.
+        foreach (var ring in await RingsWithAsync(job, eventType, req.TargetUrl, users, ct)) if (ring.IsSettled) recipients.Remove(ring.UserId);
         var previewOff = emergency ? [] : await NotificationQuiet.HidesContentAsync(db, recipients, isChat, opts, ct);
         var tag = roomId is { } r ? $"chat:{r}" : $"notif:{req.Id:N}";
         var (title, body) = (NotificationPlainText.Of(eventType, job.Title ?? req.Title), NotificationPlainText.Of(eventType, req.Body));
@@ -619,76 +441,6 @@ public sealed partial class PushDispatcher(IPopDbContext db, IWebPushTransport t
 
     internal static Guid? ChatRoomOf(string? url) =>
         url is not null && url.StartsWith("/chat/") && url.Length >= 42 && Guid.TryParse(url.AsSpan(6, 36), out var id) ? id : null;
-
-    // ── Calls ─────────────────────────────────────────────────────────────────
-
-    private static TimeSpan CallRingTimeout => IPop.Infrastructure.Calls.CallService.RingTimeout;
-
-    /// Invited users of a live call and their ring start; empty once the call is over.
-    internal static Dictionary<Guid, DateTime> Invited(CallRoomDto room, DateTime now)
-    {
-        var live = room.Status == CallStatus.Ringing || (CallKind.IsLiveKit(room.Kind) && room.Status == CallStatus.Active);
-        return live
-            ? room.Participants.Where(p => p.Status == CallParticipantStatus.Invited && p.UserId != room.CreatorId && p.JoinedAt is not null)
-                .ToDictionary(p => p.UserId, p => p.JoinedAt!.Value)
-            : [];
-    }
-
-    /// The ring toast, only while this exact ring is still live; closes always go out.
-    private PushPayload? CallPayload(CallRoomDto? room, PushDelivery row, DateTime now)
-    {
-        if (room is null) return null;
-        var tag = $"call:{room.Id}";
-        if (row.Kind == "close") return new PushPayload("close", "", "", null, tag);
-        if (!Invited(room, now).TryGetValue(row.UserId, out var since) || since.Ticks.ToString() != row.Key) return null;
-        var token = dataProtection.CreateProtector(CallActionPurpose).ToTimeLimitedDataProtector()
-            .Protect($"{room.Id:N}|{row.UserId:N}", CallActionLifetime);
-        if (InviteText(room, row.UserId) is { } invite)
-            return new PushPayload("call", invite.Title, invite.Body, "/calls", tag, RequireInteraction: true, CallId: room.Id, ActionToken: token,
-                Sender: room.Participants.FirstOrDefault(p => p.UserId == room.CreatorId)?.Name);
-        var caller = room.Participants.FirstOrDefault(p => p.UserId == room.CreatorId)?.Name ?? "Someone";
-        var isGroup = room.Kind == CallKind.Group;
-        return new PushPayload("call", isGroup ? $"Group call · {room.Title ?? "Group"}" : $"Incoming call · {caller}",
-            isGroup ? $"{caller} started a group call" : "iPop voice call", "/calls", tag,
-            RequireInteraction: true, CallId: room.Id, ActionToken: token, Sender: isGroup ? room.Title ?? caller : caller);
-    }
-
-    private async Task<CallRoomDto?> LoadCallAsync(Guid callId, CancellationToken ct)
-    {
-        var r = await db.CallRooms.AsNoTracking().Include(c => c.Participants).ThenInclude(p => p.User).Include(c => c.ChatRoom)
-            .AsSplitQuery().FirstOrDefaultAsync(c => c.Id == callId, ct);
-        return r is null ? null : new CallRoomDto(r.Id, r.Kind, r.Status, null, r.CreatorId, r.StartedAt, r.EstablishedAt, r.EndedAt, r.Quality,
-            r.Participants.Select(p => new CallParticipantDto(p.UserId, p.User?.Nik ?? "", p.User?.Name ?? "", p.Status,
-                p.IsMuted, p.IsScreenSharing, p.LeftAt, p.JoinedAt, p.InvitedById)).ToList(),
-            ChatRoomId: r.ChatRoomId, Title: r.ChatRoom?.Name);
-    }
-
-    /// Toast text for someone added to a running call ("Add person"); null for the original invitees.
-    internal static (string Title, string Body)? InviteText(CallRoomDto room, Guid userId)
-    {
-        var me = room.Participants.FirstOrDefault(p => p.UserId == userId);
-        if (me?.InvitedById is not { } by) return null;
-        var inviter = room.Participants.FirstOrDefault(p => p.UserId == by)?.Name ?? "Someone";
-        var others = room.Participants
-            .Where(p => p.UserId != userId && p.UserId != by && p.Status == CallParticipantStatus.Accepted)
-            .Select(p => p.Name).Take(3).ToList();
-        var target = room.Kind == CallKind.Group ? $"the {room.Title ?? "group"} call"
-            : others.Count > 0 ? "a call with " + string.Join(", ", others)
-            : "a call";
-        return ($"{inviter} is calling", $"{inviter} invited you to {target}");
-    }
-
-    /// Reads a toast action token back into (callId, userId); null when forged or expired.
-    public static (Guid CallId, Guid UserId)? ReadCallActionToken(IDataProtectionProvider dp, string token)
-    {
-        try
-        {
-            var raw = dp.CreateProtector(CallActionPurpose).ToTimeLimitedDataProtector().Unprotect(token);
-            var parts = raw.Split('|');
-            return parts.Length == 2 && Guid.TryParse(parts[0], out var c) && Guid.TryParse(parts[1], out var u) ? (c, u) : null;
-        }
-        catch (System.Security.Cryptography.CryptographicException) { return null; }
-    }
 
     // ── Helpers ───────────────────────────────────────────────────────────────
 

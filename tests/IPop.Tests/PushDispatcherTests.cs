@@ -351,7 +351,7 @@ public class PushDispatcherTests
     }
 
     [Fact]
-    public async Task TransientFailures_StopAfterMaxAttempts()
+    public async Task TransientFailures_AreRetriedUntilThePushExpires()
     {
         using var t = new TestDb();
         var u = t.AddUser("A"); var s = Subscribe(t, u.Id);
@@ -362,12 +362,12 @@ public class PushDispatcherTests
         var now = DateTime.UtcNow.AddSeconds(1); // just after the enqueue below
         await Enqueue(t, "chat", msg.Id);
 
-        for (var i = 0; i < 20; i++) { await Run(t, tr, now); now = now.AddMinutes(10); }
+        for (var i = 0; i < 60; i++) { await Run(t, tr, now); now = now.AddMinutes(10); }   // 10 hours without internet
+        Assert.Equal(PushDispatcher.Status.Retrying, Assert.Single(Deliveries(t)).Status);
+        Assert.Equal(60, tr.Sent.Count);
 
-        var d = Assert.Single(Deliveries(t));
-        Assert.Equal(PushDispatcher.Status.Failed, d.Status);
-        Assert.Equal("max-attempts", d.Code);
-        Assert.Equal(PushDelivery.MaxAttempts, tr.Sent.Count);
+        for (var i = 0; i < 20; i++) { await Run(t, tr, now); now = now.AddMinutes(10); }
+        Assert.Equal(PushDispatcher.Status.Expired, Assert.Single(Deliveries(t)).Status);   // a chat push lives 12 hours
     }
 
     [Fact]

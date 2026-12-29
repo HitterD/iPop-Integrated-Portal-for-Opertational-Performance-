@@ -411,6 +411,7 @@ if (fcm.IsConfigured)
 else
     builder.Services.AddSingleton<IPop.Infrastructure.Notifications.Push.INativePushTransport, IPop.Infrastructure.Notifications.Push.DisabledNativePushTransport>();
 builder.Services.AddSingleton<IPop.Infrastructure.Notifications.Push.PushQueue>();
+builder.Services.AddSingleton<IPop.Infrastructure.Notifications.Push.PushGate>();
 builder.Services.AddSingleton<IPop.Infrastructure.Notifications.Push.IDesktopToastSink, IPop.Api.Notifications.DesktopToastSink>();
 builder.Services.AddScoped<IPop.Infrastructure.Notifications.Push.PushDispatcher>();
 if (outboundWorkers) builder.Services.AddHostedService<IPop.Infrastructure.Notifications.Push.PushWorker>();

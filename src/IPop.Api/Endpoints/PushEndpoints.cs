@@ -232,6 +232,17 @@ public static class PushEndpoints
             return Results.NoContent();
         }).AllowAnonymous().RequireRateLimiting("push-action");
 
+        // "Decline" on a meeting ring toast. The signed token from the push stands in for the sign-in, like call-action; it can only
+        // decline that one ring. 404 until Calls & Meetings registers IMeetingRingAnswers.
+        g.MapPost("/meeting-ring-action", async (PushCallActionRequest req, IDataProtectionProvider dp, HttpContext http, CancellationToken ct) =>
+        {
+            if (req.Action != "decline") return Results.BadRequest();
+            if (PushDispatcher.ReadMeetingRingToken(dp, req.Token) is not { } t) return Results.Unauthorized();
+            if (http.RequestServices.GetService<IPop.Application.Notifications.IMeetingRingAnswers>() is not { } rings) return Results.NotFound();
+            await rings.DeclineAsync(t.RingId, t.UserId, ct);
+            return Results.NoContent();
+        }).AllowAnonymous().RequireRateLimiting("push-action");
+
         return app;
     }
 

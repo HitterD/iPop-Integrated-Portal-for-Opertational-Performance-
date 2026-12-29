@@ -9,7 +9,7 @@ public class PushJob
     public const int MaxExpandAttempts = 5;
 
     public Guid Id { get; set; }
-    /// "chat" (RefId = message) | "notif" (RefId = NotificationRequest) | "call" (RefId = call) | "digest" (Title = its text) | "test".
+    /// "chat" (RefId = message) | "notif" (RefId = NotificationRequest) | "call" (RefId = call) | "meeting-ring" (RefId = ring) | "digest" (Title = its text) | "test".
     public required string Kind { get; set; }
     public Guid? RefId { get; set; }
     /// Comma-separated recipient ids for "notif"/"test" (already filtered by the producer).
@@ -33,8 +33,6 @@ public class PushJob
 /// again. "accepted" means the push service took it — not that Windows displayed it.
 public class PushDelivery
 {
-    public const int MaxAttempts = 6;
-
     public Guid Id { get; set; }
     public Guid JobId { get; set; }
     public PushJob Job { get; set; } = default!;
@@ -42,9 +40,9 @@ public class PushDelivery
     public Guid SubscriptionId { get; set; }
     /// The authorized recipient; the subscription must still belong to this user at send time.
     public Guid UserId { get; set; }
-    /// Payload kind: "chat" | "notif" | "call" | "close" | "test".
+    /// Payload kind: "chat" | "notif" | "call" | "meeting-ring" | "close" | "test".
     public required string Kind { get; set; }
-    /// Calls: ring start ticks, so a ring/close is queued once per ring (re-invite rings again).
+    /// Meeting rings: the meeting id. Calls: ring start ticks, so a ring/close is queued once per ring (re-invite rings again).
     public string? Key { get; set; }
     /// "fcm" | "mozilla" | "wns" | "apple" | "other" — diagnostics only.
     public string Provider { get; set; } = "other";
