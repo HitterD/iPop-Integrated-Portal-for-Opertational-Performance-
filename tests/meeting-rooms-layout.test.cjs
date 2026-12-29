@@ -50,7 +50,7 @@ test('browser joins muted, camera off, exact capture settings and HTTPS host rew
   const h = harness();
   assert.equal(await h.api.join('wss://other.test', 'token', h.ref, {}), true);
   assert.equal(h.rooms[0].url, 'wss://ipop.test');
-  assert.deepStrictEqual(h.steps, ['mute', 'publish']);
+  assert.deepStrictEqual(h.steps, []);   // no microphone question on join (tests/meeting-mic.test.cjs has the allowed case)
   assert.equal(h.rooms[0].options.videoCaptureDefaults.resolution.width, 1280);
   assert.equal(h.rooms[0].options.videoCaptureDefaults.resolution.height, 720);
   assert.equal(h.rooms[0].options.videoCaptureDefaults.resolution.frameRate, 30);
@@ -137,7 +137,7 @@ test('share rechecks after picker and retracts when another presenter wins', asy
   assert.equal(await h.api.setShare(true, false), 'busy');
   // v2 captures first and checks the room before publishing; discard the unpublished capture.
   assert.deepStrictEqual(enabled, [true]);
-  assert.equal(h.steps.filter(s => s === 'publish').length, 1); // only the muted microphone
+  assert.equal(h.steps.filter(s => s === 'publish').length, 0);
 });
 test('share refuses stale picker and stale takeover results', async () => {
   const h = harness(); await h.api.join('ws://lan', 'token', h.ref, {});

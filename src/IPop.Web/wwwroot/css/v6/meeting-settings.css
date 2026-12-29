@@ -11,11 +11,11 @@
 .mr-meet .mr-ctl.mr-mic.muted .mr-ci { background: #ff3b30; }
 .mr-meet .mr-ctl.mr-mic.muted .mr-ci svg { color: #fff; }
 .mr-meet .mr-ctl.mr-mic.muted { color: #ff8a80 !important; }
-:root { --mx-mic-off: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cline x1='2' x2='22' y1='2' y2='22'/%3E%3Cpath d='M18.89 13.23A7.12 7.12 0 0 0 19 12v-2'/%3E%3Cpath d='M5 10v2a7 7 0 0 0 12 5'/%3E%3Cpath d='M15 9.34V5a3 3 0 0 0-5.68-1.33'/%3E%3Cpath d='M9 9v3a3 3 0 0 0 5.12 2.12'/%3E%3Cline x1='12' x2='12' y1='19' y2='22'/%3E%3C/svg%3E"); }
+:root { --mx-mic-off: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cline x1='2' x2='22' y1='2' y2='22'/%3E%3Cpath d='M18.89 13.23A7.12 7.12 0 0 0 19 12v-2'/%3E%3Cpath d='M5 10v2a7 7 0 0 0 12 5'/%3E%3Cpath d='M15 9.34V5a3 3 0 0 0-5.68-1.33'/%3E%3Cpath d='M9 9v3a3 3 0 0 0 5.12 2.12'/%3E%3Cline x1='12' x2='12' y1='19' y2='22'/%3E%3C/svg%3E"); --mx-mic-off-red: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23ff6961' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cline x1='2' x2='22' y1='2' y2='22'/%3E%3Cpath d='M18.89 13.23A7.12 7.12 0 0 0 19 12v-2'/%3E%3Cpath d='M5 10v2a7 7 0 0 0 12 5'/%3E%3Cpath d='M15 9.34V5a3 3 0 0 0-5.68-1.33'/%3E%3Cpath d='M9 9v3a3 3 0 0 0 5.12 2.12'/%3E%3Cline x1='12' x2='12' y1='19' y2='22'/%3E%3C/svg%3E"); }
 .mr-meet .mr-ctl.mx-nudge .mr-ci { box-shadow: 0 0 0 0 rgba(255, 214, 10, .6); animation: mx-ring 1.4s ease-out infinite; }
 @keyframes mx-ring { 0% { box-shadow: 0 0 0 0 rgba(255, 214, 10, .6); } 80%, 100% { box-shadow: 0 0 0 12px rgba(255, 214, 10, 0); } }
 
-/* ---------- Self-view: mic-off mark, amber ring while you talk muted, Flip (phone only, see below) ---------- */
+/* ---------- Tiles: mic-off mark (everyone). Self-view: amber ring while you talk muted, Flip (phone only, see below) ---------- */
 .mr-tile.mic-off .mr-tile-nm::before {   /* lucide mic-off, as a mask so the tile's text node stays the only child */
   content: ""; width: 13px; height: 13px; flex: none; background: #ff6961;
   -webkit-mask: var(--mx-mic-off) center / contain no-repeat; mask: var(--mx-mic-off) center / contain no-repeat;
@@ -36,6 +36,10 @@
 .mr-meet .mx-muted .mx-un { height: 34px; padding: 0 16px; border-radius: 999px; background: #2e9e5b; color: #fff; font-weight: 650; font-size: 13.5px; display: flex; align-items: center; gap: 6px; }
 .mr-meet .mx-muted .mx-un svg.lucide { width: 16px; height: 16px; }
 .mr-meet .mx-muted .x { width: 32px; height: 32px; border-radius: 50%; display: grid; place-items: center; color: #8e8e93; }
+.mr-meet .mx-alert { white-space: normal; max-width: min(620px, calc(100vw - 40px)); width: max-content; border-radius: 20px; }
+.mr-meet .mx-alert .t { flex: 1; min-width: 0; }
+.mr-meet .mx-alert .mx-un { flex: none; white-space: nowrap; }
+.mx-alert[data-alert="sound"] .ic, .mx-alert[data-alert="asking"] .ic { background: rgba(255, 214, 10, .18); color: #ffd60a; }
 .mx-wave { display: inline-flex; align-items: center; gap: 2px; height: 14px; margin-left: 6px; vertical-align: middle; }
 .mx-wave i { width: 2.5px; border-radius: 2px; background: #ffb340; animation: mx-wave 1s ease-in-out infinite; }
 .mx-wave i:nth-child(1) { height: 5px; } .mx-wave i:nth-child(2) { height: 12px; animation-delay: .15s; } .mx-wave i:nth-child(3) { height: 8px; animation-delay: .3s; }
@@ -105,6 +109,18 @@
   .mr-meet .mx-muted .mx-un { height: 48px; padding: 0 16px; }
   .mr-meet .mx-muted .x { width: 48px; height: 48px; }
   .mx-muted small { white-space: normal; line-height: 1.25; }
+
+  /* the text needs the width: the buttons go under it */
+  .mr-meet .mx-alert { width: auto; max-width: none; flex-wrap: wrap; padding: 12px; gap: 10px 12px; }
+  .mr-meet .mx-alert .t { flex: 1 1 60%; }
+  .mr-meet .mx-alert .mx-un { flex: 1 1 100%; justify-content: center; order: 3; }
+  .mr-meet .mx-alert .x { margin: -8px -8px -8px 0; }
+  /* three or more people: the small tiles have no name, so the mic-off mark sits on the tile */
+  #mr-stage.grid .mr-strip:has(> .mr-tile:nth-child(3)) > .mr-tile.mic-off:not(.local)::before {
+    content: ""; position: absolute; z-index: 4; right: 3px; bottom: 3px; width: 20px; height: 20px; border-radius: 50%;
+    background: var(--mx-mic-off-red) center / 12px 12px no-repeat, rgba(0, 0, 0, .7);
+  }
+  #mr-stage.grid .mr-strip:has(> .mr-tile:nth-child(3)) > .mr-tile.local + .mr-tile.mic-off::before { display: none; }
 
   /* Settings sheet: the Audio sheet, with a Devices | Sound switch */
   .callx-audio-sheet.mx-sheet .ph-sheet-body { padding-bottom: 8px; }

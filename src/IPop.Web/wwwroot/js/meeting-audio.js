@@ -6,6 +6,8 @@
 //   captureOptions(deviceId) / publishOptions()  what the mic track is captured / published with
 //   watchMuted(on, { deviceId, onChange })     "You're muted": a SEPARATE local stream, analysed in this page only
 //   dismiss()                                  the prompt was closed: stay quiet for 60 s
+//   watchSilence(track, onChange) / stopSilence() / dismissSilence()   the open microphone gives no sound at all
+//   micProblem(error) / micPermission()        why a microphone did not open, as a code the overlay has a text for
 // Nothing here sends audio anywhere: the watcher never connects its stream to a destination or a peer connection.
 (function () {
   const STORE = 'ipop.call.audio.v1';
@@ -191,6 +193,82 @@
 
   const watcher = createWatcher();
 
+  // ── The open microphone gives nothing ──────────────────────────────────────
+  // A mic muted on the headset or laptop, or the wrong one, sends exact zeros; the quietest room does not (its noise is above
+  // one 16-bit step). So only zeros count, long enough: 8 s after the mic opens, 45 s once a sound was heard from it.
+  const SILENCE = { first: 8000, later: 45000, floor: 2e-5, pollMs: 500 };
+
+  /// The rule, fed one peak per poll. feed() returns true (tell), false (sound again / nothing to tell).
+  function createSilence(cfg) {
+    const c = { ...SILENCE, ...(cfg || {}) };
+    let since = null, heard = false, off = false;
+    return {
+      feed(peak, now) {
+        if (since === null) since = now;
+        if (peak > c.floor) { heard = true; since = now; return false; }
+        return !off && now - since >= (heard ? c.later : c.first);
+      },
+      hold(now) { since = now; },   // not measured (no user gesture yet): the time does not count
+      dismiss() { off = true; },    // closed by hand: quiet until another microphone is used
+    };
+  }
+
+  let silent = null;   // { timer, ctx, source, analyser, track, rule, shown }
+  function stopSilence() {
+    if (!silent) return;
+    clearInterval(silent.timer);
+    try { silent.ctx?.close(); } catch { /* already closed */ }
+    silent = null;
+  }
+
+  /// trackOf() → the live MediaStreamTrack while the mic is on, else null. Analysed in this page only.
+  function watchSilence(trackOf, onChange) {
+    stopSilence();
+    const AC = typeof window !== 'undefined' && (window.AudioContext || window.webkitAudioContext);
+    if (!AC) return;
+    const s = silent = { ctx: null, source: null, analyser: null, track: null, rule: null, shown: false, timer: 0 };
+    const buf = new Float32Array(2048);
+    const show = on => { if (s.shown !== on) { s.shown = on; onChange(on); } };
+    s.timer = setInterval(() => {
+      const track = trackOf();
+      if (!track) { s.source?.disconnect(); s.source = s.track = s.rule = null; show(false); return; }
+      try {
+        s.ctx ||= new AC();
+        if (s.track !== track) {
+          s.source?.disconnect();
+          s.analyser ||= Object.assign(s.ctx.createAnalyser(), { fftSize: 2048 });
+          s.source = s.ctx.createMediaStreamSource(new MediaStream([track]));
+          s.source.connect(s.analyser);
+          s.track = track; s.rule = createSilence();
+        }
+        if (s.ctx.state !== 'running') { s.ctx.resume().catch(() => {}); s.rule.hold(Date.now()); return; }
+        s.analyser.getFloatTimeDomainData(buf);
+        show(s.rule.feed(buf.reduce((m, v) => Math.max(m, Math.abs(v)), 0), Date.now()));
+      } catch { stopSilence(); }
+    }, SILENCE.pollMs);
+  }
+
+  /// 'granted' | 'prompt' | 'denied'. A browser that cannot tell: granted when it shows the names of the microphones.
+  async function micPermission() {
+    try { return (await navigator.permissions.query({ name: 'microphone' })).state; }
+    catch {
+      try { return (await navigator.mediaDevices.enumerateDevices()).some(d => d.kind === 'audioinput' && d.label) ? 'granted' : 'prompt'; }
+      catch { return 'prompt'; }
+    }
+  }
+
+  /// Why the microphone did not open: insecure | none | busy | dismissed (question closed) | denied (blocked for this site) |
+  /// system (the computer blocks the browser) | error.
+  async function micProblem(e) {
+    const n = (e && e.name) || '';
+    if (typeof navigator === 'undefined' || !navigator.mediaDevices?.getUserMedia) return 'insecure';
+    if (['NotFoundError', 'DevicesNotFoundError', 'OverconstrainedError'].includes(n)) return 'none';
+    if (['NotReadableError', 'TrackStartError', 'AbortError'].includes(n)) return 'busy';
+    if (n !== 'NotAllowedError' && n !== 'SecurityError') return 'error';
+    if (/system/i.test(e.message || '')) return 'system';
+    return (await micPermission()) === 'prompt' ? 'dismissed' : 'denied';
+  }
+
   /// The microphone this track is (or, while muted with a pending change, is about to be) on.
   function deviceIdOf(track) {
     const c = track.constraints && track.constraints.deviceId;
@@ -249,9 +327,9 @@
     watchMuted: (on, opts) => { last = { on: !!on && get().hint, opts }; return held() ? (watcher.pause(), Promise.resolve(false)) : watcher.watch(last.on, opts); },
     setHold: v => { appHold = !!v; reapply(); },
     dismiss: () => watcher.dismiss(), watching: () => watcher.active,
-    applyToRoom, deviceIdOf,
+    applyToRoom, deviceIdOf, watchSilence, stopSilence, dismissSilence: () => silent?.rule?.dismiss(), micProblem, micPermission,
   };
   api.pauseWatch = () => watcher.pause();
-  if (typeof module !== 'undefined') { module.exports = { DEFAULTS, DETECT, BITRATE, normalize, metered, resolveQuality, captureOptions, publishOptions, levelDb, createDetector, createWatcher, applyToRoom, deviceIdOf }; return; }
+  if (typeof module !== 'undefined') { module.exports = { DEFAULTS, DETECT, BITRATE, normalize, metered, resolveQuality, captureOptions, publishOptions, levelDb, createDetector, createWatcher, createSilence, micProblem, applyToRoom, deviceIdOf }; return; }
   window.ipopMeetingAudio = api;
 })();

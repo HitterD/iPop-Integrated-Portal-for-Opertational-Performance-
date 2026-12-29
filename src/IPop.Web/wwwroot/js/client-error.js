@@ -64,5 +64,17 @@
   }
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', watch); else watch();
 
-  window.ipopClientError = { report, last: () => last };
+  // A microphone that failed or sound that was blocked in a call (call-devices.js, meeting-rooms.js, webrtc-audio.js…): the step
+  // and the browser's error name only, once per page each. Never a device name, a person or a meeting.
+  const audioSent = new Set();
+  function audio(step, name) {
+    const message = `${step} ${name || 'Error'}`.replace(/[^\w .-]/g, '').slice(0, 80);
+    if (audioSent.has(message) || audioSent.size >= 10) return;
+    audioSent.add(message);
+    const body = JSON.stringify({ kind: 'audio', path: '/' + (location.pathname.split('/')[1] || ''), message, stack: '',
+      version: (window.ipopVersion && window.ipopVersion.current && window.ipopVersion.current()) || '' });
+    try { fetch('/api/diagnostics/client-error', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body, keepalive: true, credentials: 'omit' }).catch(() => { }); } catch { }
+  }
+
+  window.ipopClientError = { report, audio, last: () => last };
 })();

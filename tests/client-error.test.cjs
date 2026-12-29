@@ -76,5 +76,13 @@ function storage() {
   await p4.showError("boom");
   assert.equal(p4.reloads, 0);
 
+  // A microphone that failed in a call: step + error name, once each, and no meeting code in the path.
+  const p5 = page({ newer: false, session: storage() });
+  p5.ctx.location.pathname = "/calls/j/123456789";
+  p5.ctx.ipopClientError.audio("meeting-mic", "NotAllowedError denied");
+  p5.ctx.ipopClientError.audio("meeting-mic", "NotAllowedError denied");
+  p5.ctx.ipopClientError.audio("mic", undefined);
+  assert.deepEqual(p5.posts.map(x => [x.body.kind, x.body.path, x.body.message]), [["audio", "/calls", "meeting-mic NotAllowedError denied"], ["audio", "/calls", "mic Error"]]);
+
   console.log("client-error.test.cjs: ok");
 })().catch(e => { console.error(e); process.exit(1); });
