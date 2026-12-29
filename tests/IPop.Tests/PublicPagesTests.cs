@@ -86,6 +86,8 @@ public class PublicPagesTests
         Assert.Contains("Calendar settings", html);
         Assert.Contains("Disconnect", html);
         Assert.Contains("administrator@santosjayaabadi.co.id", html);
+        // Company commitments (owner, 29 Dec 2026): worded exactly, do not soften or drop.
+        Assert.Contains("We do not use it for advertising, profiling or marketing, we do not sell it, and we do not use it to train artificial-intelligence or machine-learning models. We do not share it with third parties.", html);
         // The numbered headings and the table of contents stay in step: 1..n, every link has its heading.
         var toc = Regex.Matches(html, "<li><a href=\"#([a-z-]+)\">").Select(m => m.Groups[1].Value).ToList();
         var headings = Regex.Matches(html, "<h2 id=\"([a-z-]+)\">(\\d+)\\. ").ToList();
