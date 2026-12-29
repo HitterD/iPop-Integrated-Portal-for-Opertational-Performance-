@@ -4,8 +4,8 @@
 @* Calendar settings › Connected calendars (settings v2, approved mockup calendar-settings-v2.html §2–§4): one card per account with each
    calendar's Google colour, event count, a Sync switch and a clear status (Synced / Pending / Failed + Try again / Off); a friendly
    warning with "Keep one" when two holiday calendars are on; ONE "Connect calendar" button that offers MDaemon only (it opens the
-   numbered App Password steps). Google is not offered (owner, 29 Dec 2026): an account already connected keeps its card with
-   Reconnect and Disconnect. "New events are Private", Sync now and Disconnect stay per account. *@
+   numbered App Password steps). Google is not offered and cannot be reconnected (owner, 29 Dec 2026): a stopped Google account
+   keeps its card with Disconnect only. "New events are Private", Sync now and Disconnect stay per account. *@
 
 @if (formOpen)
 {
@@ -51,18 +51,24 @@ else
                 @foreach (var a in info.Accounts)
                 {
                     var acc = a;
+                    var stopped = acc.IsGoogleStopped;
                     var dups = ExternalCalendarText.DoubleHolidays(acc, keepBoth);
                     <div class="cs-group acct src-ext-@acc.Provider" @key="acc.Id">
                         <div class="cs-row">
                             <span class="cal-xs lg" aria-hidden="true">@acc.Letter</span>
                             <span class="cs-t"><b>@(acc.Provider == "google" ? "Google Calendar" : "MDaemon")</b><small>@acc.AccountEmail</small></span>
-                            @if (acc.IsInvalid) { <span class="st-bad"><i data-lucide="triangle-alert" aria-hidden="true"></i>Reconnect needed · @InvalidReason(acc)</span> }
+                            @if (stopped) { <span class="st-bad"><i data-lucide="triangle-alert" aria-hidden="true"></i>Sync stopped</span> }
+                            else if (acc.IsInvalid) { <span class="st-bad"><i data-lucide="triangle-alert" aria-hidden="true"></i>Reconnect needed · App Password rejected</span> }
                             else if (acc.FailedCount > 0) { <span class="st-warn acct-head-st">@(acc.FailedCount == 1 ? "1 needs attention" : $"{acc.FailedCount} need attention")</span> }
                             else if (dups.Count > 0) { <span class="st-warn acct-head-st">Check holidays</span> }
                             else if (acc.LastError is not null) { <span class="st-warn acct-head-st" title="@acc.LastError">Sync delayed</span> }
                             else { <span class="st-ok acct-head-st">All synced</span> }
                         </div>
-                        @if (acc.IsInvalid)
+                        @if (stopped)
+                        {
+                            <div class="xwarn"><i data-lucide="triangle-alert" aria-hidden="true"></i><span>Google events are no longer in iPop. Google can't be reconnected: select Disconnect to remove this account.</span></div>
+                        }
+                        else if (acc.IsInvalid)
                         {
                             <div class="xwarn"><i data-lucide="triangle-alert" aria-hidden="true"></i><span>Sync is paused. @acc.ProviderLabel events are removed from iPop until you reconnect.</span></div>
                         }
@@ -99,7 +105,7 @@ else
                                 </div>
                             }
                         }
-                        @foreach (var c in acc.Calendars)
+                        @foreach (var c in stopped ? [] : acc.Calendars)
                         {
                             var cal = c;
                             var on = cal.Selected && !acc.IsInvalid;
@@ -121,11 +127,12 @@ else
                             </div>
                         }
                         <div class="acct-foot">
-                            <span class="cs-t"><small>@(acc.IsInvalid ? "Sync is paused" : ExternalCalendarText.CheckedAgo(acc.LastSyncedAt, DateTime.UtcNow))</small></span>
+                            <span class="cs-t"><small>@(stopped ? "" : acc.IsInvalid ? "Sync is paused" : ExternalCalendarText.CheckedAgo(acc.LastSyncedAt, DateTime.UtcNow))</small></span>
                             <div class="acct-acts">
-                                @if (acc.IsInvalid)
+                                @if (stopped) { }
+                                else if (acc.IsInvalid)
                                 {
-                                    <button type="button" class="cal-btn primary" disabled="@busy" @onclick="() => ReconnectAsync(acc)"><i data-lucide="rotate-cw"></i> Reconnect</button>
+                                    <button type="button" class="cal-btn primary" disabled="@busy" @onclick="() => OpenForm(acc.AccountEmail)"><i data-lucide="rotate-cw"></i> Reconnect</button>
                                 }
                                 else
                                 {

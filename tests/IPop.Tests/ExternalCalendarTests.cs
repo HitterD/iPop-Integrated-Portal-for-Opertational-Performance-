@@ -48,7 +48,6 @@ public partial class ExternalCalendarTests
     private sealed class FakeGoogle : IGoogleCalendarClient
     {
         public bool Revoked { get; set; }
-        public string Account { get; set; } = "me@gmail.com";
         public List<ICalEvent> Events { get; set; } = [];
         public bool IsConfigured => true;
         public string AuthorizeUrl(string state, string codeChallenge) => "https://accounts.google.com/o/oauth2/v2/auth?state=" + state;
@@ -56,7 +55,7 @@ public partial class ExternalCalendarTests
         public Task<string> RefreshAsync(string refreshToken, CancellationToken ct) =>
             Revoked ? throw new ExternalAuthException("Google access was revoked or expired (invalid_grant)") : Task.FromResult("access");
         public Task<IReadOnlyList<GoogleCalendarInfo>> ListCalendarsAsync(string accessToken, CancellationToken ct) =>
-            Task.FromResult<IReadOnlyList<GoogleCalendarInfo>>([new(Account, Account, true), new("family#x", "Family", false)]);
+            Task.FromResult<IReadOnlyList<GoogleCalendarInfo>>([new("me@gmail.com", "me@gmail.com", true), new("family#x", "Family", false)]);
         public Task<IReadOnlyList<ICalEvent>> ListEventsAsync(string accessToken, string calendarId, DateTime f, DateTime t, CancellationToken ct) =>
             Task.FromResult<IReadOnlyList<ICalEvent>>(Events);
         public Task RevokeAsync(string token, CancellationToken ct) => Task.CompletedTask;
@@ -434,9 +433,7 @@ public partial class ExternalCalendarTests
         using var t = new TestDb();
         var me = t.AddUser("100");
         var google = new FakeGoogle();
-        var calendars = await google.ListCalendarsAsync("a", default);
-        Assert.Null(await GoogleCalendarConnectEndpoints.SaveAsync(t.Db, Secrets(), me.Id, "1//refresh", calendars, default));   // no row: reconnect only
-        var acc = await GoogleCalendarConnectEndpoints.SaveAsync(t.Db, Secrets(), me.Id, "1//refresh", calendars, default, allowNew: true);
+        var acc = await GoogleCalendarConnectEndpoints.SaveAsync(t.Db, Secrets(), me.Id, "1//refresh", await google.ListCalendarsAsync("a", default), default);
         Assert.Equal("me@gmail.com", acc!.AccountEmail);
         Assert.Equal("1//refresh", Secrets().Unprotect(acc.ProtectedSecret));
         var cals = ExternalCalendarSync.Calendars(acc);
@@ -519,9 +516,8 @@ public partial class ExternalCalendarTests
             new(id, "mdaemon", Email, [new("a", "Calendar", true, 2), new("b", "Shared", false, 0)], true, false, null, DateTime.UtcNow, null),
             new(Guid.NewGuid(), "google", "me@gmail.com", [new("me", "Personal", true, 0)], true, true, "x", null, DateTime.UtcNow),
         ]);
-        Assert.Equal(["MDaemon · Calendar", "Google · Personal"], rows.Select(r => r.Label));
+        Assert.Equal(["MDaemon · Calendar"], rows.Select(r => r.Label));   // a stopped Google account has no rail row, so no Reconnect
         Assert.Equal($"ext:{id}:Calendar", rows[0].Key);
-        Assert.True(rows[1].Reconnect);
         Assert.Equal("Synced 3m ago", IPop.Web.Models.ExternalCalendarText.SyncedAgo(DateTime.UtcNow.AddMinutes(-3.2), DateTime.UtcNow));
 
         var item = new IPop.Web.Pages.Calendar.FeedItem("event:1", "ext-mdaemon", "mdaemon", "Vendor visit", DateTime.UtcNow, DateTime.UtcNow.AddHours(1), false,

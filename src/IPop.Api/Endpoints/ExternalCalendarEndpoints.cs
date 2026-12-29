@@ -66,7 +66,10 @@ public static class ExternalCalendarEndpoints
             if (Me(http) is not { } me) return Results.Unauthorized();
             var account = await db.ExternalCalendarAccounts.AsNoTracking().FirstOrDefaultAsync(a => a.Id == id && a.UserId == me, ct);
             if (account is null) return Results.NotFound();
-            if (account.IsInvalid) return Results.Json(new { code = "reconnect", message = "Reconnect this account first." }, statusCode: 409);
+            if (account.IsInvalid)
+                return Results.Json(account.Provider == ExternalCalendarProviders.Google
+                    ? new { code = "stopped", message = "Google sync has stopped. Disconnect this account to remove it." }
+                    : new { code = "reconnect", message = "Reconnect this account first." }, statusCode: 409);
             if (!Throttle(cache, $"extcal:sync:{id}", 1, TimeSpan.FromSeconds(60)))
                 return Results.Json(new { code = "rate_limited", message = "Synced a moment ago. Try again in a minute." }, statusCode: 429);
             await sync.SyncAsync(id, ct);

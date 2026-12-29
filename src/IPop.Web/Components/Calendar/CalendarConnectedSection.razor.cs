@@ -13,7 +13,6 @@ public partial class CalendarConnectedSection
     [Inject] private AuthState Auth { get; set; } = default!;
     [Inject] private ToastService Toasts { get; set; } = default!;
     [Inject] private ConfirmService Confirm { get; set; } = default!;
-    [Inject] private NavigationManager Nav { get; set; } = default!;
     [Inject] private IJSRuntime JS { get; set; } = default!;
 
     /// Fired after an account was connected, changed, synced or disconnected.
@@ -22,7 +21,6 @@ public partial class CalendarConnectedSection
     [Parameter] public EventCallback<bool> AttentionChanged { get; set; }
 
     private record Problem(string? Code, string? Message);
-    private record StartDto(string Url);
 
     private ExtAccountsInfo? info;
     private bool loadFailed, busy, formOpen, chooserOpen;
@@ -77,8 +75,6 @@ public partial class CalendarConnectedSection
         b.CloseElement();
     };
 
-    private static string InvalidReason(ExtAccountInfo a) => a.Provider == "google" ? "Token expired" : "App Password rejected";
-
     private void OpenForm(string? email) { formEmail = email; formOpen = true; }
     private void CloseForm() { formOpen = false; formEmail = null; }
 
@@ -88,35 +84,6 @@ public partial class CalendarConnectedSection
         Toasts.Show("MDaemon connected. Your calendar is in iPop now.", ToastKind.Success);
         await LoadAsync();
         await Changed.InvokeAsync();
-    }
-
-    private async Task ReconnectAsync(ExtAccountInfo a)
-    {
-        if (a.Provider == "google") await ConnectGoogleAsync();
-        else OpenForm(a.AccountEmail);
-    }
-
-    private async Task ConnectGoogleAsync()
-    {
-        if (info is { GoogleConfigured: false })
-        {
-            Toasts.Show("Google Calendar is not configured by the administrator yet", ToastKind.Info);
-            return;
-        }
-        busy = true;
-        try
-        {
-            var res = await Auth.SendAsync(HttpMethod.Get, "/api/calendar/connect/google/start");
-            if (res.IsSuccessStatusCode && await res.Content.ReadFromJsonAsync<StartDto>() is { } start
-                && start.Url.StartsWith("https://accounts.google.com/", StringComparison.Ordinal))
-            {
-                Nav.NavigateTo(start.Url, forceLoad: true);
-                return;
-            }
-            Toasts.Show(await MessageAsync(res) ?? "Couldn't start Google sign-in. Try again.", ToastKind.Error);
-        }
-        catch { Toasts.Show("Couldn't reach iPop. Check your connection.", ToastKind.Error); }
-        finally { busy = false; }
     }
 
     private List<string> keepBoth = [];
@@ -162,9 +129,10 @@ public partial class CalendarConnectedSection
 
     private async Task DisconnectAsync(ExtAccountInfo a)
     {
-        var noWayBack = a.Provider == "google" ? " Google Calendar can't be added again after this." : "";
-        if (!await Confirm.AskAsync($"Disconnect {a.ProviderLabel}?",
-            $"{a.AccountEmail} stops syncing and its events are removed from iPop. Nothing changes in {a.ProviderLabel}.{noWayBack}", "Disconnect")) return;
+        var effect = a.Provider == "google"
+            ? "is removed from iPop, with any events it brought in. Nothing changes in Google. Google Calendar can't be added again after this."
+            : $"stops syncing and its events are removed from iPop. Nothing changes in {a.ProviderLabel}.";
+        if (!await Confirm.AskAsync($"Disconnect {a.ProviderLabel}?", $"{a.AccountEmail} {effect}", "Disconnect")) return;
         busy = true;
         try
         {

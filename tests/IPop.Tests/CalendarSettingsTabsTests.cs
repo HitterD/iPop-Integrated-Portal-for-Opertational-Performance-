@@ -137,7 +137,7 @@ public class CalendarSettingsTabsTests
         var cut = Open(ctx);
         cut.WaitForAssertion(() => Assert.Single(cut.FindAll(".cs-tabs .cal-recon-dot")));
 
-        var (ctx2, _) = Context(HealthyOnlyPersonal(invalid: true));
+        var (ctx2, _) = Context(Json([Account(Mdaemon, "mdaemon", "me@santos.co.id", [Cal("/cal/", "Calendar", true, 38, "synced", null)], isInvalid: true)]));
         using var _c2 = ctx2;
         var cut2 = Open(ctx2);
         cut2.WaitForAssertion(() => Assert.Single(cut2.FindAll(".cs-tabs .cal-recon-dot")));
@@ -306,7 +306,7 @@ public class CalendarSettingsTabsTests
     }
 
     [Fact]
-    public void A_connected_google_account_keeps_its_card_with_reconnect_and_disconnect()
+    public void A_stopped_google_account_offers_only_Disconnect_and_never_Reconnect()
     {
         var (ctx, server) = Context(HealthyOnlyPersonal(invalid: true));
         using var _c = ctx;
@@ -314,15 +314,19 @@ public class CalendarSettingsTabsTests
         cut.WaitForElement("[role=tab]");
         Tab(cut, "Connected calendars");
         var card = cut.WaitForElement(".acct.src-ext-google");
-        Assert.Contains("Google Calendar", card.TextContent);
         Assert.Contains("me@gmail.com", card.TextContent);
+        Assert.Contains("Sync stopped", card.TextContent);
+        Assert.DoesNotContain("Reconnect", cut.Markup);
+        Assert.DoesNotContain("until you reconnect", cut.Markup);
+        Assert.Empty(cut.FindAll(".cs-tabs .cal-recon-dot"));
+        Assert.Empty(cut.FindAll(".acct.src-ext-google [role=switch]"));
+        Assert.Equal("Disconnect", Assert.Single(cut.FindAll(".acct.src-ext-google button")).TextContent.Trim());
 
-        cut.FindAll(".acct-acts button").Single(b => b.TextContent.Trim() == "Reconnect").Click();
-        cut.WaitForAssertion(() => Assert.Contains(server.Requests, r => r.Path == "/api/calendar/connect/google/start"));
-
-        cut.FindAll(".acct-acts button").Single(b => b.TextContent.Trim() == "Disconnect").Click();
-        var asked = ctx.Services.GetRequiredService<ConfirmService>();
-        cut.WaitForAssertion(() => Assert.Contains("Google Calendar can't be added again after this.", asked.Current!.Body));
+        cut.Find(".acct.src-ext-google button").Click();
+        var confirm = ctx.Services.GetRequiredService<ConfirmService>();
+        cut.WaitForAssertion(() => Assert.Contains("Google Calendar can't be added again after this.", confirm.Current!.Body));
+        confirm.Resolve(true);
+        cut.WaitForAssertion(() => Assert.Contains(server.Requests, r => r.Method == HttpMethod.Delete && r.Path == $"/api/calendar/external/accounts/{Google}"));
     }
 
     [Fact]
