@@ -29,6 +29,9 @@
 .mr-reconn { animation: mx-late .2s 1.5s both; }
 @keyframes mx-late { from { opacity: 0; visibility: hidden; } to { opacity: 1; visibility: visible; } }
 
+/* ---------- The ring card is on screen: toasts (Rejoin) and banners wait under it, never on its buttons ---------- */
+@media (min-width: 768px) { body:has(.callx-incoming.callx-meeting) .float-stack { margin-top: 100px; } }
+
 /* ---------- "You're muted" ---------- */
 .mx-muted-live { position: absolute; inset: 0; z-index: 9; pointer-events: none; }
 .mr-meet .mx-muted {
