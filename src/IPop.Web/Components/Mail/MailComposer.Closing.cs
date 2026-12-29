@@ -76,6 +76,16 @@ public partial class MailComposer
             => list.Select(g => new RecipientGroupCount(field, g.Kind, g.Id, g.Name, g.Count));
     }
 
+    /// These drafts were deleted for good: what was still waiting to be saved in them goes too.
+    public void ForgetUnsaved(IReadOnlyCollection<Guid> draftIds)
+    {
+        foreach (var it in unsaved.Where(u => u.Slot.Id is { } id && draftIds.Contains(id)).ToList())
+        {
+            unsaved.Remove(it);
+            Toasts.DismissImmediate(it.Toast);
+        }
+    }
+
     /// The draft of a message that was closed with changes and is not saved yet is opened again: the window takes the
     /// changes over, so they are neither replaced by the older draft nor saved as a second one.
     private Func<MailDetail, MailDetail>? TakeBackTyped(Guid draftId)

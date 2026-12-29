@@ -141,6 +141,19 @@ public sealed partial class MailSendOwnershipTests
     }
 
     [Theory, InlineData(false), InlineData(true)]
+    public async Task A_draft_deleted_for_good_takes_its_unsaved_words_along(bool phone)
+    {
+        using var u = ClosedUnsaved(phone);
+        var p = u.Page;
+        p.Do(c => c.ForgetUnsaved([u.Draft]));
+        p.Api.DraftsFail = false;
+        var before = p.Api.Saves.Length;
+        await Task.Delay(4000);
+        Assert.Empty(p.Api.Saves[before..]);
+        Assert.Empty(p.Messages);
+    }
+
+    [Theory, InlineData(false), InlineData(true)]
     public async Task Discard_without_a_connection_still_closes_the_window(bool phone)
     {
         using var p = new Page(phone);

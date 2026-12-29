@@ -1503,6 +1503,7 @@
             if (!await Confirm.AskAsync("Delete forever?", "This message will be permanently deleted from your mailbox. This cannot be undone.", "Delete forever", danger: true)) return;
             var res = await MailSvc.DeleteAsync(id);
             if (res?.Success != true) { Toasts.Show("Could not delete the message.", ToastKind.Error); return; }
+            composerRef?.ForgetUnsaved([id]);
         }
         else
         {
@@ -1669,6 +1670,7 @@
         if (!await Confirm.AskAsync("Delete forever?", "This message will be permanently deleted from your mailbox. This cannot be undone.", "Delete forever", danger: true)) return;
         var res = await MailSvc.DeleteAsync(id);
         if (res?.Success != true) { Toasts.Show("Could not delete the message.", ToastKind.Error); return; }
+        composerRef?.ForgetUnsaved([id]);
         await LeaveRowsAsync([id], MailFolder.Trash);
         counts = await CountsAndLabelsAsync();
         UpdateHeader();
@@ -2018,6 +2020,7 @@
                 "Delete forever", danger: true)) return;
         var ids = selected.ToList();
         if (!await MailSvc.BulkDeleteAsync(ids)) { Toasts.Show("Could not delete the selected messages.", ToastKind.Error); return; }
+        composerRef?.ForgetUnsaved(ids);
         selected.Clear();
         await LeaveRowsAsync(ids, MailFolder.Trash);
         if (selectedMail is { } open && ids.Contains(open)) BackToList();
