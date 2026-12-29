@@ -40,6 +40,7 @@
     <Compile Include="..\..\src\IPop.Notifier\Core\ReconnectDelay.cs" Link="Notifier\ReconnectDelay.cs" />
     <Compile Include="..\..\src\IPop.Notifier\Core\PopupPolicy.cs" Link="Notifier\PopupPolicy.cs" />
     <Compile Include="..\..\src\IPop.Notifier\Core\DigestText.cs" Link="Notifier\DigestText.cs" />
+    <Compile Include="..\..\src\IPop.Notifier\Core\PendingDigest.cs" Link="Notifier\PendingDigest.cs" />
     <Compile Include="..\..\src\IPop.Notifier\Core\TokenUser.cs" Link="Notifier\TokenUser.cs" />
     <Compile Include="..\..\src\IPop.Notifier\Core\QuotedReply.cs" Link="Notifier\QuotedReply.cs" />
     <Compile Include="..\..\src\IPop.Notifier\Remote\RemotePermissions.cs" Link="Notifier\RemotePermissions.cs" />

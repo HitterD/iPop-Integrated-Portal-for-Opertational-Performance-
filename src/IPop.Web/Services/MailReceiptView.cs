@@ -109,11 +109,11 @@ public static class MailReceiptView
     private static bool Has(string? s, string q) => s?.Contains(q, StringComparison.OrdinalIgnoreCase) == true;
 }
 
-/// EPop archive mail is the importer's "Arsip EPop" label (.scratch/epop/import_epop.py). List rows show an
-/// archive icon instead of the label chip; the sidebar label stays.
+/// EPop archive mail is the importer's "Arsip EPop" label (.scratch/epop/import_epop.py). List rows do not mark it;
+/// the sidebar label stays, and the open mail shows it next to the title.
 public static class MailEpop
 {
-    public const string Label = "Arsip EPop";
+    public const string Label = IPop.Application.Mail.MailReceipts.EpopLabel;
 
     public static bool IsImported(IEnumerable<string>? labels) => labels?.Contains(Label, StringComparer.OrdinalIgnoreCase) == true;
 

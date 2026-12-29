@@ -2,14 +2,17 @@ using IPop.Web.Services;
 
 namespace IPop.Web.Components.Mail;
 
-/// A message that was not sent and whose window is closed or holds another email: it goes back to Drafts. While that does
-/// not work either, this list holds the only copy of it. It is tried again until it is saved; the toast only tells.
+/// A message whose window is closed or holds another email and that is not in Drafts yet: it was not sent, or it was closed
+/// with changes. While saving does not work, this list holds the only copy of it. It is tried again until it is saved; the
+/// toast only tells.
 public partial class MailComposer
 {
-    private sealed class Unsaved(Outgoing mail, string? problem)
+    private sealed class Unsaved(Outgoing mail, string? problem, Func<MailDetail, MailDetail>? typed = null)
     {
         public Outgoing Mail { get; } = mail;
         public string? Problem { get; } = problem;
+        /// Closed with changes, no send involved: puts them into its stored draft when that is opened again.
+        public Func<MailDetail, MailDetail>? Typed { get; } = typed;
         /// Where it is saved. Its own draft, until the person opens that draft again: then a new one.
         public DraftSlot Slot { get; set; } = mail.Slot;
         public bool Apart => Slot != Mail.Slot;
@@ -19,15 +22,17 @@ public partial class MailComposer
     private readonly List<Unsaved> unsaved = [];
 
     /// The text must not be lost, nor cover what is open now.
-    private async Task BackToDraftsAsync(Outgoing mail, string? problem)
+    private Task BackToDraftsAsync(Outgoing mail, string? problem) => KeepAsync(new Unsaved(mail, problem));
+
+    private async Task KeepAsync(Unsaved it)
     {
-        var it = new Unsaved(mail, problem);
         unsaved.Add(it);
         for (var attempt = 0; attempt < 3; attempt++)
         {
             if (attempt > 0) await Task.Delay(1000 * attempt);
             if (await TrySaveUnsentAsync(it)) return;
         }
+        if (!unsaved.Contains(it)) return; // its draft was opened during the last try
         SayNotSaved(it);
         _ = KeepSavingAsync(it);
     }
@@ -42,8 +47,8 @@ public partial class MailComposer
     }
 
     private void SayNotSaved(Unsaved it) => it.Toast = Toasts.ShowUndo(
-        $"{it.Mail.Name} wasn't {What(it.Mail)} and isn't in Drafts yet. iPop keeps trying to save it, so don't close iPop.",
-        () => InvokeAsync(async () => { if (!await TrySaveUnsentAsync(it)) SayNotSaved(it); }), "Try again", ms: 10 * 60_000, icon: "triangle-alert");
+        $"{it.Mail.Name} {(it.Typed is null ? $"wasn't {What(it.Mail)} and " : "")}isn't in Drafts yet. iPop keeps trying to save it, so don't close iPop.",
+        () => InvokeAsync(async () => { if (!await TrySaveUnsentAsync(it) && unsaved.Contains(it)) SayNotSaved(it); }), "Try again", ms: 10 * 60_000, icon: "triangle-alert");
 
     /// <summary>False: not saved, still in the list.</summary>
     private async Task<bool> TrySaveUnsentAsync(Unsaved it)
@@ -69,7 +74,16 @@ public partial class MailComposer
         }
         finally { saveGate.Release(); }
 
+        // Else leaving the page would send the same text once more (as a second draft when it was new).
+        if (it.Mail.Session == session) await ClearUnloadStashAsync();
         Toasts.DismissImmediate(it.Toast);
+        if (it.Typed is not null)
+        {
+            if (it.Toast == default) return true; // saved before anyone was told: as quiet as every autosave
+            Toasts.Show($"{it.Mail.Name} is saved in Drafts.", ToastKind.Success);
+            await OnDiscard.InvokeAsync();
+            return true;
+        }
         var place = it.Apart ? "It is in Drafts as a separate copy" : "It is in Drafts";
         Toasts.Show(it.Problem switch
         {

@@ -1,5 +1,5 @@
 // Calendar page — connected calendars (#110, mockup s6–s10): MDaemon/Google rows in the rail's CONNECTED group,
-// the M/G badge on chips, Read-only detail with Private | Normal, and ?settings= after Google sends the user back.
+// the M/G badge on chips, Read-only detail with Private | Normal, and ?settings= links into Calendar settings.
 using IPop.Web.Models;
 using IPop.Web.Services;
 
@@ -32,22 +32,15 @@ public partial class Calendar
         return Visible.Count(i => i.ExtKey == key && i.Start < to && i.End > from);
     }
 
-    /// "M" (MDaemon) / "G" (Google) for imported items, else null.
-    internal static string? ExtLetter(FeedItem i) => i.Source switch { "ext-mdaemon" => "M", "ext-google" => "G", _ => null };
+    /// "O" (Outlook Calendar, i.e. MDaemon) / "G" (Google) for imported items, else null.
+    internal static string? ExtLetter(FeedItem i) => i.Source switch { "ext-mdaemon" => "O", "ext-google" => "G", _ => null };
 
-    /// Back from Google (or a link): open Settings at Connected calendars and say what happened.
+    /// A ?settings= link opens Calendar settings.
     internal void ApplySettingsQuery()
     {
         if (PersonMode || string.IsNullOrEmpty(SettingsQuery) || SettingsQuery == lastSettingsQuery) return;
         lastSettingsQuery = SettingsQuery;
         OpenSettings();
-        switch (SettingsQuery)
-        {
-            case "connected": Toasts.Show("Google Calendar connected. Events show up in a moment.", ToastKind.Success); break;
-            case "google-cancelled": Toasts.Show("Google sign-in was cancelled.", ToastKind.Info); break;
-            case "google-expired": Toasts.Show("That Google sign-in expired. Try Connect Google again.", ToastKind.Warning); break;
-            case "google-error": Toasts.Show("Couldn't connect Google Calendar. Try again.", ToastKind.Error); break;
-        }
     }
 
     /// Mirrored events keep their times and details from the other system; only Private | Normal is the owner's.

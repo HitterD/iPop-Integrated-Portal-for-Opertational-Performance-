@@ -205,12 +205,7 @@ public sealed partial class MeetingRoomState : IAsyncDisposable
         Minimized = false; MeetingTitle = null; ConnectionState = "";
         chat.Clear(); chatIds.Clear(); Unread = 0; ChatOpen = false;
         Booking = null; leavingWarnedFor = null; CameraCount = 0; RoomPassword = null; passwordFor = null; MeetingCode = null;
-    }
-
-    public async Task ToggleMicAsync()
-    {
-        if (Room is null) return;
-        MicOn = await js.InvokeAsync<bool>("ipopRooms.setMic", !MicOn); Raise();
+        MicProblem = null; SoundBlocked = false;
     }
 
     public async Task ToggleCameraAsync()

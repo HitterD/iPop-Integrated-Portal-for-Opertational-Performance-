@@ -367,7 +367,7 @@ public class MailLayoutTests
     }
 
     [Fact]
-    public void Rows_show_two_label_chips_then_more_and_epop_is_an_icon_not_a_chip()
+    public void Rows_show_two_label_chips_then_more_and_do_not_mark_epop()
     {
         using var ctx = Ctx(_ => null);
         var cut = RenderRow(ctx, Row("HC", "SGM", "ICT", MailEpop.Label));
@@ -377,7 +377,7 @@ public class MailLayoutTests
         Assert.Contains("--c:#ff9f0a", chips[0].GetAttribute("style"));
         Assert.Equal("ICT", chips[2].GetAttribute("title"));
         Assert.DoesNotContain(MailEpop.Label, string.Join("|", chips.Select(c => c.TextContent)));
-        Assert.NotNull(cut.Find(".mlr-arc[title=\"Imported from EPop\"]"));
+        Assert.DoesNotContain("EPop", cut.Markup);
         Assert.Equal("3", cut.Find(".mlr-cnt").TextContent.Trim());
     }
 

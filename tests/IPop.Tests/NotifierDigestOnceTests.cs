@@ -45,10 +45,10 @@ public class NotifierDigestOnceTests
         }
     }
 
-    private static void Pc(TestDb t, Guid user, string? version, string? ip = Here, double minutesAgo = 0.5)
+    private static void Pc(TestDb t, Guid user, string? version, string? ip = Here, double minutesAgo = 0.5, string? key = null)
     {
         var at = DateTime.UtcNow.AddMinutes(-minutesAgo);
-        t.Db.NotifierDevices.Add(new NotifierDevice { Id = Guid.NewGuid(), UserId = user, DeviceKey = Guid.NewGuid().ToString("N"), MachineName = "PC", RemoteIp = ip, AppVersion = version, FirstSeenAt = at, LastSeenAt = at });
+        t.Db.NotifierDevices.Add(new NotifierDevice { Id = Guid.NewGuid(), UserId = user, DeviceKey = key ?? Guid.NewGuid().ToString("N"), MachineName = "PC", RemoteIp = ip, AppVersion = version, FirstSeenAt = at, LastSeenAt = at });
         t.Db.SaveChanges();
     }
 
@@ -153,7 +153,7 @@ public class NotifierDigestOnceTests
 
     private static readonly NotificationDigest Morning = new(DateTime.UtcNow, 3, new Dictionary<string, int> { ["mail"] = 3 });
 
-    private static (BunitContext Ctx, NotificationState Tab, FakeTimeProvider Time) Tab(Api api)
+    private static (BunitContext Ctx, NotificationState Tab, FakeTimeProvider Time) Tab(HttpMessageHandler api)
     {
         var ctx = new BunitContext();
         ctx.JSInterop.Mode = JSRuntimeMode.Loose;
@@ -187,6 +187,60 @@ public class NotifierDigestOnceTests
         await tab.OnDigestAsync(Morning);
         Assert.Single(tab.ActiveBanners);
         Assert.Equal(2, api.Calls);
+    }
+
+    [Fact]
+    public async Task Tab_AsksAgain_EvenSecondsLater()
+    {
+        var api = new Api(HttpStatusCode.OK, summary: true);
+        var (ctx, tab, time) = Tab(api);
+        using var _ctx = ctx;
+        await tab.OnDigestAsync(Morning);
+        Assert.Empty(tab.ActiveBanners);
+        api.Summary = false;                       // closed just before the summary, while iPop is in front
+        time.Advance(TimeSpan.FromSeconds(5));
+        await tab.OnDigestAsync(Morning);
+        Assert.Single(tab.ActiveBanners);
+    }
+
+    // ── The app says it is closing ──
+
+    /// A tab on the PC at <see cref="Here"/>, asking the real endpoint as user "A".
+    private sealed class FromHere(HttpClient server) : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage req, CancellationToken ct)
+        {
+            var ask = new HttpRequestMessage(req.Method, req.RequestUri!.PathAndQuery);
+            ask.Headers.Add("X-Test-Nik", "A");
+            ask.Headers.Add("X-Forwarded-For", Here);
+            ask.Headers.UserAgent.ParseAdd("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36");
+            return server.SendAsync(ask, ct);
+        }
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Offline_GivesThePushAndTheBannerBackAtOnce(bool closed)
+    {
+        using var t = new TestDb();
+        var user = t.AddUser("A");
+        Pc(t, user.Id, New, minutesAgo: 0, key: "pc-aaaaaaaa");   // reported a moment ago
+        await using var host = await RemoteAuthHost.StartAsync(t);
+        var (ctx, tab, _) = Tab(new FromHere(host.Client));
+        using var _ctx = ctx;
+        await tab.OnDigestAsync(Morning);
+        Assert.Empty(tab.ActiveBanners);
+
+        if (closed)
+        {
+            var bye = new HttpRequestMessage(HttpMethod.Post, "/api/notifier/devices/offline") { Content = JsonContent.Create(new { deviceKey = "pc-aaaaaaaa" }) };
+            bye.Headers.Add("X-Test-Nik", "A");
+            Assert.Equal(HttpStatusCode.NoContent, (await host.Client.SendAsync(bye)).StatusCode);
+        }
+        await tab.OnDigestAsync(Morning);
+        Assert.Equal(closed ? 1 : 0, tab.ActiveBanners.Count);
+        Assert.Equal(closed ? Everywhere : NotOnThatPc, await Push(t, user));
     }
 
     [Theory]

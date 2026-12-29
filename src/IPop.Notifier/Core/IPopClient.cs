@@ -150,15 +150,33 @@ public sealed class IPopClient
         if (BeforeSessionChanged is not null) await BeforeSessionChanged();
         if (Session is { } old && access is not null)
         {
-            try
-            {
-                using var req = new HttpRequestMessage(HttpMethod.Post, new Uri(new Uri(old.Server), "api/notifier/devices/offline"));
-                req.Headers.Authorization = new("Bearer", access);
-                req.Content = JsonContent.Create(new { deviceKey = old.DeviceKey });
-                using var _ = await http.SendAsync(req);
-            }
+            try { await SendOfflineAsync(old, access, CancellationToken.None); }
             catch { }
         }
+    }
+
+    private async Task SendOfflineAsync(SessionStore.Session s, string token, CancellationToken ct)
+    {
+        using var req = new HttpRequestMessage(HttpMethod.Post, new Uri(new Uri(s.Server), "api/notifier/devices/offline"));
+        req.Headers.Authorization = new("Bearer", token);
+        req.Content = JsonContent.Create(new { deviceKey = s.DeviceKey });
+        using var res = await http.SendAsync(req, ct);
+        Log.Info("device", $"told iPop this PC is offline (HTTP {(int)res.StatusCode})");
+    }
+
+    /// The app is about to exit: from now on the browser on this PC gets the notifications (otherwise the server notices
+    /// after 3 minutes without a report). Blocks for 2 seconds at most, best effort. Never renews the token: a refresh cut
+    /// off by the exit would lose the session.
+    public void TellOffline()
+    {
+        if (Session is not { } s || access is not { } token) return;
+        var max = TimeSpan.FromSeconds(2);
+        try
+        {
+            using var cts = new CancellationTokenSource(max);
+            Task.Run(() => SendOfflineAsync(s, token, cts.Token)).Wait(max + TimeSpan.FromMilliseconds(200));
+        }
+        catch (Exception ex) { Log.Warn("device", "could not tell iPop this PC is offline: " + ex.GetBaseException().GetType().Name); }
     }
 
     /// The new session replaces the old one inside a transition: the network calls before it (login, redeem, the

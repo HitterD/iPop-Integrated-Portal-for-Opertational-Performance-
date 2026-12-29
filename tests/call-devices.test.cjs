@@ -29,7 +29,7 @@ function harness(devices) {
     return p;
   };
   const plug = async list => { mediaDevices.list = list; listeners.forEach(fn => fn()); await sleep(600); };
-  return { api: window.ipopCallDevices, pipe, plug, told, wake };
+  return { api: window.ipopCallDevices, pipe, plug, told, wake, mediaDevices };
 }
 
 const base = [
@@ -167,4 +167,90 @@ test('a manual pick replaces what Undo would restore', async () => {
   assert.equal(await h.api.setInput('usb'), true);        // the user picks another mic by hand
   assert.equal(await h.api.undo(), false);                // Undo must not overwrite it
   assert.equal(h.api.selected().input, 'usb');
+});
+
+// ── follow the default; only a headset takes over (owner decisions 3 and 14, 2026-12-29) ──
+const spk = [dev('audiooutput', 'spk-a', 'Speakers A', 'g2'), dev('audioinput', 'mic-a', 'Mic A', 'g1')];
+const withDefault = (list, input, output) => {
+  const e = (kind, id) => { const d = list.find(x => x.kind === kind && x.deviceId === id); return dev(kind, 'default', 'Default - ' + d.label, d.groupId); };
+  return [e('audioinput', input), e('audiooutput', output), ...list];
+};
+const hdmi = dev('audiooutput', 'hdmi', 'DELL U2720Q (NVIDIA High Definition Audio)', 'g7');
+const dock = [dev('audioinput', 'dock-in', 'Headset Microphone (Realtek USB2.0 Audio)', 'g8'), dev('audiooutput', 'dock-out', 'Headset Earphone (Realtek USB2.0 Audio)', 'g8')];
+
+async function live(list) { const h = harness(list), p = h.pipe(); h.api.attach(p); await sleep(50); return { h, p }; }
+
+test('a monitor or a dock that is plugged in never takes the sound', async () => {
+  const { h, p } = await live(withDefault(spk, 'mic-a', 'spk-a'));
+  await h.plug(withDefault([...spk, hdmi, ...dock], 'mic-a', 'spk-a'));
+  assert.deepEqual(p.calls, []);
+  assert.deepEqual(h.told, []);
+});
+
+test('Windows makes a new monitor the default: the call stays where it was, without a word', async () => {
+  const { h, p } = await live(withDefault(spk, 'mic-a', 'spk-a'));
+  await h.plug(withDefault([...spk, hdmi], 'mic-a', 'spk-a'));
+  await h.plug(withDefault([...spk, hdmi], 'mic-a', 'hdmi'));      // the default moves a moment later
+  assert.deepEqual(plain(p.calls), [['output', 'spk-a']]);          // pinned: "default" would now be the monitor
+  assert.deepEqual(h.told, []);
+});
+
+test('the person changes the Windows default: the call follows, mic and speaker', async () => {
+  const usb = [dev('audioinput', 'cam', 'Microphone (C920)', 'g5'), dev('audiooutput', 'desk', 'Speakers (Desk)', 'g6')];
+  const { h, p } = await live(withDefault([...spk, ...usb], 'mic-a', 'spk-a'));
+  await h.plug(withDefault([...spk, ...usb], 'cam', 'desk'));
+  assert.deepEqual(plain(p.calls), [['output', null], ['input', null]]);   // opened again on the new default
+  assert.deepEqual(plain(h.told), [['OnDeviceSwitched', 'Switched to Microphone (C920)', false]]);
+});
+
+test('a device picked by hand wins over a changed default until the call ends', async () => {
+  const usb = [dev('audioinput', 'cam', 'Microphone (C920)', 'g5'), dev('audiooutput', 'desk', 'Speakers (Desk)', 'g6')];
+  const { h, p } = await live(withDefault([...spk, ...usb], 'mic-a', 'spk-a'));
+  await h.api.setInput('mic-a'); await h.api.setOutput('spk-a');
+  p.calls.length = 0;
+  await h.plug(withDefault([...spk, ...usb], 'cam', 'desk'));
+  assert.deepEqual(p.calls, []);
+});
+
+test('headset plugged in and made the default by Windows: one move, Undo really goes back, pulling it out returns to the laptop', async () => {
+  const hs = [dev('audioinput', 'hs-in', 'Headset (Jabra Evolve2)', 'g9'), dev('audiooutput', 'hs-out', 'Headphones (Jabra Evolve2)', 'g9')];
+  const { h, p } = await live(withDefault(spk, 'mic-a', 'spk-a'));
+  await h.plug(withDefault([...spk, ...hs], 'hs-in', 'hs-out'));
+  assert.deepEqual(plain(p.calls), [['output', 'hs-out'], ['input', 'hs-in']]);
+  assert.equal(h.told.length, 1);
+  assert.equal(await h.api.undo(), true);
+  assert.deepEqual(plain(h.api.selected()), { input: 'mic-a', output: 'spk-a' });   // not "default", which is the headset now
+
+  const two = await live(withDefault([...spk, ...hs], 'hs-in', 'hs-out'));          // joined with the headset on
+  await two.h.plug(withDefault(spk, 'mic-a', 'spk-a'));
+  assert.deepEqual(plain(two.p.calls), [['output', null], ['input', null]]);
+  assert.deepEqual(plain(two.h.told), [['OnDeviceSwitched', 'Switched to Mic A', false]]);
+});
+
+test('headset pulled out while a monitor becomes the default: back to the laptop, not the monitor', async () => {
+  const laptop = [dev('audioinput', 'mic-a', 'Microphone Array (Realtek(R) Audio)', 'g1'), dev('audiooutput', 'spk-a', 'Speakers (Realtek(R) Audio)', 'g1')];
+  const hs = dev('audiooutput', 'hs-out', 'Headphones (Jabra Evolve2)', 'g9');
+  const { h, p } = await live(withDefault([...laptop, hdmi, hs], 'mic-a', 'hs-out'));
+  await h.plug(withDefault([...laptop, hdmi], 'mic-a', 'hdmi'));
+  assert.deepEqual(plain(p.calls), [['output', 'spk-a']]);
+});
+
+test('Firefox has no "default" device: the first one listed is the default, and moving back to it works', async () => {
+  const h = harness(spk), moved = [];
+  const room = { switchActiveDevice: async (kind, id) => { moved.push([kind, id]); return true; } };
+  assert.equal(await h.api.moveRoom(room, 'audioinput', null), true);
+  assert.equal(await h.api.moveRoom(room, 'audiooutput', null), true);
+  assert.deepEqual(moved, [['audioinput', 'mic-a'], ['audiooutput', '']]);
+  const chrome = harness(withDefault(spk, 'mic-a', 'spk-a')); moved.length = 0;
+  await chrome.api.moveRoom(room, 'audioinput', null); await chrome.api.moveRoom(room, 'audiooutput', 'spk-a');
+  assert.deepEqual(moved, [['audioinput', 'default'], ['audiooutput', 'spk-a']]);
+});
+
+test('joined before the microphone was allowed: after refresh() a headset still takes over', async () => {
+  const hidden = [dev('audioinput', '', ''), dev('audiooutput', '', '')];
+  const h = harness(hidden), p = h.pipe(); h.api.attach(p); await sleep(30);
+  h.mediaDevices.list = withDefault(spk, 'mic-a', 'spk-a');
+  await h.api.refresh();
+  await h.plug(withDefault([...spk, dev('audioinput', 'hs', 'USB Headset', 'g9')], 'mic-a', 'spk-a'));
+  assert.deepEqual(plain(p.calls), [['input', 'hs']]);
 });

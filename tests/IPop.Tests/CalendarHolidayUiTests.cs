@@ -152,7 +152,7 @@ public class CalendarHolidayUiTests
         Assert.False(asked);
         cut.Render(p => p.Add(x => x.Show, false).Add(x => x.GoogleCalendarName, "Holidays in Indonesia"));
         Assert.Equal("false", cut.Find("[role=switch]").GetAttribute("aria-checked"));
-        Assert.Equal("Your Google calendar Holidays in Indonesia is also connected. Each holiday shows once.", cut.Find(".cs-hol-dup small").TextContent);
+        Assert.Equal("Your calendar Holidays in Indonesia is also connected. Each holiday shows once.", cut.Find(".cs-hol-dup small").TextContent);
     }
 
     [Fact]

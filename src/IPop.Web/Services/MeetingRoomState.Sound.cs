@@ -13,7 +13,54 @@ public record CameraChoice(string Id, string Label, string Facing, bool On);
 /// and js/meeting-audio.js; this part only asks for it and keeps what the overlay draws.
 public sealed partial class MeetingRoomState
 {
-    private bool mutedTalking;
+    private bool mutedTalking, micToggling;
+
+    /// Why others can't hear me: a code of js/meeting-audio.js micProblem, "asking" (the browser's question is open) or
+    /// "silent" (the microphone is on but gives no sound). Null = nothing to say. The person stays in as a listener.
+    public string? MicProblem { get; private set; }
+
+    /// The browser blocks the others' sound until the person clicks (a link opened in a new tab).
+    public bool SoundBlocked { get; private set; }
+
+    [JSInvokable]
+    public void OnMicProblem(string? code)
+    {
+        if (Room is null || MicProblem == code) return;
+        MicProblem = code;
+        Raise();
+    }
+
+    [JSInvokable]
+    public void OnSoundBlocked(bool blocked)
+    {
+        if (Room is null || SoundBlocked == blocked) return;
+        SoundBlocked = blocked;
+        Raise();
+    }
+
+    public Task ResumeSoundAsync() => Quietly(() => js.InvokeAsync<bool>("ipopRooms.resumeSound").AsTask());
+
+    public async Task DismissMicProblemAsync()
+    {
+        MicProblem = null;
+        Raise();
+        await Quietly(() => js.InvokeVoidAsync("ipopRooms.dismissMicProblem").AsTask());
+    }
+
+    /// Mute / Unmute, and "Try again" after a problem. One at a time: the browser's question can stay open for a while.
+    public async Task ToggleMicAsync()
+    {
+        if (Room is not { } room || micToggling) return;
+        micToggling = true;
+        try
+        {
+            if (!MicOn && MicProblem != "asking") MicProblem = null;
+            var on = await js.InvokeAsync<bool>("ipopRooms.setMic", !MicOn);
+            if (ReferenceEquals(Room, room)) MicOn = on;
+            Raise();
+        }
+        finally { micToggling = false; }
+    }
 
     /// The local check heard a voice while the mic is muted. Cleared by unmuting, so it can never stay up on an open mic.
     public bool MutedPrompt => Room is not null && mutedTalking && !MicOn;

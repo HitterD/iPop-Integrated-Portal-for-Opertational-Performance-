@@ -382,7 +382,7 @@ public partial class ExternalCalendarTests
 
         var detail = await CalendarEndpoints.LoadDetailAsync(t.Db, row.Id, me.Id, default);
         Assert.False(detail!.CanEdit);
-        Assert.Equal("MDaemon · Calendar", detail.External!.Label);
+        Assert.Equal("Outlook Calendar · Calendar", detail.External!.Label);
         Assert.True(detail.External.CanSetPrivacy);
 
         Assert.Equal(CalendarEndpoints.SaveResult.Forbidden, await CalendarEndpoints.SetExternalVisibilityAsync(t.Db, row.Id, colleague.Id, "busy", default));
@@ -402,7 +402,7 @@ public partial class ExternalCalendarTests
         var item = Assert.Single(feed, i => i.EventId == row.Id);
         Assert.Equal("ext-mdaemon", item.Source);
         Assert.False(item.CanEdit);
-        Assert.Equal("MDaemon · Calendar · Read-only", item.Subtitle);
+        Assert.Equal("Outlook Calendar · Calendar · Read-only", item.Subtitle);
         Assert.Equal($"ext:{a.Id}:Calendar", item.ExtKey);
     }
 
@@ -516,15 +516,14 @@ public partial class ExternalCalendarTests
             new(id, "mdaemon", Email, [new("a", "Calendar", true, 2), new("b", "Shared", false, 0)], true, false, null, DateTime.UtcNow, null),
             new(Guid.NewGuid(), "google", "me@gmail.com", [new("me", "Personal", true, 0)], true, true, "x", null, DateTime.UtcNow),
         ]);
-        Assert.Equal(["MDaemon · Calendar", "Google · Personal"], rows.Select(r => r.Label));
+        Assert.Equal(["Outlook Calendar · Calendar"], rows.Select(r => r.Label));   // a stopped Google account has no rail row, so no Reconnect
         Assert.Equal($"ext:{id}:Calendar", rows[0].Key);
-        Assert.True(rows[1].Reconnect);
         Assert.Equal("Synced 3m ago", IPop.Web.Models.ExternalCalendarText.SyncedAgo(DateTime.UtcNow.AddMinutes(-3.2), DateTime.UtcNow));
 
         var item = new IPop.Web.Pages.Calendar.FeedItem("event:1", "ext-mdaemon", "mdaemon", "Vendor visit", DateTime.UtcNow, DateTime.UtcNow.AddHours(1), false,
-            null, "MDaemon · Calendar · Read-only", Guid.NewGuid(), null, null, false, "Lobby", null, "private", ExtKey: $"ext:{id}:Calendar");
-        Assert.Equal("MDaemon · Calendar · Read-only · Lobby", IPop.Web.Components.Calendar.CalendarLayout.AgendaSub(item));
-        Assert.Equal("M", IPop.Web.Pages.Calendar.ExtLetter(item));
+            null, "Outlook Calendar · Calendar · Read-only", Guid.NewGuid(), null, null, false, "Lobby", null, "private", ExtKey: $"ext:{id}:Calendar");
+        Assert.Equal("Outlook Calendar · Calendar · Read-only · Lobby", IPop.Web.Components.Calendar.CalendarLayout.AgendaSub(item));
+        Assert.Equal("O", IPop.Web.Pages.Calendar.ExtLetter(item));
     }
     // ── Review fixes: bad events, races, input hygiene ──
 

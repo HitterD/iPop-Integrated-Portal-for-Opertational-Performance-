@@ -12,17 +12,21 @@
 //   setRoute(idOrType) → bool                              native Android app only
 //   undo() → bool                                          put back what the last automatic switch replaced
 //   setNotifier(ref)                                       CallState.OnDeviceSwitched(message, canUndo) / OnDevicesChanged()
-// A choice made by hand in the picker is remembered on this browser (localStorage) and applied again when the next
-// call starts, if that device is still there. Automatic switches (a headset plugged in) are never remembered.
+// Every call starts on the computer's default microphone and speaker (owner decision 2026-12-29) and follows that default
+// while it runs. A choice made by hand lasts for that call only. A call moves by itself to a headset that is plugged in and
+// when the default is changed; a monitor or dock never takes the sound. Only the Android app's route is remembered.
 (function () {
-    const STORE = 'ipop.call.audio.v1';          // { input, output, route }: what this browser last picked by hand
+    const STORE = 'ipop.call.audio.v1';          // { route }: the Android app's route picked last (meeting-audio.js keeps .sound here)
     const sel = { input: null, output: null };   // null = system default; the only copy of the choice
     const touched = { input: false, output: false, route: false };   // picked by hand in this call: restore() leaves it alone
     let routeSet = false;    // this call moved the native route: hand it back when the call ends
     let lastRoutes = null;   // native route list seen last, to spot a newly plugged device
     const pipes = new Set();
     let notifier = null;
-    let known = null;        // { input: Map, output: Map } of the real devices seen last
+    let known = null;        // the devices seen last, see scan()
+    const arrived = new Map();   // device id → when it was plugged in: Windows often makes a new device the default a moment later
+    const JUST_NOW = 6000;
+    let previewing = false;  // the prep screen shows the pickers: no call yet, but the choice belongs to the meeting about to start
     let lastSwitch = null;   // the selection an automatic switch replaced, for Undo
     let timer = 0;
     let epoch = 0;           // bumped when the last call path leaves: work started in an earlier call must not touch the next
@@ -48,6 +52,16 @@
             localStorage.setItem(STORE, JSON.stringify(v));
         } catch { /* private mode / storage full: the choice just is not remembered */ }
     }
+
+    // Older versions remembered the microphone and speaker here: a stale one kept someone silent (2026-12-29).
+    if ('input' in stored() || 'output' in stored()) save({ input: null, output: null });
+
+    // A headset may take a running call; a monitor, dock or webcam may not. Only the name tells them apart.
+    const SCREEN = /\b(hdmi|display ?port|monitor|nvidia|displaylink|display audio|thunderbolt|dock(ing)?|tv)\b|intel\(r\) display|amd high definition|realtek usb|usb ?2\.0 audio/i;
+    const HEADSET = /head(set|phone)|ear(phone|bud|piece)|airpods|\bbuds|hands-?free|jabra|plantronics|\bpoly\b|bluetooth|\bbt\b|\bw[hf]-\d/i;
+    const BUILT_IN = /built-?in|internal|\barray\b|realtek|conexant|synaptics|cirrus|smart sound|high definition audio/i;
+    const isHeadset = (d, all) => !SCREEN.test(d.label || '') && (HEADSET.test(d.label || '')
+        || (!!d.groupId && all.some(o => o.groupId === d.groupId && HEADSET.test(o.label || '') && !SCREEN.test(o.label || ''))));
 
     async function enumerate() {
         const md = media();
@@ -121,18 +135,16 @@
         return true;
     }
 
-    /// The picker: same as apply*, and the choice is remembered on this browser for the next call.
+    /// The picker: same as apply*, and the choice wins over the default until this call ends.
     async function setInput(id) {
         touched.input = true;
         const ok = await applyInput(id);
-        if (ok) save({ input: sel.input });
         return ok;
     }
 
     async function setOutput(id) {
         touched.output = true;
         const ok = await applyOutput(id);
-        if (ok) save({ output: sel.output });
         return ok;
     }
 
@@ -149,7 +161,7 @@
         return true;
     }
 
-    /// Back to the system default: a new call starts on the system devices, then restore() applies the remembered ones.
+    /// Back to the system default, where every new call starts.
     function reset() {
         sel.input = null;
         sel.output = null;
@@ -157,17 +169,17 @@
         touched.input = touched.output = touched.route = false;
     }
 
-    /// A call began: use what this browser picked last time, if it is still plugged in. Never over a choice made
-    /// since, and never over a headset the phone already moved to by itself.
-    async function restore() {
-        if (!pipes.size) return;
-        const ep = epoch, want = stored();
-        const alive = () => pipes.size > 0 && ep === epoch;
-        if (want.input && sel.input === null && !touched.input && known && known.input.has(want.input)) await applyInput(want.input);
-        if (alive() && want.output && sel.output === null && !touched.output && outputSupported() && known && known.output.has(want.output)) await applyOutput(want.output);
-        const r = route();
-        // after the app's own call-start routing; r.restore never overrides a headset the phone already moved to
-        if (r && want.route) setTimeout(() => { if (alive() && !touched.route && r.restore(want.route)) routeSet = true; }, 800);
+    /// A call began in the Android app: the route picked last time, never over a headset the phone already moved to.
+    function restore() {
+        const ep = epoch, want = stored(), r = route();
+        // after the app's own call-start routing; r.restore never overrides a headset
+        if (r && want.route) setTimeout(() => { if (pipes.size && ep === epoch && !touched.route && r.restore(want.route)) routeSet = true; }, 800);
+    }
+
+    /// The prep screen opens (true) / closes (false): the pickers follow plugged devices, and a choice nobody joined with is dropped.
+    function preview(on) {
+        previewing = !!on;
+        if (!on && !pipes.size) reset();
     }
 
     // ── Pipes (a call's media is live) ───────────────────────────────────────
@@ -189,7 +201,7 @@
         epoch++;
         known = null;
         if (window.ipopWakeLock) window.ipopWakeLock.set(false);
-        if (keep) return;
+        if (keep || previewing) return;   // previewing: the choice was made for the meeting about to start
         reset();
         if (routeSet && route()) route().reset();   // the app also does this at callEnded; a Meeting Room has no such call
         routeSet = false;
@@ -197,46 +209,78 @@
 
     // ── Headset plugged in / pulled out mid-call ─────────────────────────────
 
-    function realDevices(all) {
-        const pick = kind => new Map(all.filter(d => d.kind === kind && !virtual(d.deviceId)).map(d => [d.deviceId, d]));
-        return { input: pick('audioinput'), output: pick('audiooutput') };
+    /// The real devices by side, and which one the system default is: Chrome lists it as "default" (same group and name as the
+    /// real one), other browsers list it first.
+    function scan(all) {
+        const out = { all, input: new Map(), output: new Map(), def: {} };
+        for (const [side, kind] of [['input', 'audioinput'], ['output', 'audiooutput']]) {
+            const items = all.filter(d => d.kind === kind), real = items.filter(d => !virtual(d.deviceId));
+            real.forEach(d => out[side].set(d.deviceId, d));
+            const entry = items.find(d => d.deviceId === 'default');
+            const twin = entry ? real.find(d => d.label === plain(entry.label) && (!d.groupId || !entry.groupId || d.groupId === entry.groupId))
+                || real.find(d => d.groupId && d.groupId === entry.groupId) : real[0];
+            out.def[side] = twin ? twin.deviceId : null;
+        }
+        return out;
     }
 
+    /// What is there now is the starting point for the next change. Called again once the microphone is allowed: before that
+    /// the browser hides the devices.
     async function remember() {
-        try { known = realDevices(await enumerate()); } catch { known = null; }
+        try { known = scan(await enumerate()); } catch { known = null; }
     }
 
     function tell(message, canUndo) {
         if (notifier) notifier.invokeMethodAsync('OnDeviceSwitched', message, canUndo).catch(() => { });
     }
 
-    /// A new device appeared: move to it (microphone, and speaker where the browser can). One the call
-    /// was using disappeared: fall back to the default. The call itself is never interrupted.
+    /// Where one side of the call goes after a change: { id } (null = the default), { id, again } to open the default anew,
+    /// or null to stay.
+    function decide(side, before, now, dead) {
+        const cur = sel[side], added = [...now[side].keys()].filter(id => !before[side].has(id));
+        added.forEach(id => arrived.set(id, Date.now()));
+        const headset = added.filter(id => route() || isHeadset(now[side].get(id), now.all)).pop();
+        if (headset) return { id: headset };
+
+        const def = now.def[side], was = before.def[side], gone = !!cur && !now[side].has(cur);
+        const home = () => {   // back on the default, unless that is a monitor and the computer has its own
+            const own = def && SCREEN.test(now[side].get(def).label || '')
+                ? [...now[side].values()].find(d => BUILT_IN.test(d.label || '') && !SCREEN.test(d.label || '')) : null;
+            return own ? own.deviceId : null;
+        };
+        if (gone || dead) { touched[side] = false; return { id: home(), again: true }; }
+        if (!def || !was || def === was || touched[side]) return null;
+        if (def === cur) return null;                       // the default came to where the call already is
+        if (cur === null && !now[side].has(was)) return { id: home(), again: true };
+        const intruder = Date.now() - (arrived.get(def) || 0) < JUST_NOW && !isHeadset(now[side].get(def), now.all);
+        if (intruder) return cur === null ? { id: was, quiet: true } : null;   // a monitor made itself the default: stay
+        return { id: null, again: true };                   // the person changed the default: follow it
+    }
+
+    /// Devices changed during a call. The call itself is never interrupted.
     async function swap() {
         if (!pipes.size) return;
         const ep = epoch;
         const live = () => pipes.size > 0 && ep === epoch;   // the call can end during any await below
         const all = await enumerate();
         if (!live()) return;
-        const now = realDevices(all);
+        const now = scan(all);
         const before = known;
         known = now;
         if (!before || before.input.size + before.output.size === 0) return;   // nothing to compare with yet
 
-        const fresh = kind => [...now[kind].keys()].filter(id => !before[kind].has(id));
         const dead = [...pipes].some(p => p.inputDead && p.inputDead());
         const canOut = outputSupported() && [...pipes].some(p => p.output);
-        const addedIn = fresh('input'), addedOut = fresh('output');
-        let nextIn, nextOut, fellBack = false;
-        if (addedIn.length) nextIn = addedIn[addedIn.length - 1];
-        if (addedOut.length && canOut) nextOut = addedOut[addedOut.length - 1];
-        if (nextIn === undefined && (dead || (sel.input && !now.input.has(sel.input)))) { nextIn = null; fellBack = true; }
-        if (nextOut === undefined && sel.output && !now.output.has(sel.output)) { nextOut = null; fellBack = true; }
-        if (nextIn === sel.input && !dead) nextIn = undefined;
-        if (nextOut === sel.output) nextOut = undefined;
+        const toIn = decide('input', before, now, dead), toOut = canOut ? decide('output', before, now, false) : null;
+        const move = (to, cur) => (to && (to.again || to.id !== cur) ? to.id : undefined);
+        const nextIn = move(toIn, sel.input), nextOut = move(toOut, sel.output);
+        const fellBack = !!((toIn && toIn.again) || (toOut && toOut.again));
+        const quiet = [toIn, toOut].every(t => !t || t.quiet);
         if (nextIn === undefined && nextOut === undefined) return;
 
-        const prev = { input: sel.input, output: sel.output };
+        // Undo goes to the device itself: by then Windows may have made the headset the default.
+        const undoTo = side => sel[side] || (before.def[side] !== now.def[side] && now[side].has(before.def[side]) ? before.def[side] : null);
+        const prev = { input: undoTo('input'), output: undoTo('output') };
         const kindOf = { input: 'audioinput', output: 'audiooutput' };
         const named = (side, id, fallback) => {
             const d = id ? now[side].get(id) : all.find(x => x.kind === kindOf[side] && x.deviceId === 'default');
@@ -246,7 +290,7 @@
         if (nextOut !== undefined && await applyOutput(nextOut)) label = named('output', nextOut, 'the default speaker');
         if (!live()) return;
         if (nextIn !== undefined && await applyInput(nextIn)) label = named('input', nextIn, 'the default microphone');
-        if (!label || !live()) return;
+        if (!label || !live() || quiet) return;
         if (route()) {   // the native app tells about the route itself (onRoutes): one toast, one Undo for both
             lastSwitch = fellBack ? lastSwitch : { ...(lastSwitch || {}), ...prev };
             return;
@@ -286,10 +330,36 @@
     }
 
     const md = media();
-    if (md && md.addEventListener) md.addEventListener('devicechange', () => { if (pipes.size) scheduleSwap(); });
+    if (md && md.addEventListener) md.addEventListener('devicechange', () => {
+        if (pipes.size) scheduleSwap();
+        else if (previewing) void previewChanged();
+    });
+
+    /// Prep screen: a picked device that was pulled out is no longer the choice; the pickers read the list again.
+    async function previewChanged() {
+        const now = scan(await enumerate().catch(() => []));
+        for (const side of ['input', 'output']) if (sel[side] && !now[side].has(sel[side])) { sel[side] = null; touched[side] = false; }
+        if (notifier) notifier.invokeMethodAsync('OnDevicesChanged').catch(() => { });
+    }
+
+    /// The id a LiveKit room needs for the system default: Chrome has a "default" device, Firefox and Safari list the default
+    /// first ('' where the browser shows no devices yet, and always for a speaker there).
+    async function defaultId(kind) {
+        const items = (await enumerate()).filter(d => d.kind === kind);
+        if (items.some(d => d.deviceId === 'default')) return 'default';
+        return kind === 'audioinput' && items[0] ? items[0].deviceId : '';
+    }
+
+    /// Group calls and Meeting Rooms: move a LiveKit room to a device (null = the default). False = it could not be used.
+    async function moveRoom(room, kind, id) {
+        const target = id || await defaultId(kind);
+        if (!target && kind === 'audioinput') return true;   // no microphone allowed yet: nothing is open
+        return (await room.switchActiveDevice(kind, target)) !== false;
+    }
 
     window.ipopCallDevices = {
-        describe, setInput, setOutput, setRoute, undo, reset, attach, detach,
+        describe, setInput, setOutput, setRoute, undo, reset, attach, detach, preview, moveRoom,
+        refresh: () => { chain = chain.then(remember).catch(() => { }); return chain; },
         selected: () => ({ input: sel.input, output: sel.output }),
         setNotifier: ref => { notifier = ref; },
         outputSupported,

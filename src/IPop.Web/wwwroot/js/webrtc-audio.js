@@ -90,6 +90,7 @@
     }
 
     function micErrorMessage(err) {
+        window.ipopClientError?.audio?.('mic', err && err.name);
         switch (err && err.name) {
             case 'NotAllowedError':
             case 'SecurityError':
@@ -286,8 +287,8 @@
             const label = testStream.getAudioTracks()[0]?.label || '';
             return { ok: true, label };
         } catch (e) {
-            const err = micErrorMessage(e);
-            return { ok: false, code: err.code, message: err.message };
+            const err = micErrorMessage(e), why = await window.ipopMeetingAudio?.micProblem(e);   // why: MeetingAudioAlert.Text
+            return { ok: false, code: err.code, message: err.message, why };
         }
     }
 
@@ -365,12 +366,13 @@
         const playPromise = remoteAudioEl.play();
         if (playPromise !== undefined) {
             playPromise.catch(() => {
+                window.ipopClientError?.audio?.('call-play', 'NotAllowedError');
                 reportError('The browser blocked the other person\'s audio. Click anywhere on the page to turn on audio.');
                 if (autoplayRetryArmed) return;   // one pending retry, however often play() is refused
                 autoplayRetryArmed = true;
                 document.addEventListener('click', () => {
                     autoplayRetryArmed = false;
-                    if (remoteAudioEl && remoteAudioEl.srcObject) remoteAudioEl.play().catch(() => { });
+                    if (remoteAudioEl && remoteAudioEl.srcObject) remoteAudioEl.play().then(() => notify('OnWebRtcError', '')).catch(() => { });
                 }, { once: true });
             });
         }

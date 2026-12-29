@@ -9,7 +9,7 @@ public partial class Mail
     /// The plain first page of a folder (no search or filters) is what a return visit shows
     /// while it refreshes. Memory only: summaries carry body snippets.
     private string? ListCacheKey(int p) =>
-        p == 1 && string.IsNullOrWhiteSpace(search) && tabFilter is not ("unread" or "starred") && labelFilter is null
+        p == 1 && string.IsNullOrWhiteSpace(search) && tabFilter is not ("unread" or "starred") && !starOnly && labelFilter is null
         && tagFilter is null && advDateFrom is null && advDateTo is null && !advHasAttachment ? $"mail.{activeFolder}" : null;
 
     /// Bumped by every list reset (folder, tab, label, search, filters). A response that started
@@ -21,19 +21,17 @@ public partial class Mail
     /// action replaced a list grown by "Load more" with only its last page.
     private async Task RefreshLoadedAsync()
     {
-        if (page <= 1) { await LoadPage(1); return; }
+        if (page <= 1) { await LoadPage(1, refresh: true); return; }
         var gen = _listGen;
         try
         {
             var q = string.IsNullOrWhiteSpace(search) ? null : search;
-            bool? unreadOnly = tabFilter == "unread" ? true : null;
-            bool? starredOnly = tabFilter == "starred" ? true : null;
             var fresh = new List<MailSummary>();
             var total = 0;
             string? cursor = null;
             for (var p = 1; p <= page; p++)
             {
-                var res = await MailSvc.GetFolderAsync(activeFolder, p, pageSize, q, starredOnly, unreadOnly, labelFilter, advDateFrom, advDateTo, advHasAttachment ? true : null, tag: tagFilter);
+                var res = await MailSvc.GetFolderAsync(activeFolder, p, pageSize, q, StarredParam, UnreadParam, labelFilter, advDateFrom, advDateTo, advHasAttachment ? true : null, tag: tagFilter);
                 if (res is null || gen != _listGen) return;
                 total = res.TotalCount;
                 cursor = res.NextCursor;
@@ -41,7 +39,7 @@ public partial class Mail
                 fresh.AddRange((res.Items ?? []).Where(i => seen.Add(i.Id)));
                 if (fresh.Count >= total) break;
             }
-            Items = fresh;
+            Items = WithOpened(fresh, ref total);
             pageTotal = total;
             nextCursor = cursor;
             selected.IntersectWith(Items.Select(i => i.Id));
@@ -53,7 +51,8 @@ public partial class Mail
         await JS.InvokeVoidAsync("ipop.icons");
     }
 
-    private async Task LoadPage(int p, bool append = false)
+    /// refresh = the same list again (not another folder, tab or filter): the mail that is open may stay on it.
+    private async Task LoadPage(int p, bool append = false, bool refresh = false)
     {
         var gen = append ? _listGen : ++_listGen;
         if (!append) loading = true;
@@ -69,10 +68,8 @@ public partial class Mail
             var folderAtStart = activeFolder;
             var searchAtStart = search;
             var q = string.IsNullOrWhiteSpace(search) ? null : search;
-            bool? unreadOnly = tabFilter == "unread" ? true : null;
-            bool? starredOnly = tabFilter == "starred" ? true : null;
 
-            var res = await MailSvc.GetFolderAsync(activeFolder, p, pageSize, q, starredOnly, unreadOnly, labelFilter, advDateFrom, advDateTo, advHasAttachment ? true : null,
+            var res = await MailSvc.GetFolderAsync(activeFolder, p, pageSize, q, StarredParam, UnreadParam, labelFilter, advDateFrom, advDateTo, advHasAttachment ? true : null,
                 after: append ? nextCursor : null, tag: tagFilter);
             if (gen != _listGen || folderAtStart != activeFolder || searchAtStart != search) return;
             // Unreachable API: keep what is on screen (the shell shows the "couldn't load" bar).
@@ -97,7 +94,9 @@ public partial class Mail
             }
             else
             {
-                Items = fetched;
+                var total = pageTotal;
+                Items = refresh ? WithOpened(fetched, ref total) : fetched;
+                pageTotal = total;
                 // Ids no longer listed must not ride along into the next bulk action.
                 selected.IntersectWith(Items.Select(i => i.Id));
             }

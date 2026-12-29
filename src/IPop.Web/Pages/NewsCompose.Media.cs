@@ -135,6 +135,7 @@ public partial class NewsCompose
             content.Add(bc, "file", fileName);
 
             var res = await Auth.SendMultipartAsync($"/api/news/composer/drafts/{id}/media?kind={kind}", content);
+            if (disposed) return null;   // no message about this post on the next one
             if (!res.IsSuccessStatusCode)
             {
                 Toasts.Show(MediaError(res.StatusCode, fileName), ToastKind.Error);
