@@ -9,6 +9,7 @@
 @using IPop.Application.MeetingRooms
 @using IPop.Web.Components.Calls
 @inject MeetingRoomState Rooms
+@inject CallState CallSvc
 @inject IJSRuntime JS
 @inject NavigationManager Nav
 @inject ToastService Toasts
@@ -97,6 +98,7 @@
         if (MeetingId is { } meeting)
         {
             if (loadedFor == meeting.ToString()) return;
+            if (CallSvc.MeetingRing?.MeetingId == meeting) await CallSvc.AnswerMeetingRingAsync(true);   // came by the notification while it rings
             loadedFor = meeting.ToString(); link = null; problem = null; loading = true;
             await LoadAsync();
             timer?.Dispose();

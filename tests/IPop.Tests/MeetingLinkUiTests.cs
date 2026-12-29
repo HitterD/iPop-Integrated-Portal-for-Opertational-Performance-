@@ -35,6 +35,8 @@ public class MeetingLinkUiTests
             lock (Calls) Calls.Add((r.Method.Method, path, body));
             if (path == "/api/meeting-rooms/links/open") return Next(Opens);
             if (path == "/api/meeting-rooms/links/join") return Next(Joins);
+            if (path == $"/api/meeting-rooms/meetings/{MeetingId}/open") return Next(Opens);
+            if (path == $"/api/meeting-rooms/meetings/{MeetingId}/join") return Next(Joins);
             if (path.EndsWith("/lock")) return Raw(HttpStatusCode.OK, """{"locked":true}""");
             return new HttpResponseMessage(HttpStatusCode.NotFound);
         }
@@ -93,6 +95,37 @@ public class MeetingLinkUiTests
         Assert.Equal("POST", open.Method);
         Assert.Contains(Pc, open.Body);
         Assert.All(api.Calls, c => Assert.DoesNotContain(Pc, c.Path));
+    }
+
+    [Fact]
+    public void An_invited_person_gets_the_same_page_by_the_meeting_itself_with_no_passcode_asked_or_sent()
+    {
+        var api = new Api();
+        api.Opens.Enqueue((HttpStatusCode.OK, Link(MeetingLinkState.Ready)));
+        api.Joins.Enqueue((HttpStatusCode.ServiceUnavailable, """{"code":"media_unavailable"}"""));
+        using var ctx = Ctx(api, storedPasscode: null);
+        var cut = ctx.Render<MeetingLink>(p => p.Add(c => c.MeetingId, MeetingId));
+        cut.WaitForAssertion(() => Assert.Contains("Join meeting", cut.Markup));
+        cut.Find(".ml-btn.primary.big").Click();
+        cut.WaitForAssertion(() => Assert.Contains("not reachable right now", cut.Find(".ml-err").TextContent));
+        Assert.Equal([$"/api/meeting-rooms/meetings/{MeetingId}/open", $"/api/meeting-rooms/meetings/{MeetingId}/join"],
+            api.Calls.Where(c => c.Path.Contains(MeetingId.ToString())).Select(c => c.Path));
+        Assert.DoesNotContain(api.Calls, c => c.Path.Contains("/links/"));
+    }
+
+    [Theory]
+    [InlineData(HttpStatusCode.Forbidden, "password_required", "You're not invited to this meeting")]
+    [InlineData(HttpStatusCode.Forbidden, "not_invited", "You're no longer invited")]
+    [InlineData(HttpStatusCode.NotFound, "x", "This meeting is not available")]
+    [InlineData(HttpStatusCode.BadGateway, "x", "iPop couldn't open the meeting")]
+    public void Someone_who_may_not_enter_by_the_meeting_is_told_why(HttpStatusCode status, string code, string title)
+    {
+        var api = new Api();
+        api.Opens.Enqueue((status, $$"""{"code":"{{code}}"}"""));
+        using var ctx = Ctx(api, storedPasscode: null);
+        var cut = ctx.Render<MeetingLink>(p => p.Add(c => c.MeetingId, MeetingId));
+        cut.WaitForAssertion(() => Assert.Equal(title, cut.Find("h1").TextContent));
+        Assert.Empty(cut.FindAll(".ml-btn.big"));
     }
 
     [Fact]

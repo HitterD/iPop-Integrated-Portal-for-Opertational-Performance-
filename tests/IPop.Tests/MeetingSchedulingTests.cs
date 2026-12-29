@@ -220,7 +220,7 @@ public class MeetingSchedulingTests
         var sent = await MeetingReminderWorker.ProcessDueRemindersAsync(t.Db, gateway, default);
 
         Assert.Equal(1, sent);
-        Assert.Equal(hallRoom ? "/calls?tab=rooms&join=kalosi"
+        Assert.Equal(hallRoom ? $"/calls?tab=scheduled&meeting={ev.MeetingId}&join=1"
             : $"/calendar?event={ev.Id}&date={start.ToLocalTime():yyyy-MM-dd}", Assert.Single(gateway.Calls).Url);
     }
 

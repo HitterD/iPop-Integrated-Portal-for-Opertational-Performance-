@@ -147,10 +147,11 @@ public class NotificationQuickActionTests
     }
 
     [Theory]
-    [InlineData("room", "SJA Hall · Kalosi", null, "/calls?tab=rooms&join=kalosi", "Join meeting")]
+    [InlineData("room", "SJA Hall · Kalosi", null, "/calls?tab=scheduled&meeting={id}&join=1", "Join meeting")]
     [InlineData("voice", "Online · iPop Meeting", "meeting-1", "/meet/meeting-1", "Join call")]
     public async Task Join_is_there_before_and_after_the_invitation_is_accepted(string kind, string location, string? voiceRoom, string href, string label)
     {
+        href = href.Replace("{id}", Meeting.ToString());
         var api = new Api { Kind = kind, Location = location, VoiceRoom = voiceRoom, StartsIn = TimeSpan.FromMinutes(-5) };
         var (ctx, _) = await Context(api);
         using var __ = ctx;
@@ -162,6 +163,14 @@ public class NotificationQuickActionTests
         cut.WaitForAssertion(() => Assert.Empty(cut.FindAll("[data-a=accept]")));
         Assert.Equal(href, cut.Find("a[data-a=join]").GetAttribute("href"));
         Assert.Contains("nf-primary", cut.Find("[data-a=join]").ClassName);
+    }
+
+    [Fact]
+    public async Task Join_stays_after_declining_because_they_may_still_walk_in()
+    {
+        var (ctx, _) = await Context(new Api { Kind = "room", Location = "SJA Hall · Kalosi", Answer = "decline", StartsIn = TimeSpan.FromMinutes(-5) });
+        using var __ = ctx;
+        Assert.Equal($"/calls?tab=scheduled&meeting={Meeting}&join=1", Render(ctx, QuickKind.Meeting, Meeting).Find("a[data-a=join]").GetAttribute("href"));
     }
 
     [Fact]
@@ -186,10 +195,9 @@ public class NotificationQuickActionTests
     }
 
     [Theory]
-    [InlineData("decline", "aktif", -5)]
     [InlineData("accept", "dibatalkan", -5)]
     [InlineData("accept", "aktif", -90)]   // over
-    public async Task No_Join_once_declined_cancelled_or_over(string answer, string status, int startsInMinutes)
+    public async Task No_Join_once_cancelled_or_over(string answer, string status, int startsInMinutes)
     {
         var (ctx, _) = await Context(new Api { Kind = "room", Location = "SJA Hall · Kalosi", Answer = answer, MeetingStatus = status, StartsIn = TimeSpan.FromMinutes(startsInMinutes) });
         using var __ = ctx;

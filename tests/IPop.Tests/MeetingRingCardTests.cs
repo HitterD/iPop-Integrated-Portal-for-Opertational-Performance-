@@ -21,7 +21,8 @@ public class MeetingRingCardTests
         public List<string> Sent { get; } = [];
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage r, CancellationToken ct)
         {
-            lock (Sent) Sent.Add($"{r.RequestUri!.AbsolutePath} {(r.Content is null ? "" : await r.Content.ReadAsStringAsync(ct))}");
+            var line = $"{r.RequestUri!.AbsolutePath} {(r.Content is null ? "" : await r.Content.ReadAsStringAsync(ct))}";
+            lock (Sent) Sent.Add(line);
             return new HttpResponseMessage(HttpStatusCode.NoContent);
         }
     }

@@ -77,6 +77,8 @@ public class MeetingLinkReturnTests
 
     [Theory]
     [InlineData("/calls/j/482193706", "/calls/j/482193706")]
+    [InlineData("/calls?tab=scheduled&meeting=1&join=1", "/calls?tab=scheduled&meeting=1&join=1")]   // Join on an invitation, before signing in
+    [InlineData("/calls/m/77777777-7777-4777-8777-777777777777", "/calls/m/77777777-7777-4777-8777-777777777777")]
     [InlineData("/calls", "/calls")]
     [InlineData("/calls?tab=rooms&join=kalosi", "/calls?tab=rooms&join=kalosi")]
     [InlineData("/CALLS/j/482193706", "/CALLS/j/482193706")]

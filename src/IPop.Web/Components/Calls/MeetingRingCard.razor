@@ -12,7 +12,7 @@
 @if (CallSvc.MeetingRing is { } ring)
 {
     var first = IPop.Application.PersonName.First(ring.FromName);
-    <div class="callx-incoming callx-group mi-ringing-call" role="alertdialog" aria-live="assertive" aria-label="@ring.FromName invites you to @ring.Title now" @key="ring.RingId">
+    <div class="callx-incoming callx-group callx-meeting mi-ringing-call" role="alertdialog" aria-live="assertive" aria-label="@ring.FromName invites you to @ring.Title now" @key="ring.RingId">
         <div class="callx-incoming-main">
             <PersonAvatar UserId="@ring.FromUserId" Name="@ring.FromName" Size="52" Class="callx-avatar callx-ring" Decorative="true" />
             <div class="callx-incoming-text">
