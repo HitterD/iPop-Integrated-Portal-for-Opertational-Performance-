@@ -1,4 +1,3 @@
-using System.Collections.Concurrent;
 using System.Net.Http.Json;
 using IPop.Application.Notifier;
 using Microsoft.AspNetCore.SignalR.Client;
@@ -15,8 +14,6 @@ public sealed class Feed(IPopClient api, LocalState state) : IAsyncDisposable
     private readonly long generation = api.Generation;
     private bool Current => !stopped && generation == api.Generation;
     private readonly CatchUpPoint gap = new();
-    /// Chat rooms that alerted live since then: their inbox row has another id, so it would pop up a second time.
-    private readonly ConcurrentDictionary<string, bool> liveRooms = new();
     public event Action<Notice>? Received;
     public event Action<ToastPayload>? ChatToast;
     /// A ticket's chat was read or answered (in iPop, iDesk or here): hide its toast. Refs = ticket ids.
@@ -57,7 +54,6 @@ public sealed class Feed(IPopClient api, LocalState state) : IAsyncDisposable
         hub.On<ToastPayload>("desktopToast", t =>
         {
             QaLog("desktopToast " + t.Kind + " " + t.Url);
-            if (ChatAlertGate.RoomOf(t.Url) is { } room) liveRooms[room] = true;
             ChatToast?.Invoke(t);
         });
         hub.On<List<string>>("ticketChatRead", refs => { QaLog("ticketChatRead " + string.Join(',', refs)); TicketChatRead?.Invoke(refs); });
@@ -117,10 +113,7 @@ public sealed class Feed(IPopClient api, LocalState state) : IAsyncDisposable
     /// it is all in the Inbox). Read elsewhere = not unread any more = not shown.
     public event Action<IReadOnlyList<Notice>>? Backlog;
 
-    private void MarkGap()
-    {
-        if (gap.Drop(state.LastShownAt)) liveRooms.Clear();
-    }
+    private void MarkGap() => gap.Drop(state.LastShownAt);
 
     public async Task CatchUpAsync(CancellationToken ct)
     {
@@ -133,10 +126,9 @@ public sealed class Feed(IPopClient api, LocalState state) : IAsyncDisposable
         }
         var (since, items) = await gap.ReadAsync(state.LastShownAt.Value, from => UnreadSinceAsync(from, ct));
         if (items is null) return;
-        var pending = items.Where(i => i.At.ToUniversalTime() > since && !state.Shown.Contains(i.Id))
-            // Mentions and emergencies keep their row: it can be the one that was missed, not the live message.
-            .Where(i => !(i.EventType == "chat.message" && ChatAlertGate.RoomOf(i.TargetUrl) is { } room && liveRooms.ContainsKey(room)))
+        var pending = items.Where(i => i.At.ToUniversalTime() > since)
             .OrderBy(i => i.At).Select(i => Notice.From(i)).ToList();
+        // PopupManager.ShowBacklog leaves out what this PC already alerted (ChatAlerts).
         if (pending.Count > 0) Backlog?.Invoke(pending);
         // Caught up to now: the next gap starts here (live ones move it forward too, in PopupManager.Show).
         var newest = items.Count > 0 ? items.Max(i => i.At.ToUniversalTime()) : since;

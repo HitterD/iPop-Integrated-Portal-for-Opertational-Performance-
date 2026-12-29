@@ -262,6 +262,11 @@ public sealed class IPopClient
         }
     }
 
+    /// The server's time now, for comparing with its timestamps (this PC's clock can be off). Up to a second late,
+    /// because the Date header has whole seconds; this PC's own time until the first answer.
+    public DateTime ServerNow => DateTime.UtcNow + serverAhead;
+    private TimeSpan serverAhead;
+
     public async Task<HttpResponseMessage> SendAsync(HttpMethod method, string path, object? body = null, CancellationToken ct = default)
     {
         var generation = Generation;
@@ -272,7 +277,10 @@ public sealed class IPopClient
             using var req = new HttpRequestMessage(method, new Uri(Server, path.TrimStart('/')));
             req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
             if (body is not null) req.Content = JsonContent.Create(body, options: Json);
+            var sent = System.Diagnostics.Stopwatch.StartNew();
             var res = await http.SendAsync(req, ct);
+            // A slow answer says little about the time now.
+            if (res.Headers.Date is { } date && sent.Elapsed < TimeSpan.FromSeconds(2)) serverAhead = date.UtcDateTime.AddSeconds(1) - DateTime.UtcNow;
             if (generation != Generation) { res.Dispose(); throw new InvalidOperationException("Account changed."); }
             if (res.StatusCode != HttpStatusCode.Unauthorized || attempt == 1) return res;
             access = null; // force a renewal and try once more
