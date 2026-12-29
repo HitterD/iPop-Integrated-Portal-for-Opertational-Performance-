@@ -228,6 +228,10 @@ public sealed class MeetingInviteRingTests
         await h.OkAsync(h.Org, $"meetings/{m.Id}/invite", new { userIds = new[] { h.Andi.Id, h.Budi.Id, h.Citra.Id } });
         Assert.StartsWith("200", await h.SendAsync(h.Andi, $"meetings/{m.Id}/join"));
         Assert.Contains(h.Hub.Sent, s => s.Group == $"user:{h.Andi.Id}" && s.Method == MeetingRingEvents.Ended && s.Json.Contains("joined"));
+        // In again, no ring open any more: the banner of a missed one still has to close on their other devices.
+        var before = h.Hub.Sent.Count;
+        Assert.StartsWith("200", await h.SendAsync(h.Andi, $"meetings/{m.Id}/join"));
+        Assert.Contains(h.Hub.Sent.Skip(before), s => s.Group == $"user:{h.Andi.Id}" && s.Method == MeetingRingEvents.Ended && s.Json.Contains(m.Id.ToString()));
 
         h.Remove(m, h.Budi);
         Assert.Equal(0, (await h.OkAsync(h.Budi, "rings", get: true)).GetArrayLength());

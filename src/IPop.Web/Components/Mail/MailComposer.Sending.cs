@@ -163,7 +163,7 @@ public partial class MailComposer
                 sending = false;
                 dirtySince = null;
                 _ = ClearUnloadStashAsync();
-                Close();
+                CloseWindow();
             }
             await OnSent.InvokeAsync();
         }

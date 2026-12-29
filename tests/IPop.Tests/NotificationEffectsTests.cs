@@ -140,7 +140,8 @@ public sealed class NotificationEffectsTests : IDisposable
         Busy();
         StaysQuiet(await Publish("mail.new", tags: [NotificationTag.Urgent]), "busy");
         // The app itself holds everything else while Busy, and shows it afterwards; only the push is dropped, as before.
-        Assert.Null((await Publish("mail.new", tags: [NotificationTag.Sign])).QuietReason);
+        Assert.Equal("push_busy", (await Publish("mail.new", tags: [NotificationTag.Sign])).QuietReason);   // for the summary only
+        Assert.Null(live.Sent.Single().QuietReason);
         Assert.Single(live.Sent); Assert.Empty(push.Sent);
     }
 

@@ -184,13 +184,15 @@ public class ChatThreadMentionNeedsTests
         }
     }
 
-    [Fact]
-    public async Task The_thread_panel_reports_a_mention_as_seen_only_once_the_page_is_attended()
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]   // a plain reply too: one held back while Busy is not in the summary once it was seen
+    public async Task The_thread_panel_reports_a_reply_as_seen_only_once_the_page_is_attended(bool mention)
     {
         var me = Guid.NewGuid();
         var parentId = Guid.NewGuid();
         var reply = new MessageDto(Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), "Ra", "", "text", "hi", DateTime.UtcNow,
-            null, false, null, null, null, null, 0, null, [], [], [], false, Guid.NewGuid()) with { ThreadParentId = parentId, MentionedUserIds = [me] };
+            null, false, null, null, null, null, 0, null, [], [], [], false, Guid.NewGuid()) with { ThreadParentId = parentId, MentionedUserIds = mention ? [me] : [] };
         var server = new Server(reply);
         using var ctx = new BunitContext();
         ctx.JSInterop.Mode = JSRuntimeMode.Loose;

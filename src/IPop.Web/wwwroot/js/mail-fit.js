@@ -24,7 +24,25 @@
     return Math.max(1, fit);
   }
 
-  const api = { fitCount };
+  /// Attachment names: where the kept end starts. A whole last word when it is short enough, else the last 16 characters.
+  function tailStart(name) {
+    let cut = name.lastIndexOf(' ', name.length - 12);
+    if (cut < name.length - 28) cut = name.length - 16;
+    return Math.max(1, cut);
+  }
+
+  /// Pure: the longest "start…end" of `name` for which fits(text) is true; the whole name when it fits.
+  function middle(name, fits) {
+    if (fits(name)) return name;
+    const at = tailStart(name);
+    const tail = name.slice(at).trimStart();
+    const cut = n => name.slice(0, n).trimEnd() + '…' + tail;
+    let a = 1, b = at;
+    while (a < b) { const c = (a + b + 1) >> 1; if (fits(cut(c))) a = c; else b = c - 1; }
+    return cut(a);
+  }
+
+  const api = { fitCount, middle };
   if (typeof module !== 'undefined') { module.exports = api; return; }
 
   const bound = new Map();   // root element -> { ro, ref }
@@ -49,7 +67,30 @@
     }
   }
 
+  /// Blazor owns the text node: change its data, never replace it.
+  function fitNames(root) {
+    for (const el of root.querySelectorAll('.name[data-full]')) {
+      const node = el.firstChild, full = el.getAttribute('data-full');
+      if (!node || !el.clientWidth) continue;
+      const text = middle(full, t => { node.data = t; return el.scrollHeight <= el.clientHeight + 1; });
+      if (node.data !== text) node.data = text;
+    }
+  }
+
   window.ipopMailFit = {
+    /// Attachment cards: shorten long file names in the middle, again whenever the cards change width.
+    names(root) {
+      if (!root) return;
+      if (!bound.has(root)) {
+        let width = root.clientWidth;
+        const ro = typeof ResizeObserver === 'function'
+          ? new ResizeObserver(() => { if (root.clientWidth !== width) { width = root.clientWidth; fitNames(root); } }) : null;
+        bound.set(root, { ro });
+        if (ro) ro.observe(root);
+        if (document.fonts && document.fonts.ready) document.fonts.ready.then(() => fitNames(root));
+      }
+      fitNames(root);
+    },
     /// Watches the header's width (pane resize, phone rotation) and fits now. Safe to call after every render.
     bind(root, ref) {
       if (!root) return;

@@ -123,6 +123,8 @@ jobs:
           NODE_PATH="$RUNNER_TEMP/upload-browser/node_modules" node tests/mail-drop.browser.cjs
           # New Message window: real-mouse corner resize, size remembered per device, Reset size, phone untouched, real-file drop zone (BIGIS 209).
           NODE_PATH="$RUNNER_TEMP/upload-browser/node_modules" node tests/mail-compose-window.browser.cjs
+          # Closing the window: just-typed words are kept, Jodit tidying an untouched reply is not typing (item 990).
+          NODE_PATH="$RUNNER_TEMP/upload-browser/node_modules" node tests/mail-close-pending.browser.cjs
           NODE_PATH="$RUNNER_TEMP/upload-browser/node_modules" node tests/emoji-picker.browser.cjs
           # Chat message toolbar: real mouse from bubble to button never drops the bar; 32px buttons; app tooltips (BIGIS 97).
           NODE_PATH="$RUNNER_TEMP/upload-browser/node_modules" node tests/chat-toolbar.browser.cjs

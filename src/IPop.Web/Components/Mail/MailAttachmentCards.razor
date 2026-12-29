@@ -18,13 +18,13 @@
                 <button type="button" class="att-save-all" @onclick="DownloadAll">Save all</button>
             }
         </div>
-        <div class="att-cards">
+        <div class="att-cards" @ref="cards">
             @foreach (var a in Items)
             {
                 var att = a;
                 var kind = KindOf(att);
                 var thumb = thumbs.GetValueOrDefault(att.Id);
-                <div class="att-card @(CanPreview(kind) ? "previewable" : "")">
+                <div class="att-card @(CanPreview(kind) ? "previewable" : "")" @key="att.Id">
                     <button type="button" class="att-card-main" title="@(CanPreview(kind) ? $"Preview {att.FileName}" : $"Download {att.FileName}")"
                             @onclick="() => Open(att)">
                         <span class="att-thumb" style="--att-accent:@Accent(kind)">
@@ -39,7 +39,8 @@
                             }
                         </span>
                         <span class="att-meta">
-                            <span class="name" title="@att.FileName">@att.FileName</span>
+                            @* mail-fit.js shortens a long name in the middle, so the end and the extension stay in view. *@
+                            <span class="name" title="@att.FileName" data-full="@att.FileName">@att.FileName</span>
                             <span class="size">@HumanSize(att.FileSize)</span>
                         </span>
                     </button>
@@ -61,6 +62,7 @@
     private readonly Dictionary<Guid, string?> thumbs = [];
     private readonly List<string> blobs = [];
     private MailAttachmentPreview? viewer;
+    private ElementReference cards;
 
     protected override async Task OnParametersSetAsync()
     {
@@ -81,6 +83,7 @@
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
         await JS.InvokeVoidAsync("ipop.icons");
+        if (Items.Count > 0) { try { await JS.InvokeVoidAsync("ipopMailFit.names", cards); } catch (JSException) { } }
     }
 
     private sealed class BlobResult
@@ -124,6 +127,7 @@
     {
         try
         {
+            await JS.InvokeVoidAsync("ipopMailFit.unbind", cards);
             foreach (var u in blobs) await JS.InvokeVoidAsync("ipop.revokeBlob", u);
         }
         catch (JSDisconnectedException) { }

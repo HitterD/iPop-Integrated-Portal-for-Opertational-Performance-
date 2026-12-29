@@ -13,7 +13,7 @@ namespace IPop.Web.Pages;
 
 public partial class NewsCompose
 {
-    /// Set on /news/{Id:guid}/edit: the live post this composer revises.
+    /// Set on /news/{Id:guid}/edit: the live post this composer revises. Never changes: NewsComposePage makes a new composer per post.
     [Parameter] public Guid? Id { get; set; }
 
     private const int MaxFiles = 10;

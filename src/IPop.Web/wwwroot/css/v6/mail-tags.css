@@ -15,10 +15,6 @@ button.mtag.on { background: var(--c); color: #fff; }
 
 /* Sidebar */
 .mlx .mtag-sec-h { padding-top: 12px; }
-.mlx .mtag-sub { display: flex; align-items: center; gap: 5px; padding: 5px 9px 1px; font-size: 10.5px; font-weight: 650; letter-spacing: .04em; text-transform: uppercase; color: var(--ink-4); flex: none; }
-.mlx .mtag-sub .lucide { width: 10px; height: 10px; }
-.mlx .mtag-tn { height: 28px; min-height: 28px; }
-.mlx .mtag-tn .mtag { pointer-events: none; }
 
 /* Filter pill in the list header + the banner chip + the meaning line under the reading title */
 .mlx .mtag-pill { display: inline-flex; margin-left: 6px; vertical-align: middle; align-items: center; gap: 6px; height: 24px; padding: 0 4px 0 8px; border-radius: 8px; background: var(--mlx-green-soft, rgba(46,158,91,.12)); font-size: 12px; font-weight: 600; color: var(--ink-2); }

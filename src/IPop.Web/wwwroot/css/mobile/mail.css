@@ -312,7 +312,12 @@
   }
   .m-mail-lchip i { width: 7px; height: 7px; border-radius: 50%; background: var(--c); }
   .m-mail-none { margin: 0; padding: 14px 16px; color: var(--ph-ink-3); font-size: 15px; }
-  .m-mail-more .ph-row-meta { font-size: 15px; }
+  .m-mail-more { margin-top: 20px; }
+  /* A tap leaves :hover on the Tags heading; no grey box stays behind it. */
+  .m-mail-mbx .mtag-fold:hover { background: none; }
+  /* The sheet sits inside .mlx, whose `.mlx button` reset would undo the kit's green + and green 17px Done. */
+  .m-mail-mbx .ph-ib { color: var(--ph-green); }
+  .m-mail-mbx .ph-sheet-trail .ph-txtb { color: var(--ph-green); font-size: 17px; }
 }
 
 /* M1: full compose sheet with its existing editor and send/draft rules. */
@@ -359,7 +364,5 @@
   .mlx .mtag-strip::-webkit-scrollbar { display: none; }
   .mlx .mtag-strip .mtag { height: 16px; }
   .mlr .mtags { margin-right: 5px; }
-  .m-mail-mbx .mtag-subh { display: flex; align-items: center; gap: 6px; padding: 10px 16px 2px; font-size: 11px; font-weight: 650; letter-spacing: .04em; text-transform: uppercase; color: var(--ink-4); }
-  .m-mail-mbx .mtag-subh .lucide { width: 12px; height: 12px; }
   .mtag-adm-add > input { flex: 1 1 100%; }
 }
