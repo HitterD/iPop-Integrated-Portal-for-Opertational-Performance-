@@ -123,8 +123,8 @@ Toasts follow Windows settings. If a user sees nothing:
   after 5 s, doubling to 5 minutes (or `Retry-After`), until its own deadline: chat 12 h, notifications 24 h,
   emergencies 1 h, a ring as long as it rings.
 - **Service paused.** When three devices in a row fail, that push service is left alone for 5 s up to 1 minute
-  (`Retry-After`: at most 5 minutes) and then tried with one push. Waiting pushes keep their attempts. Calls are always tried.
-- **Order.** Calls, tests and high priority; new messages; everything older than a minute. Each has its own loop
+  (`Retry-After`: at most 5 minutes) and then tried with one push. Waiting pushes keep their attempts. Rings are always tried.
+- **Order.** Calls; tests and high priority; new messages; everything older than a minute. Each has its own loop
   (`PushLane`) and sends up to `Push:Parallel` (default 8) at the same time, one after the other per device.
 - **No flood afterwards.** Pushes that waited more than `Push:SummarizeAfterMinutes` (default 10, 0 = off) are put
   together per device: one toast per conversation and one "N notifications". Calls, emergencies, high priority and mentions

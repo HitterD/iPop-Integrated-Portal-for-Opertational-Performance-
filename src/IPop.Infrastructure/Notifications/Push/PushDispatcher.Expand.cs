@@ -6,7 +6,8 @@ namespace IPop.Infrastructure.Notifications.Push;
 
 /// Which part of the outbox a worker loop takes. Each runs on its own, so an old backlog never holds back a call or a new message,
 /// and new messages never stop the backlog. Safe with more than one API: every row is claimed in the database first.
-public enum PushLane { Expand, ExpandBacklog, SendUrgent, SendNew, SendBacklog }
+/// Calls have a sender of their own: a device that does not answer holds its loop for up to 15 s, a third of a ring.
+public enum PushLane { Expand, ExpandBacklog, SendCall, SendUrgent, SendNew, SendBacklog }
 
 public sealed partial class PushDispatcher
 {

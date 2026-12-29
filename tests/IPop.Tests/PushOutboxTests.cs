@@ -1,5 +1,6 @@
 using System.Text.Json;
 using IPop.Core.Entities;
+using IPop.Application.Calls;
 using IPop.Infrastructure.Notifications;
 using IPop.Infrastructure.Notifications.Push;
 using Microsoft.AspNetCore.DataProtection;
@@ -249,6 +250,72 @@ public class PushOutboxTests
         await Api(t, service).ProcessAsync(PushLane.SendNew, Now, default);
         Assert.Equal(["mail", "User " + t.Db.Users.Single(x => x.Id == chat.From).Nik], service.Sent.Skip(1).Select(s => s.Payload.Title));
         Assert.Equal(S.Queued, RowOf(t, old).Status);
+    }
+
+    private static PushJob Ring(TestDb t, Guid callee, DateTime at)
+    {
+        var caller = t.AddUser($"r{Guid.NewGuid():N}"[..10]).Id;
+        var room = new CallRoom
+        {
+            Id = Guid.NewGuid(), CreatorId = caller, Kind = CallKind.User, Status = CallStatus.Ringing, StartedAt = at, CreatedAt = at, UpdatedAt = at,
+            Participants =
+            [
+                new CallParticipant { Id = Guid.NewGuid(), UserId = caller, Status = CallParticipantStatus.Accepted, JoinedAt = at },
+                new CallParticipant { Id = Guid.NewGuid(), UserId = callee, Status = CallParticipantStatus.Invited, JoinedAt = at },
+            ],
+        };
+        t.Db.CallRooms.Add(room);
+        return Job(t, "call", room.Id, at);
+    }
+
+    [Fact]
+    public async Task Ring_GoesFirstOnItsDevice_AndIsTriedThoughTheOthersFail()
+    {
+        using var t = new TestDb();
+        var u = t.AddUser("U"); Device(t, u.Id);
+        var old = Notice(t, u.Id, "old urgent", Now.AddMinutes(-5), "high");
+        var first = Ring(t, u.Id, Now.AddSeconds(-4));
+        var second = Ring(t, u.Id, Now.AddSeconds(-2));
+        var service = new Service();
+        // The device fails for everything but the second ring.
+        service.Answer = (_, p) => Task.FromResult(service.Sent.Count == 2 ? PushSendOutcome.Accepted : PushSendOutcome.FromStatus(429, TimeSpan.FromMinutes(2)));
+
+        await Api(t, service).ProcessAsync(Now, default);
+
+        Assert.Equal(["call", "call"], service.Sent.Select(s => s.Payload.Kind));   // the old one waits with the failed ring
+        Assert.Equal(S.Accepted, RowOf(t, second).Status);
+        Assert.Equal(S.Expired, RowOf(t, first).Status);   // asked to wait longer than a ring lasts
+        Assert.Equal((S.Queued, 0), (RowOf(t, old).Status, RowOf(t, old).Attempts));
+    }
+
+    [Fact]
+    public async Task Ring_GoesBeforeTheUrgentPushesOfOtherDevices()
+    {
+        using var t = new TestDb();
+        for (var i = 0; i < 6; i++) { var u = t.AddUser($"U{i}"); Device(t, u.Id); Notice(t, u.Id, $"n{i}", Now.AddMinutes(-9 + i), "high"); }
+        var callee = t.AddUser("C"); Device(t, callee.Id);
+        Ring(t, callee.Id, Now.AddSeconds(-2));
+        var service = new Service();
+
+        await Api(t, service, options: new() { Parallel = 1 }).ProcessAsync(Now, default);
+
+        Assert.Equal(new[] { "call:", "n0", "n1", "n2", "n3", "n4", "n5" }, service.Sent.Select(s => s.Payload.Kind == "call" ? "call:" : s.Payload.Title));
+    }
+
+    [Fact]
+    public async Task Ring_HasItsOwnLoop_SoADeviceThatHangsDoesNotHoldIt()
+    {
+        using var t = new TestDb();
+        var u = t.AddUser("U"); Device(t, u.Id);
+        var urgent = Notice(t, u.Id, "urgent", Now.AddSeconds(-5), "high");
+        var ring = Ring(t, u.Id, Now.AddSeconds(-2));
+        var service = new Service();
+        await Api(t, service).ProcessAsync(PushLane.Expand, Now, default);
+
+        await Api(t, service).ProcessAsync(PushLane.SendUrgent, Now, default);
+        Assert.Equal((S.Accepted, S.Queued), (RowOf(t, urgent).Status, RowOf(t, ring).Status));
+        await Api(t, service).ProcessAsync(PushLane.SendCall, Now, default);
+        Assert.Equal(S.Accepted, RowOf(t, ring).Status);
     }
 
     [Fact]

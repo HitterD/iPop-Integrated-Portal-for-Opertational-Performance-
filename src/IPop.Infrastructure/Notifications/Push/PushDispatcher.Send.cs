@@ -50,7 +50,11 @@ public sealed partial class PushDispatcher
         using var onStop = ct.Register(() => stopping.CancelAfter(StopGrace));
         using var slots = new SemaphoreSlim(Math.Clamp(push.Parallel, 1, 32));
         var answers = Channel.CreateUnbounded<Answer>();
-        var devices = ready.GroupBy(p => p.Sub.Id).Select(g => g.OrderBy(p => p.Row.Job.CreatedAt).ThenBy(p => p.Row.CreatedAt).ToList()).ToList();
+        // Calls first, on each device and between devices: a ring lasts 45 s. A call's own pushes (ring, close) stay in the order they came.
+        var devices = ready.GroupBy(p => p.Sub.Id)
+            .Select(g => g.OrderByDescending(IsCall).ThenBy(p => p.Row.Job.CreatedAt).ThenBy(p => p.Row.CreatedAt).ToList())
+            .OrderByDescending(d => IsCall(d[0])).ThenByDescending(d => d.Exists(p => p.Urgent)).ThenByDescending(d => d.Exists(p => p.Row.Kind == "chat"))
+            .ThenBy(d => d[0].Row.Job.CreatedAt).ToList();
         var sending = Task.WhenAll(devices.Select(SendToDeviceAsync));
         _ = sending.ContinueWith(t => answers.Writer.TryComplete(t.Exception), TaskScheduler.Default);
         await foreach (var a in answers.Reader.ReadAllAsync(CancellationToken.None)) await SettleAsync(a, lease);
@@ -62,13 +66,15 @@ public sealed partial class PushDispatcher
             try
             {
                 DateTime? notBefore = null;
-                var failed = false;
+                var (failed, gone) = (false, false);
                 foreach (var p in pushes)
                 {
                     var at = now + clock.Elapsed;
-                    if (failed || ct.IsCancellationRequested || clock.Elapsed > SendWithin || p.Row.Kind != "call" && !gate.TryEnter(p.Row.Provider, at))
+                    // A ring is always tried, whatever happened to the push before it, and never waits for that one's next try.
+                    var ring = p.Row.Kind == "call";
+                    if (gone || ct.IsCancellationRequested || clock.Elapsed > SendWithin || !ring && (failed || !gate.TryEnter(p.Row.Provider, at)))
                     {
-                        answers.Writer.TryWrite(new(p, null, at, notBefore));
+                        answers.Writer.TryWrite(new(p, null, at, ring ? null : notBefore));
                         continue;
                     }
                     var outcome = at >= p.Row.ExpiresAt ? null : await SendAsync(p, p.Row.ExpiresAt - at, stopping.Token);
@@ -78,8 +84,9 @@ public sealed partial class PushDispatcher
                         // Our own stop says nothing about the service.
                         if (!stopping.IsCancellationRequested) gate.Report(p.Row.Provider, p.Sub.Id, outcome, at);
                         // The next ones wait with it: they would meet the same trouble, and an older toast must not come after a newer one.
-                        failed = outcome.Result is PushSendResult.Transient or PushSendResult.Gone;
-                        if (outcome.Result == PushSendResult.Transient) notBefore = at + WaitAfter(p.Row.Attempts + 1, outcome);
+                        gone = outcome.Result == PushSendResult.Gone;
+                        failed = outcome.Result == PushSendResult.Transient;
+                        if (failed) notBefore = at + WaitAfter(p.Row.Attempts + 1, outcome);
                     }
                     answers.Writer.TryWrite(new(p, outcome, at));
                 }
@@ -87,6 +94,8 @@ public sealed partial class PushDispatcher
             finally { slots.Release(); }
         }
     }
+
+    private static bool IsCall(Outgoing p) => p.Row.Job.Kind == "call";
 
     /// Ids to claim, with the due time each had.
     private async Task<Dictionary<Guid, DateTime>> PickAsync(PushLane? lane, DateTime now, CancellationToken ct)
@@ -101,8 +110,8 @@ public sealed partial class PushDispatcher
         var cutoff = now - NewFor;
         q = lane switch
         {
-            PushLane.SendUrgent => q.Where(d => d.Job.Kind == "call" || d.Job.Kind == "test" || d.Job.Priority == "high")
-                .OrderByDescending(d => d.Job.Kind == "call").ThenBy(d => d.Job.CreatedAt),
+            PushLane.SendCall => q.Where(d => d.Job.Kind == "call").OrderBy(d => d.Job.CreatedAt),
+            PushLane.SendUrgent => q.Where(d => d.Job.Kind == "test" || d.Job.Kind != "call" && d.Job.Priority == "high").OrderBy(d => d.Job.CreatedAt),
             PushLane.SendNew => q.Where(d => !(d.Job.Kind == "call" || d.Job.Kind == "test" || d.Job.Priority == "high") && d.Job.CreatedAt >= cutoff)
                 .OrderByDescending(d => d.Kind == "chat").ThenBy(d => d.Job.CreatedAt),
             PushLane.SendBacklog => q.Where(d => !(d.Job.Kind == "call" || d.Job.Kind == "test" || d.Job.Priority == "high") && d.Job.CreatedAt < cutoff)
@@ -110,7 +119,7 @@ public sealed partial class PushDispatcher
             _ => q.OrderBy(d => d.NextAttemptAt),
         };
         if (lane is null or PushLane.SendBacklog) q = await HoldLateAsync(q, now, ct);
-        var due = await q.Take(lane == PushLane.SendUrgent ? 20 : Batch).Select(d => new { d.Id, d.NextAttemptAt }).ToDictionaryAsync(d => d.Id, d => d.NextAttemptAt, ct);
+        var due = await q.Take(lane is PushLane.SendCall or PushLane.SendUrgent ? 20 : Batch).Select(d => new { d.Id, d.NextAttemptAt }).ToDictionaryAsync(d => d.Id, d => d.NextAttemptAt, ct);
         if (lane is null or PushLane.SendBacklog) await AddLateOfSameDevicesAsync(due, now, ct);
         return due;
     }
@@ -208,8 +217,12 @@ public sealed partial class PushDispatcher
         if (row.Status == Status.Gone)
         {
             var (id, endpoint) = (a.Push.Sub.Id, a.Push.Sub.Endpoint);
-            if (await db.PushSubscriptions.Where(s => s.Id == id && s.Endpoint == endpoint).ExecuteDeleteAsync(CancellationToken.None) > 0)
-                log.LogInformation("Removed an expired push subscription.");
+            // An error here must not end the pass: the results still to come would not be saved and their pushes go out twice.
+            await KeepTryingAsync(async () =>
+            {
+                if (await db.PushSubscriptions.Where(s => s.Id == id && s.Endpoint == endpoint).ExecuteDeleteAsync(CancellationToken.None) > 0)
+                    log.LogInformation("Removed an expired push subscription.");
+            });
         }
         // Final failures used to vanish into debug logs; a toast nobody got must be visible.
         else if (row.Status is Status.AuthError or Status.Rejected or Status.Failed || row is { Status: Status.Expired, Attempts: > 0 })
@@ -237,7 +250,7 @@ public sealed partial class PushDispatcher
             try { await save(); return; }
             catch (Exception ex)
             {
-                if (i == 5) { log.LogError(ex, "A push result could not be saved; the push goes out again when its claim ends."); return; }
+                if (i == 5) { log.LogError(ex, "A push result could not be saved; a push still marked as sending goes out again when its claim ends."); return; }
                 log.LogWarning("Saving a push result failed ({Error}); trying again.", ex.GetType().Name);
                 await Task.Delay(200 * (1 << i));
             }

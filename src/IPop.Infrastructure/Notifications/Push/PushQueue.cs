@@ -21,7 +21,7 @@ public sealed class PushQueue
     /// Jobs were expanded: there is something to send.
     internal void NotifySenders()
     {
-        foreach (var lane in new[] { PushLane.SendUrgent, PushLane.SendNew, PushLane.SendBacklog }) signals[(int)lane].Writer.TryWrite(true);
+        foreach (var lane in new[] { PushLane.SendCall, PushLane.SendUrgent, PushLane.SendNew, PushLane.SendBacklog }) signals[(int)lane].Writer.TryWrite(true);
     }
 
     /// True when woken, false when the time passed.
