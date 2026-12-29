@@ -149,7 +149,13 @@ window.ipopMailAttach = (() => {
         if (act === "attach") {
           const named = pastedFiles({ clipboardData: { items: [{ kind: "file", getAsFile: () => file }], types: [] } });
           const input = document.querySelector(".outlook-composer .mc-file-input");
-          if (input && deliver(input, named, [])) { img.remove(); if (changed) changed(); }
+          // The page may refuse the file and the upload may fail: the picture goes only once its file is attached.
+          ipop._mailOnAttached = f => {
+            if (f.name !== named[0].name || f.size !== named[0].size || !img.isConnected) return;
+            img.remove();
+            if (changed) changed();
+          };
+          if (!deliver(input, named, [])) ipop._mailOnAttached = null;
         }
         close();
       });

@@ -399,7 +399,7 @@ public sealed partial class MailService(IPopDbContext db, INotificationGatewaySe
                     (search.IncludeNik && EF.Functions.Like(r.Mail.Sender.Nik.ToLower(), pattern)));
             }
             if (search.StarredOnly == true) query = query.Where(r => r.IsStarred);
-            if (search.UnreadOnly == true) query = query.Where(r => !r.IsRead);
+            if (search.UnreadOnly == true) query = query.Where(UnreadForOwner(userId));
             if (!string.IsNullOrWhiteSpace(search.SenderNik))
             {
                 // The sender filter takes a user id (a NIK still works for older clients).
@@ -458,7 +458,7 @@ public sealed partial class MailService(IPopDbContext db, INotificationGatewaySe
             .Take(pageSize + 1)   // one extra row only tells whether there is a next page
             .Select(r => new
             {
-                r.MailId, r.IsStarred, r.IsRead, r.IsPinned, r.IsMuted, r.Folder,
+                r.MailId, r.IsStarred, r.IsRead, r.IsPinned, r.IsMuted, r.Folder, r.RecipientType,
                 Row = new MailRow(r.Mail.Id, r.Mail.SenderId, r.Mail.Sender.Name, r.Mail.Sender.Nik, r.Mail.Subject,
                     r.Mail.Body.Substring(0, SnippetSourceChars), r.Mail.SentAt, r.Mail.CreatedAt, r.Mail.HasAttachment,
                     r.Mail.ThreadCount, r.Mail.ThreadRootId, r.Mail.InReplyToId, r.Mail.Importance, r.Mail.ScheduledAt),
@@ -478,7 +478,8 @@ public sealed partial class MailService(IPopDbContext db, INotificationGatewaySe
                 .GroupBy(x => x.MailId)
                 .ToDictionary(g => g.Key, g => g.Select(x => x.Name).ToList());
 
-        var dtos = items.Select(r => ToSummaryFromRow(r.Row, r.IsStarred, r.IsRead, r.IsPinned, r.IsMuted) with
+        var dtos = items.Select(r => ToSummaryFromRow(r.Row, r.IsStarred,
+            ShownRead(r.IsRead, r.Folder, r.RecipientType, userId, r.Row.SenderId), r.IsPinned, r.IsMuted) with
         {
             Labels = labelByMail.TryGetValue(r.MailId, out var lbls) ? lbls : null,
             Folder = r.Folder,
@@ -624,7 +625,7 @@ public sealed partial class MailService(IPopDbContext db, INotificationGatewaySe
             // sink (reading pane, reply quote, forward) treats the body as markup.
             mail.Subject, mail.IsHtml ? (draftState is not null || mail.Status == "draft" ? MailHtml.Sanitize(mail.Body) : MailHtml.ForDisplay(mail.Body)) : PlainToHtml(mail.Body), true, mail.Signature, mail.SentAt,
             mail.InReplyToId, mail.ThreadRootId, mail.ThreadCount,
-            recipient.IsStarred, recipient.IsRead, recipient.Folder,
+            recipient.IsStarred, ShownRead(recipient.IsRead, recipient.Folder, recipient.RecipientType, userId, mail.SenderId), recipient.Folder,
             mail.PdfExportRequestedBy, mail.PdfExportRequestedAt,
             visibleRecipients
                 .OrderBy(r => r.UserId == userId && r.RecipientType != "from" ? 0 : 1)

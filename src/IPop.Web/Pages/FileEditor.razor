@@ -116,7 +116,8 @@
         isConnecting ? "Connecting to collaboration server..." :
         !string.IsNullOrEmpty(errorMessage) ? (errorMessage ?? "") :
         ViewOnly ? "Opened for reading: nothing you do here is saved to the NAS" :
-        NotSaved ? "Your edits aren’t being saved to the NAS" :
+        kept is not null ? "Your edits aren’t being saved to the NAS" :
+        unsaved ? "The latest edits are not on the NAS yet. Press Save in the editor." :
         isSaving ? "Changes are being saved periodically to Synology NAS..." :
         "All changes saved to Synology NAS";
 
@@ -129,6 +130,7 @@
 
     protected override async Task OnParametersSetAsync()
     {
+        ForgetPreviousFile();
         if (string.IsNullOrWhiteSpace(ServerParam) || string.IsNullOrWhiteSpace(PathParam))
         {
             errorMessage = "Invalid server or document path parameters.";
@@ -149,7 +151,10 @@
         try
         {
             var res = await Auth.SendAsync(HttpMethod.Get, ConfigUrl(ServerParam?.Trim() ?? "", PathParam?.Trim() ?? ""));
-            return res.IsSuccessStatusCode ? await res.Content.ReadFromJsonAsync<System.Text.Json.JsonElement>() : null;
+            if (!res.IsSuccessStatusCode) return null;
+            var config = await res.Content.ReadFromJsonAsync<System.Text.Json.JsonElement>();
+            DocumentOpened(config);
+            return config;
         }
         catch { return null; }
     }
@@ -184,6 +189,7 @@
         {
             var cleanServer = ServerParam?.Trim() ?? "";
             var cleanPath = PathParam?.Trim() ?? "";
+            var asked = openFile;
 
             var res = await Auth.SendAsync(HttpMethod.Get, ConfigUrl(cleanServer, cleanPath));
             if (!res.IsSuccessStatusCode)
@@ -197,6 +203,8 @@
             }
             var configJson = await res.Content.ReadFromJsonAsync<System.Text.Json.JsonElement>();
             var serverUrl = configJson.TryGetProperty("serverUrl", out var s) ? s.GetString() ?? "http://localhost:8088" : "http://localhost:8088";
+
+            if (asked == openFile) DocumentOpened(configJson);
 
             // Sedikit delay agar DOM siap
             await Task.Delay(50);

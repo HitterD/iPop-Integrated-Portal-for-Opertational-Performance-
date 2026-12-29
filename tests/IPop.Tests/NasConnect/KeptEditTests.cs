@@ -405,6 +405,52 @@ public class KeptEditTests
         Assert.Equal("signed_out", Assert.Single(await ListAsync(o, o.S.Me)).Reason);
     }
 
+    /// Only the document that opens from the copy: with another account "/home/a.docx" is another file, and a changed file opens itself.
+    [Fact]
+    public async Task The_editor_is_told_when_the_document_opens_from_its_copy()
+    {
+        static bool Unsaved(JsonElement config) => config.TryGetProperty("hasUnsavedEdits", out var u) && u.GetBoolean();
+        await using var o = await Office.StartAsync();
+        await o.S.SignIn("old");
+        var doc = await o.OpenAsync(HomeDoc);
+        Assert.False(Unsaved(doc));
+        await o.S.SignIn("new");
+        Assert.False(await o.SaveAsync(doc, 2, o.S.Me));
+
+        Assert.False(Unsaved(await o.OpenAsync(HomeDoc)));
+        await o.S.SignIn("old");
+        var again = await o.OpenAsync(HomeDoc);
+        Assert.True(Unsaved(again));
+        Assert.True(await o.SaveAsync(again, 2, o.S.Me));
+        Assert.False(Unsaved(await o.OpenAsync(HomeDoc)));
+    }
+
+    /// The page compares this key with its own config: two accounts have two documents at one "/home" path. A Save does not
+    /// change the key of the running session, also not for someone who joins after it.
+    [Fact]
+    public async Task The_save_event_names_the_document_not_the_path()
+    {
+        await using var o = await Office.StartAsync();
+        static object? Get(object? payload, string name) => payload!.GetType().GetProperty(name)?.GetValue(payload);
+        List<(object? Key, object? Saved)> Saves() => o.Pushes.Sent.Where(p => p.Event == RealtimeEvents.DocumentSave).Select(p => (Get(p.Payload, "key"), Get(p.Payload, "saved"))).ToList();
+        await o.S.SignIn("old");
+        var first = await o.OpenAsync(HomeDoc);
+        await o.S.SignIn("new");
+        var second = await o.OpenAsync(HomeDoc);
+
+        Assert.False(await o.SaveAsync(first, 6, o.S.Me));
+        Assert.True(await o.SaveAsync(second, 6, o.S.Me));
+        Assert.Equal([(Office.Key(first), false), (Office.Key(second), true)], Saves());
+        Assert.NotEqual(Office.Key(first), Office.Key(second));
+        Assert.Equal(Office.Key(first), Assert.Single(await ListAsync(o, o.S.Me)).Key);
+
+        o.S.Reply = call => call == "List.getinfo"   // the file as that Save left it
+            ? """{"success":true,"data":{"files":[{"path":"/x","additional":{"size":9,"time":{"mtime":1765009999}}}]}}""" : null;
+        Assert.True(await o.SaveAsync(second, 6, o.S.Me));
+        Assert.Equal(Office.Key(second), Office.Key(await o.OpenAsync(HomeDoc)));
+        Assert.Equal((Office.Key(second), true), Saves()[^1]);
+    }
+
     [Fact]
     public async Task Edits_the_nas_failed_to_store_are_kept_too()
     {

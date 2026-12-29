@@ -71,7 +71,7 @@ public static class OnlyOfficeEndpoints
                 + (account is null ? "" : $"&account={Uri.EscapeDataString(account)}");
             var key = OnlyOfficeDocKey.Resolve(cache,
                 OnlyOfficeDocKey.Compute(OnlyOfficeDocKey.Secret(cfg), server, cleanPath, info.Mtime, info.Size, canWrite, account));
-            if (canWrite) await kept.OpenedAsync(key, ct);
+            var hasUnsavedEdits = canWrite && await kept.OpenedAsync(key, ct);
 
             var config = BuildConfig(docType, ext, cleanPath, key, canWrite,
                 downloadUrl: $"{internalApiUrl}/api/onlyoffice/file?{query}",
@@ -79,6 +79,7 @@ public static class OnlyOfficeEndpoints
                 userId: user.Id.ToString(), userName: string.IsNullOrWhiteSpace(user.Name) ? user.Nik : user.Name);
             config["token"] = OnlyOfficeJwt.Sign(config, jwtSecret, DateTimeOffset.UtcNow, ConfigTokenLifetime);
             config["serverUrl"] = PublicServerUrl(cfg, http);   // not signed: only the browser uses it
+            if (hasUnsavedEdits) config["hasUnsavedEdits"] = true;   // same
             return Results.Text(config.ToJsonString(), "application/json");
         }).RequireAuthorization().RequirePermission("files.read");
 
@@ -211,7 +212,7 @@ public static class OnlyOfficeEndpoints
                             payload.Key);
                     }
                     await TrackAsync(k => k.SavedAsync(payload.Key ?? "", closed));
-                    if (!closed) await TrackAsync(k => k.TellSaveAsync(signed.Value, server, cleanPath, saved: true));
+                    if (!closed) await TrackAsync(k => k.TellSaveAsync(signed.Value, payload.Key, saved: true));
                 }
                 catch (Exception ex)
                 {
@@ -225,7 +226,7 @@ public static class OnlyOfficeEndpoints
                 {
                     if (!string.IsNullOrWhiteSpace(payload.Key))
                         await TrackAsync(k => k.RefusedAsync(payload.Key, server, cleanPath, reason, editors, closed, editors.Count > 0 || KeptEdits.MayHaveChanged(signed.Value)));
-                    if (!closed) await TrackAsync(k => k.TellSaveAsync(signed.Value, server, cleanPath, saved: false));
+                    if (!closed) await TrackAsync(k => k.TellSaveAsync(signed.Value, payload.Key, saved: false));
                     return Results.Json(new { error = 1 });
                 }
 

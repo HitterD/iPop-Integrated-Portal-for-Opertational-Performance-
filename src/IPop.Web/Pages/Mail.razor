@@ -391,7 +391,10 @@
                             <div class="mlx-catch" @onclick="() => moreMenuOpen = false"></div>
                             <div class="mlx-pop mlx-menu" role="menu" @onclick:stopPropagation>
                                 <a class="mlx-mi" role="menuitem" href="@MeetingFromMail(detail)" @onclick="() => moreMenuOpen = false"><i data-lucide="calendar-plus"></i><span>Schedule meeting</span></a>
-                                <button type="button" class="mlx-mi" role="menuitem" @onclick="async () => { moreMenuOpen = false; await MarkUnread(detail.Id); }"><i data-lucide="mail"></i><span>Mark unread</span></button>
+                                @if (!IsOwnCopy(detail.SenderId, detail.Folder))
+                                {
+                                    <button type="button" class="mlx-mi" role="menuitem" @onclick="async () => { moreMenuOpen = false; await MarkUnread(detail.Id); }"><i data-lucide="mail"></i><span>Mark unread</span></button>
+                                }
                                 <button type="button" class="mlx-mi" role="menuitem" @onclick="() => { moreMenuOpen = false; labelMenuOpen = true; }"><i data-lucide="tag"></i><span>Label…</span><kbd>L</kbd></button>
                                 <button type="button" class="mlx-mi" role="menuitem" @onclick="async () => { moreMenuOpen = false; await TogglePin(detail.Id); }"><i data-lucide="pin"></i><span>@(detail.IsPinned ? "Unpin" : "Pin to top")</span></button>
                                 <button type="button" class="mlx-mi" role="menuitem" @onclick="async () => { moreMenuOpen = false; await ToggleMuteThread(detail.Id); }"><i data-lucide="@(detail.IsMuted ? "bell" : "bell-off")"></i><span>@(detail.IsMuted ? "Unmute thread" : "Mute thread")</span></button>
@@ -1278,11 +1281,11 @@
 
         if (detail?.Folder == "draft")
         {
-            WithComposer(c => c.OpenDraft(detail));
-            return;
+            // Refused: it stays an ordinary opened message (on the phone, Back returns to the list).
+            if (WithComposer(c => c.OpenDraft(detail))) return;
         }
 
-        if (detail?.Folder == "inbox" && !detail.IsRead)
+        if (detail is { IsRead: false })
         {
             await MailSvc.MarkReadAsync(id);
             var c = await CountsAndLabelsAsync();
@@ -2122,8 +2125,8 @@
         try
         {
             open(c);
-            composerOpen = true;
-            return true;
+            // It may refuse (the draft is being sent): what counts is whether it is really open.
+            return composerOpen = c.IsOpen;
         }
         catch (Exception ex)
         {
@@ -2280,6 +2283,10 @@
     private bool DetailFromEpop => detail is not null && serverLabels.Any(l => l.Name.Equals(MailEpop.Label, StringComparison.OrdinalIgnoreCase) && detail.LabelIds.Contains(l.Id));
 
     private bool IsMyMail(MailDetail d) => d.SenderId == Auth.Me?.UserId;
+
+    /// My own copy outside the Inbox is never unread (server rule), so it has no read/unread toggle.
+    private bool IsOwnCopy(Guid senderId, string? folder) => senderId == Auth.Me?.UserId && !string.Equals(folder, "inbox", StringComparison.OrdinalIgnoreCase);
+
     /// Hidden recipient list: everyone but the sender sees "undisclosed recipients".
     private bool IsUndisclosed => detail is { HideRecipients: true } d && !IsMyMail(d);
 
@@ -2374,6 +2381,9 @@
                 aria-label="@(rf == MailFolder.Trash ? "Delete forever" : "Move to Trash")" @onclick="() => QuickDelete(item.Id)"><i data-lucide="trash-2"></i></button>
         <button type="button" class="@(item.IsPinned ? "active" : "")" title="@(item.IsPinned ? "Unpin" : "Pin")" aria-label="@(item.IsPinned ? "Unpin" : "Pin")" @onclick="() => TogglePin(item.Id)"><i data-lucide="pin"></i></button>
         <button type="button" class="@(item.IsStarred ? "active" : "")" title="@(item.IsStarred ? "Unstar" : "Star")" aria-label="@(item.IsStarred ? "Unstar" : "Star")" @onclick="() => ToggleStar(item.Id)"><i data-lucide="star"></i></button>
-        <button type="button" title="@(item.IsRead ? "Mark unread" : "Mark read")" aria-label="@(item.IsRead ? "Mark unread" : "Mark read")" @onclick="() => QuickToggleRead(item)"><i data-lucide="@(item.IsRead ? "mail-x" : "mail-check")"></i></button>
+        @if (!IsOwnCopy(item.SenderId, item.Folder))
+        {
+            <button type="button" title="@(item.IsRead ? "Mark unread" : "Mark read")" aria-label="@(item.IsRead ? "Mark unread" : "Mark read")" @onclick="() => QuickToggleRead(item)"><i data-lucide="@(item.IsRead ? "mail-x" : "mail-check")"></i></button>
+        }
     };
 }
