@@ -4,6 +4,7 @@
 @inject IPop.Web.Services.ToastService Toasts
 @using IPop.Web.Services
 @using System.Net.Http.Json
+@implements IDisposable
 
 @if (IsOpen)
 {
@@ -139,8 +140,7 @@
             <div class="syno-picker-foot">
                 <span style="font-size:12px;color:var(--ink-2);margin-right:auto">
                     @selected.Count file(s) selected@(SelectedBySite)
-                    @* A file picked on another site, or on one that stopped answering, has no checkbox to clear. *@
-                    @if (selected.Count > 0 && (problem is not null || SelectedBySite.Length > 0))
+                    @if (selected.Count > 0)
                     {
                         <button type="button" class="comp-btn" disabled="@downloading" @onclick="selected.Clear">Clear</button>
                     }
@@ -176,6 +176,7 @@
     private bool loading;
     private bool downloading;
     private bool wasOpen;
+    private bool disposed; // the composer moved on to another message
     private int loadNumber;
     private NasPickerProblem? problem;
     private List<string>? shares;
@@ -289,7 +290,9 @@
                 if (files is { Length: > 0 }) { uploaded.AddRange(files); done.Add(pick); }
                 else errors.Add(error ?? $"Could not attach {file.Name}.");
             }
-            if (uploaded.Count > 0)
+            if (uploaded.Count > 0 && disposed)
+                Toasts.Show($"{uploaded.Count} file(s) from iPop Files were not attached: another message was opened.", ToastKind.Warning);
+            else if (uploaded.Count > 0)
             {
                 await OnFilesSelected.InvokeAsync(uploaded);
                 // The ones that failed stay picked, to try again when their NAS answers.
@@ -309,6 +312,8 @@
             StateHasChanged();
         }
     }
+
+    public void Dispose() => disposed = true;
 
     private static string HumanSize(long bytes)
     {

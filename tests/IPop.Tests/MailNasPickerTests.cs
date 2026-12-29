@@ -19,6 +19,8 @@ public sealed class MailNasPickerTests
         public Dictionary<string, Func<Task<HttpResponseMessage>>> Sites { get; } = [];
         public List<string> Attached { get; } = [];
         public HashSet<string> AttachFails { get; } = [];
+        /// <summary>When set, an attach waits here: the NAS is still sending the file.</summary>
+        public TaskCompletionSource? AttachGate { get; set; }
 
         public void Up(string site, params string[] shares) => Sites[site] = () => Ok(shares);
         public void Down(string site) => Fail(site, HttpStatusCode.BadGateway, "synology_error", "unreachable");
@@ -29,11 +31,15 @@ public sealed class MailNasPickerTests
 
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage req, CancellationToken ct)
         {
+            var url = req.RequestUri!.AbsolutePath;
+            // The composer asks for labels, drafts and the like: not part of these tests.
+            if (!url.StartsWith("/api/files") && url != "/api/mail/attachments/from-nas") return new(HttpStatusCode.NotFound);
             if (req.Method == HttpMethod.Post)
             {
                 var body = await req.Content!.ReadFromJsonAsync<AttachBody>(ct);
                 var path = body!.Paths[0];
                 Attached.Add($"{body.Server}:{path}");
+                if (AttachGate is { } gate) await gate.Task;
                 if (AttachFails.Contains(body.Server))
                     return new(HttpStatusCode.BadGateway) { Content = JsonContent.Create(new { code = "synology_error", message = "The NAS didn't answer." }) };
                 return new(HttpStatusCode.OK) { Content = JsonContent.Create(new[] { new { id = Guid.NewGuid(), fileName = path, sizeBytes = 1 } }) };
@@ -47,6 +53,91 @@ public sealed class MailNasPickerTests
         }
 
         private sealed record AttachBody(string Server, string[] Paths);
+    }
+
+    // ── the composer: one instance for the whole session, so picks must end with their message ──
+
+    private static (BunitContext Ctx, Api Api, ToastService Toasts, IRenderedComponent<MailComposer> Cut) Composer()
+    {
+        var (ctx, api, toasts) = Context();
+        ctx.Services.AddSingleton<MailTagService>();
+        ctx.Services.AddSingleton<IPop.Web.Services.MediaStream>();
+        ctx.Services.AddSingleton(new HttpClient(api) { BaseAddress = new Uri("http://localhost/") });
+        ctx.Services.AddSingleton(new PhoneState(ctx.JSInterop.JSRuntime));
+        ctx.Services.AddSingleton(new ConfirmService());
+        ctx.Services.AddScoped<OverlayStack>();
+        ctx.Services.AddScoped<PhotoViewerState>();
+        api.Up("krw", "plant");
+        var cut = ctx.Render<MailComposer>();
+        cut.InvokeAsync(() => cut.Instance.OpenNew());
+        return (ctx, api, toasts, cut);
+    }
+
+    private static void OpenPicker(IRenderedComponent<MailComposer> cut) =>
+        cut.FindAll(".mc-dz-link").Single(b => b.TextContent.Trim() == "iPop Files").Click();
+
+    private static string Footer(IRenderedComponent<MailComposer> cut) =>
+        string.Join(" ", cut.Find(".syno-picker-foot span").TextContent.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
+
+    private static IRenderedComponent<SynologyFilePickerDialog> PickOneOnEachSite(IRenderedComponent<MailComposer> cut)
+    {
+        OpenPicker(cut);
+        var picker = cut.FindComponent<SynologyFilePickerDialog>();
+        cut.WaitForAssertion(() => Item(picker, "sja"));
+        cut.WaitForAssertion(() => Item(picker, "spj.txt"));
+        Site(picker, "KRW");
+        cut.WaitForAssertion(() => Item(picker, "plant"));
+        cut.WaitForAssertion(() => Item(picker, "krw.txt"));
+        return picker;
+    }
+
+    [Theory]
+    [InlineData("cancel", 2)]
+    [InlineData("one fails", 1)]
+    [InlineData("all fail", 2)]
+    public void Picks_stay_within_one_message_and_never_reach_the_next(string how, int kept)
+    {
+        var (ctx, api, _, cut) = Composer(); using var _c = ctx;
+        var picker = PickOneOnEachSite(cut);
+
+        if (how != "cancel")
+        {
+            api.AttachFails.Add("krw");
+            if (how == "all fail") api.AttachFails.Add("spj");
+            Button(picker, "Attach Selected");
+            cut.WaitForAssertion(() => Assert.Equal(2, api.Attached.Count));
+        }
+        if (how != "one fails") Button(picker, "Cancel");
+        cut.WaitForAssertion(() => Assert.Empty(cut.FindAll(".syno-picker-dialog")));
+
+        OpenPicker(cut); // same message
+        cut.WaitForAssertion(() => Assert.StartsWith($"{kept} file(s) selected", Footer(cut)));
+        Button(cut.FindComponent<SynologyFilePickerDialog>(), "Cancel");
+
+        cut.InvokeAsync(() => cut.Instance.OpenNew()); // the next message
+        OpenPicker(cut);
+
+        cut.WaitForAssertion(() => Assert.Equal("0 file(s) selected", Footer(cut)));
+    }
+
+    [Fact]
+    public async Task A_file_still_coming_from_the_NAS_does_not_land_in_the_next_message()
+    {
+        var (ctx, api, toasts, cut) = Composer(); using var _c = ctx;
+        var picker = PickOneOnEachSite(cut);
+        var gate = api.AttachGate = new TaskCompletionSource();
+        Button(picker, "Attach Selected");
+        cut.WaitForAssertion(() => Assert.Single(api.Attached));
+
+        await cut.InvokeAsync(() => cut.Instance.OpenNew());
+        api.AttachGate = null;
+        await cut.InvokeAsync(gate.SetResult);
+
+        for (var i = 0; i < 100 && toasts.Active.Count == 0; i++) await Task.Delay(50); // nothing renders to wait on
+        Assert.Equal(2, api.Attached.Count);
+        Assert.Contains("not attached", Assert.Single(toasts.Active).Message);
+        Assert.Empty(cut.FindAll(".mac"));
+        Assert.DoesNotContain(".txt", cut.Markup);
     }
 
     private static (BunitContext Ctx, Api Api, ToastService Toasts) Context()
