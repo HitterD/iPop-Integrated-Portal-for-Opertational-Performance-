@@ -1,0 +1,51 @@
+@* A chat picture enlarged inside the meeting: the Chat viewer, filling only the video area. The controls, the chat (on a
+   computer) and the sound stay as they are; on a phone the chat sheet comes back when it closes. *@
+@using IPop.Application.Chat
+@implements IDisposable
+@inject MeetingRoomState Rooms
+@inject PhoneState Phone
+
+@if (items.FirstOrDefault(i => i.Attachment.Id == ImageId) is { } current)
+{
+    <AttachmentViewer Attachment="current.Attachment" Siblings="siblings" MediaItems="items" InPlace="true" Compact="true"
+                      OnNavigate="a => ImageIdChanged.InvokeAsync(a.Id)" OnClose="CloseAsync" />
+    @if (Speaker is { } who)
+    {
+        <div class="mc-talk" role="status"><span class="mr-mono" aria-hidden="true">@MeetingRoomOverlay.Initials(who.Name)</span>@IPop.Application.PersonName.First(who.Name) is speaking</div>
+    }
+    @if (Phone.IsPhone) { <OverlayHook OnClose="CloseAsync" /> }
+}
+
+@code {
+    [Parameter] public Guid? ImageId { get; set; }
+    [Parameter] public EventCallback<Guid?> ImageIdChanged { get; set; }
+
+    private List<RoomMediaItemDto> items = [];
+    private List<AttachmentDto> siblings = [];
+    private int version = -1;
+
+    /// The tiles are covered, so this says who is talking (someone else first).
+    private MeetingRoomState.Person? Speaker => Rooms.People.Where(p => p.Speaking && !p.IsLocal).FirstOrDefault();
+
+    protected override void OnInitialized() => Rooms.Changed += OnChanged;
+    public void Dispose() => Rooms.Changed -= OnChanged;
+    private void OnChanged() => _ = InvokeAsync(async () => { await RefreshAsync(); StateHasChanged(); });
+    protected override Task OnParametersSetAsync() => RefreshAsync();
+
+    private async Task RefreshAsync()
+    {
+        if (version != Rooms.ChatVersion)
+        {
+            version = Rooms.ChatVersion;
+            items = MediaOf(Rooms.Chat);
+            siblings = [.. items.Select(i => i.Attachment)];
+        }
+        // Deleted while it was open.
+        if (ImageId is not null && items.All(i => i.Attachment.Id != ImageId)) await CloseAsync();
+    }
+
+    private Task CloseAsync() => ImageIdChanged.InvokeAsync(null);
+
+    internal static List<RoomMediaItemDto> MediaOf(IEnumerable<MeetingRoomState.ChatLine> lines) =>
+        [.. lines.SelectMany(l => l.Attachments.Select(a => new RoomMediaItemDto(a, l.Id, l.UserId, l.Name, "", null, l.SentAt, l.Body)))];
+}

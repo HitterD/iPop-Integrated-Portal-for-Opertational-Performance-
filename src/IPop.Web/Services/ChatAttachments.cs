@@ -103,11 +103,19 @@ public class ChatAttachments
 
     public bool IsShared(Guid id) => _shared.Contains(id);
 
-    private string DownloadPath(Guid id, bool inline) => _shared.Contains(id)
+    /// Pictures of a meeting's chat (/api/meeting-rooms/chat/images/{id}).
+    private readonly HashSet<Guid> _meeting = [];
+    public void UseMeetingStore(IEnumerable<Guid> ids) { foreach (var id in ids) _meeting.Add(id); }
+
+    private string DownloadPath(Guid id, bool inline) => _meeting.Contains(id)
+        ? $"/api/meeting-rooms/chat/images/{id}{(inline ? "" : "?download=true")}"
+        : _shared.Contains(id)
         ? $"/api/attachments/{id}"
         : $"/api/chat/attachments/{id}/download{(inline ? "?inline=true" : "")}";
 
-    private string ThumbPath(Guid id) => _shared.Contains(id)
+    private string ThumbPath(Guid id) => _meeting.Contains(id)
+        ? $"/api/meeting-rooms/chat/images/{id}/thumbnail"
+        : _shared.Contains(id)
         ? $"/api/attachments/{id}"   // no separate thumbnail: the browser scales the image
         : $"/api/chat/attachments/{id}/thumbnail";
 

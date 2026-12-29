@@ -748,7 +748,7 @@ public static partial class ChatEndpoints
         return true;
     }
 
-    private static string SanitizeFileName(string? name)
+    internal static string SanitizeFileName(string? name)
     {
         var raw = Path.GetFileName(name ?? "");
         if (string.IsNullOrWhiteSpace(raw)) return "file";
@@ -772,8 +772,8 @@ public static partial class ChatEndpoints
             height = info.Height;
             input.Position = 0;
             var options = info.Width > maxEdge || info.Height > maxEdge
-                ? new SixLabors.ImageSharp.Formats.DecoderOptions { TargetSize = new Size(maxEdge, maxEdge) }
-                : new SixLabors.ImageSharp.Formats.DecoderOptions();
+                ? new SixLabors.ImageSharp.Formats.DecoderOptions { TargetSize = new Size(maxEdge, maxEdge), MaxFrames = 1 }
+                : new SixLabors.ImageSharp.Formats.DecoderOptions { MaxFrames = 1 };   // a still: never decode a whole animation
             using var image = Image.Load(options, input);
             if (image.Width > maxEdge || image.Height > maxEdge)
                 image.Mutate(x => x.Resize(new ResizeOptions { Mode = ResizeMode.Max, Size = new Size(maxEdge, maxEdge) }));

@@ -28,12 +28,13 @@ public class MeetingRecordingWorkerTests : IDisposable
         public bool FailUpload { get; set; }
         public string? FailUploadFilename { get; set; }
         public string? FailDeletePath { get; set; }
+        public Func<string, bool>? FailDelete { get; set; }
         public Func<Stream>? DownloadStream { get; set; }
-        public bool HasServiceAccount => true;
+        public bool HasServiceAccount { get; init; } = true;
         public string? ServiceServer => "ict";
         public Action? OnUpload { get; set; }
         public Task UploadAsServiceAsync(string dir, string filename, Stream content, CancellationToken ct) { OnUpload?.Invoke(); if (FailUpload || filename == FailUploadFilename) throw new IOException("NAS offline"); Uploaded.Add($"{dir}/{filename}"); return Task.CompletedTask; }
-        public Task DeleteAsServiceAsync(string path, CancellationToken ct) { if (path == FailDeletePath) throw new IOException("delete failed"); Deleted.Add(path); return Task.CompletedTask; }
+        public Task DeleteAsServiceAsync(string path, CancellationToken ct) { if (path == FailDeletePath || FailDelete?.Invoke(path) == true) throw new IOException("delete failed"); Deleted.Add(path); return Task.CompletedTask; }
         public Task<Stream> DownloadAsServiceAsync(string path, CancellationToken ct) { Downloads++; return Task.FromResult<Stream>(DownloadStream?.Invoke() ?? new MemoryStream([1, 2, 3])); }
         public Task UploadAsync(Guid userId, string server, string dir, string filename, Stream content, CancellationToken ct) => throw new NotSupportedException();
         public Task<(bool Ok, string? Error)> SetCredentialAsync(Guid userId, string server, string username, string password, CancellationToken ct) => throw new NotSupportedException();

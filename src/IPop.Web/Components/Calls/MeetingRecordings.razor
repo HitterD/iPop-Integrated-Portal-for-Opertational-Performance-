@@ -115,11 +115,18 @@
                                 <span class="mrt-mono" style="background:@FaceColor(l.Name)" aria-hidden="true">@IPop.Web.Models.AvatarPhotos.Initials(l.Name)</span>
                                 <div class="mrt-bub">
                                     <span class="mrt-nm">@if (l.Offset is { } off) { <button type="button" class="mrt-ts" title="Play from here" aria-label="Play from @Offset(off)" @onclick="() => SeekAsync(off)">@Offset(off)</button> }@l.Name</span>
+                                    @if (l.Text.Length > 0)
+                                    {
                                     <p>@foreach (var seg in l.Segments)
                                        {
                                            if (seg.Href is { } href) { <a href="@href" target="_blank" rel="noopener noreferrer">@seg.Text</a> }
                                            else { @seg.Text }
                                        }</p>
+                                    }
+                                    @if (l.Images > 0)
+                                    {
+                                        <p class="mrt-pics">@(l.Images == 1 ? "Sent a picture" : $"Sent {l.Images} pictures")<small>@(l.CanOpen ? "Open the chat in the meeting’s details to see " : "Only people in the meeting can open ")@(l.Images == 1 ? "it." : "them.")</small></p>
+                                    }
                                 </div>
                             </div>
                         }
@@ -137,7 +144,7 @@
             <div class="mrt-alert-body">
                 <div class="mrt-sym mrt-sym-red"><i data-lucide="trash-2"></i></div>
                 <h3 id="mrt-del-t">Delete this recording?</h3>
-                <p>“@del.Title” and its chat will be removed for @(del.PeopleCount > 1 ? $"all {del.PeopleCount} people who were" : "everyone who was") in the meeting. This can’t be undone.</p>
+                <p>“@del.Title” will be removed for @(del.PeopleCount > 1 ? $"all {del.PeopleCount} people who were" : "everyone who was") in the meeting. This can’t be undone.@(del.ChatCount > 0 ? " The chat stays in the meeting’s details until 30 days after the meeting." : "")</p>
             </div>
             <div class="mrt-alert-actions">
                 <button type="button" @onclick="CancelDelete">Cancel</button>
@@ -173,8 +180,13 @@
     private bool deleteBusy;
     private List<PlayerLine>? playerChat;
     /// One saved chat line with its link runs split once (never on re-render).
-    private sealed record PlayerLine(Guid Id, string Name, string Kind, string Text, int? Offset, IReadOnlyList<MeetingRoomOverlay.Segment> Segments);
-    private sealed record RecordingChatLine(Guid Id, Guid UserId, string Name, string Text, DateTime SentAt, string Kind, int? OffsetSeconds);
+    private sealed record PlayerLine(Guid Id, string Name, string Kind, string Text, int? Offset, IReadOnlyList<MeetingRoomOverlay.Segment> Segments, int Images, bool CanOpen);
+    private sealed record RecordingChatLine(Guid Id, Guid UserId, string Name, string Text, DateTime SentAt, string Kind, int? OffsetSeconds,
+        bool TextIsNote = false, bool Deleted = false, int ImageCount = 0, IReadOnlyList<MeetingChatImageDto>? Images = null)
+    {
+        /// What the person wrote (a note stands in for pictures on older pages); "Message deleted" stays readable.
+        public string Body => TextIsNote && !Deleted ? "" : Text;
+    }
 
     protected override async Task OnInitializedAsync()
     {
@@ -290,8 +302,8 @@
             if (disposed || playing?.Id != id || r.Value is null) return;
             playerChat = r.Value
                 .Where(l => l.Text is { Length: > 0 } && l.Kind is "text" or "system")
-                .Select(l => new PlayerLine(l.Id, l.Name ?? "", l.Kind, l.Text, l.OffsetSeconds is { } o ? Math.Max(0, o) : null,
-                    l.Kind == "text" ? MeetingRoomOverlay.Segments(l.Text) : []))
+                .Select(l => new PlayerLine(l.Id, l.Name ?? "", l.Kind, l.Kind == "text" ? l.Body : l.Text, l.OffsetSeconds is { } o ? Math.Max(0, o) : null,
+                    l.Kind == "text" ? MeetingRoomOverlay.Segments(l.Body) : [], l.ImageCount, l.Images is not null))
                 .ToList();
             StateHasChanged();
         }

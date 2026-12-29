@@ -118,13 +118,13 @@ public class MeetingRoomInMeetingTests
         var cut = ctx.Render<MeetingRoomOverlay>();
         cut.Find("button.mr-chat-btn").Click();
 
-        cut.Find(".mr-composer input.mr-in").Input("  hello room ");
+        cut.Find(".mr-composer textarea.mr-in").Input("  hello room ");
         cut.Find(".mr-composer button.mr-send").Click();
         cut.WaitForAssertion(() => Assert.Single(api.Posts));
         Assert.Equal("""{"text":"hello room"}""", api.Bodies.Single());
         state.OnRoomChat(Line(Id(9), Me, "Bagastyo", "hello room"));      // relay arrives after the POST answer
         cut.WaitForAssertion(() => Assert.Single(cut.FindAll(".mr-chat .mr-m")));
-        Assert.Equal("", cut.Find(".mr-composer input.mr-in").GetAttribute("value") ?? "");
+        Assert.Equal("", cut.Find(".mr-composer textarea.mr-in").GetAttribute("value") ?? "");
     }
 
     [Fact]
@@ -136,10 +136,10 @@ public class MeetingRoomInMeetingTests
         Enter(state);
         var cut = ctx.Render<MeetingRoomOverlay>();
         cut.Find("button.mr-chat-btn").Click();
-        cut.Find(".mr-composer input.mr-in").Input("again");
+        cut.Find(".mr-composer textarea.mr-in").Input("again");
         cut.Find(".mr-composer button.mr-send").Click();
         cut.WaitForAssertion(() => Assert.Contains("Slow down — you're sending messages too fast.", cut.Find(".mr-toast").TextContent));
-        Assert.Equal("again", cut.Find(".mr-composer input.mr-in").GetAttribute("value"));
+        Assert.Equal("again", cut.Find(".mr-composer textarea.mr-in").GetAttribute("value"));
     }
 
     [Fact]
@@ -149,10 +149,10 @@ public class MeetingRoomInMeetingTests
         Enter(state);
         var cut = ctx.Render<MeetingRoomOverlay>();
         cut.Find("button.mr-chat-btn").Click();
-        Assert.Equal("2000", cut.Find(".mr-composer input.mr-in").GetAttribute("maxlength"));
-        cut.Find(".mr-composer input.mr-in").Input(new string('a', 100));
+        Assert.Equal("2000", cut.Find(".mr-composer textarea.mr-in").GetAttribute("maxlength"));
+        cut.Find(".mr-composer textarea.mr-in").Input(new string('a', 100));
         Assert.Empty(cut.FindAll(".mr-count"));
-        cut.Find(".mr-composer input.mr-in").Input(new string('a', 1900));
+        cut.Find(".mr-composer textarea.mr-in").Input(new string('a', 1900));
         Assert.Contains("1900 / 2000", cut.Find(".mr-count").TextContent);
     }
 

@@ -1775,6 +1775,9 @@ window.ipop = {
       else if (e.key === "0") name = "ZoomReset";
       else if (e.key === "1") name = "ZoomActual";
       if (!name) return;
+      // A viewer that leaves room for other fields (the meeting chat): keys typed there are text, not zoom or next.
+      if (name !== "Escape" && e.target.closest?.('input, textarea, select, [contenteditable="true"]')) return;
+      if (name === "Escape" && document.querySelector(".confirm-card")) return;   // the question on top closes first
       e.preventDefault();
       dotNet.invokeMethodAsync("OnViewerKey", name);
     };

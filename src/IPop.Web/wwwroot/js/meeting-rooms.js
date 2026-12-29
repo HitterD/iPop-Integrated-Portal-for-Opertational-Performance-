@@ -12,22 +12,6 @@
     }
     return { cols: best.cols, rows: best.rows, w: best.w, h: best.h };
   }
-  // Server chat is text-only. Whitelist fields before crossing the .NET interop boundary.
-  function parseChatPayload(payload) {
-    if (!ArrayBuffer.isView(payload) || payload.byteLength > 16_384) return null;
-    try {
-      const m = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(payload));
-      const guid = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
-      if (!m || Array.isArray(m) || typeof m.id !== 'string' || typeof m.userId !== 'string' || !guid.test(m.id) || !guid.test(m.userId) ||
-          typeof m.name !== 'string' || m.name.length > 256 ||
-          typeof m.text !== 'string' || !m.text.trim() || m.text.length > 2000 ||
-          typeof m.sentAt !== 'string' || m.sentAt.length > 64 ||
-          !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,7})?(?:Z|[+-]\d{2}:\d{2})$/.test(m.sentAt) || !Number.isFinite(Date.parse(m.sentAt)) ||
-          !['text', 'system'].includes(m.kind)) return null;
-      return { id: m.id, userId: m.userId, name: m.name, text: m.text, sentAt: m.sentAt, kind: m.kind };
-    } catch { return null; }
-  }
-
   function cameraFacing(device) {
     if (['user', 'environment'].includes(device?.facingMode)) return device.facingMode;
     const label = device?.label || '';
@@ -47,7 +31,7 @@
     }
     return unique.find((d, i) => i === (index + 1) % unique.length && d.deviceId !== currentId) || null;
   }
-  if (typeof module !== 'undefined') { module.exports = { tileLayout, parseChatPayload, nextCamera }; return; }
+  if (typeof module !== 'undefined') { module.exports = { tileLayout, nextCamera }; return; }
 
   const LK = () => window.LivekitClient;
   let room = null, ref = null, opts = null, rec = null, peopleTimer = 0, lastVideoAllowed = null, micChanging = false, session = 0;
@@ -301,11 +285,12 @@
         lastVideoAllowed = allowed; changed();
       })
       .on(E.DataReceived, async (payload, participant, _kind, topic) => {
-        if (topic === 'ipop.chat') {
+        if (topic === 'ipop.chat' || topic === 'ipop.chat.deleted') {
           // RoomService.SendData has no participant; client publishData must not forge persisted chat.
           if (participant !== undefined) return;
-          const chat = parseChatPayload(payload);
+          const chat = topic === 'ipop.chat' ? ipopMeetingChat.parse(payload) : null, gone = chat ? null : ipopMeetingChat.parseDeleted(payload);
           if (chat) ref.invokeMethodAsync('OnRoomChat', JSON.stringify(chat)).catch(() => {});
+          else if (gone && topic !== 'ipop.chat') ref.invokeMethodAsync('OnRoomChatDeleted', gone).catch(() => {});
           return;
         }
         try {

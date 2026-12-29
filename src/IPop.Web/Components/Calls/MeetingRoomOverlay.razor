@@ -114,6 +114,7 @@
         {
             @if (Phone.IsPhone)
             {
+                @* A picture opens over it (css hides the sheet), so the list keeps its place and Back closes one at a time. *@
                 <BottomSheet Open="true" OpenChanged="CloseChatSheet" Title="Meeting chat" Size="SheetSize.Tall" Class="m-meet-chat">
                     <Trailing><button type="button" class="ph-txt" @onclick="CloseChat">Done</button></Trailing>
                     <ChildContent>@MeetingChat</ChildContent>
@@ -121,6 +122,9 @@
             }
             else { @MeetingChat }
         }
+
+        @if (chatImage is not null) { <MeetingChatViewer ImageId="chatImage" ImageIdChanged="SetImage" /> }
+        @if (Rooms.ChatPeek is { } peek && !Rooms.ChatOpen && !peopleOpen && !audioOpen && !inviteOpen) { <MeetingChatPeek Line="peek" OnOpen="ToggleChat" OnDone="Rooms.DismissChatPeek" /> }
 
         @if (inviteOpen && CanInvite && Rooms.Booking is { } inviteTo)
         {
@@ -267,55 +271,8 @@
                         <div class="mr-pop-note"><i data-lucide="eye"></i>Everyone here will see that you're recording.</div>
                     </div>;
 
-    private RenderFragment MeetingChat => @<aside class="mr-chat" aria-label="Meeting chat">
-                <h4>
-                    <button type="button" class="mr-chat-back" aria-label="Close chat" @onclick="ToggleChat"><i data-lucide="chevron-left"></i></button>
-                    <span class="mr-chat-t">Meeting chat</span>
-                    @if (Rooms.RecordingServer is not null) { <span class="mr-chat-rec">Saved with the recording</span> }
-                </h4>
-                <div class="mr-msgs" @ref="msgsRef" role="log" aria-live="polite">
-                    @if (Rooms.Chat.Count == 0)
-                    {
-                        <div class="mr-chat-empty">Messages here are seen by everyone in the meeting.</div>
-                    }
-                    @foreach (var line in Rooms.Chat)
-                    {
-                        if (line.Kind == "system")
-                        {
-                            <div class="mr-sysm" @key="line.Id">@line.Text</div>
-                            continue;
-                        }
-                        var mine = line.UserId == Rooms.MyId;
-                        <div class="mr-m @(mine ? "mine" : "")" @key="line.Id">
-                            <span class="mr-mono mr-m-av" style="background:@Tint(line.UserId)" aria-hidden="true">@Initials(line.Name)</span>
-                            <div class="mr-bub">
-                                <span class="mr-nm">@(mine ? "You" : line.Name)<time datetime="@line.SentAt.ToString("o")">@Local(line.SentAt)</time></span>
-                                <p>@foreach (var seg in SegmentsOf(line))
-                                   {
-                                       if (seg.Href is { } href) { <a href="@href" target="_blank" rel="noopener noreferrer">@seg.Text</a> }
-                                       else { @seg.Text }
-                                   }</p>
-                            </div>
-                        </div>
-                    }
-                </div>
-                <div class="mr-composer">
-                    <div class="mr-in-wrap">
-                        <input type="text" class="mr-in" placeholder="Message everyone…" aria-label="Message everyone" maxlength="@MeetingRoomState.ChatMaxLength"
-                               autocomplete="off" spellcheck="true" @bind="draft" @bind:event="oninput" @onkeydown="ComposerKeyAsync" />
-                        <button type="button" class="mr-emoji-btn" aria-label="Emoji" data-emoji-toggle @onclick="() => emojiOpen = !emojiOpen"><i data-lucide="smile"></i></button>
-                    </div>
-                    <button type="button" class="mr-send" aria-label="Send" disabled="@(sending || string.IsNullOrWhiteSpace(draft))" @onclick="SendAsync"><i data-lucide="arrow-up"></i></button>
-                    @if (draft.Length >= MeetingRoomState.ChatMaxLength - 200)
-                    {
-                        <span class="mr-count @(draft.Length >= MeetingRoomState.ChatMaxLength ? "full" : "")" aria-live="polite">@draft.Length / @MeetingRoomState.ChatMaxLength</span>
-                    }
-                    @if (emojiOpen)
-                    {
-                        <div class="mr-emoji-pop"><EmojiPicker OnPick="PickEmoji" OnClose="() => emojiOpen = false" OnDismiss="() => emojiOpen = false" /></div>
-                    }
-                </div>
-            </aside>;
+    private RenderFragment MeetingChat => @<MeetingChatPanel @ref="chatPanel" OnClose="CloseChat" OnOpenImage="OpenImage" OnDelete="DeleteChatAsync"
+                                                             OnRefused="@(text => ShowToast(text, "message-circle-warning"))" />;
     private RenderFragment MeetingPeople => @<aside class="mr-people" aria-label="People in this room">
                 <h4>In this room <span>@Rooms.People.Count of 20</span></h4>
                 @if (Rooms.IsOrganizer && Rooms.Booking is not null)
@@ -336,7 +293,7 @@
                 }
             </aside>;
 
-    private void CloseChat() { Rooms.SetChatOpen(false); emojiOpen = false; }
+    private void CloseChat() => Rooms.SetChatOpen(false);
     private void CloseChatSheet(bool _) => CloseChat();
     private void ClosePeopleSheet(bool _) => peopleOpen = false;
     private void OnPhoneChanged() => _ = InvokeAsync(StateHasChanged);
@@ -344,14 +301,11 @@
     private sealed record Island(string Icon, string Title, string Text);
 
     private static readonly string[] Tints = ["#c47b45", "#5562b8", "#3f7d5a", "#8a5a3c", "#b0412d", "#6b5bb5", "#2f7d8c", "#9a6849"];
-    private static string Tint(Guid id) => Tints[id.ToByteArray().Aggregate(0, (h, b) => (h * 31 + b) & 0xffff) % Tints.Length];
+    internal static string Tint(Guid id) => Tints[id.ToByteArray().Aggregate(0, (h, b) => (h * 31 + b) & 0xffff) % Tints.Length];
     private static string Local(DateTime utc) => utc.ToLocalTime().ToString("HH:mm");
 
-    private string draft = "";
-    private bool sending, emojiOpen, extending;
+    private bool extending;
     private DateTime? bannerDismissedFor;
-    private ElementReference msgsRef;
-    private int renderedChat;
     private string? toast;
     private string toastIcon = "info";
     private CancellationTokenSource? toastCts;
@@ -384,7 +338,6 @@
     {
         peopleOpen = menuOpen = audioOpen = inviteOpen = false;
         Rooms.SetChatOpen(!Rooms.ChatOpen);
-        if (!Rooms.ChatOpen) emojiOpen = false;
     }
 
     /// Everyone inside may invite (a guest: people only, without the passcode); in a locked room only the organizer.
@@ -421,7 +374,7 @@
     {
         peopleOpen = !peopleOpen;
         if (peopleOpen) audioOpen = inviteOpen = false;
-        if (peopleOpen && Rooms.ChatOpen) { Rooms.SetChatOpen(false); emojiOpen = false; }
+        if (peopleOpen && Rooms.ChatOpen) Rooms.SetChatOpen(false);
     }
 
     private async Task ExtendAsync()
@@ -500,7 +453,7 @@
 
     private static string FirstName(string name) => IPop.Application.PersonName.First(name);
 
-    private static string Initials(string name) =>
+    internal static string Initials(string name) =>
         string.Concat(name.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries).Take(2).Select(s => char.ToUpperInvariant(s[0])));
 
     private static string? PersonLine(MeetingRoomState.Person p) =>
@@ -529,18 +482,7 @@
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
         if (firstRender) _ = OfferRejoinAsync();
-        if (Rooms.Room is null) { renderedChat = 0; return; }
-        // New chat lines: follow the bottom unless the reader scrolled up (ipop.scrollBottom soft mode).
-        if (Rooms.ChatOpen && Rooms.Chat.Count != renderedChat)
-        {
-            var first = renderedChat == 0;
-            renderedChat = Rooms.Chat.Count;
-            try { await JS.InvokeAsync<bool>("ipop.scrollBottom", msgsRef, !first); }
-            catch (JSException) { }
-            catch (JSDisconnectedException) { }
-            catch (TaskCanceledException) { }
-        }
-        else if (!Rooms.ChatOpen) renderedChat = 0;
+        if (Rooms.Room is null) return;
         if (focusInvite && inviteOpen)
         {
             focusInvite = false;
@@ -555,7 +497,7 @@
 
     private void OnChanged()
     {
-        if (Rooms.Room is null) { menuOpen = peopleOpen = emojiOpen = audioOpen = inviteOpen = false; serverFullAlert = false; takeoverName = null; draft = ""; toast = null; bannerDismissedFor = null; }
+        if (Rooms.Room is null) { menuOpen = peopleOpen = audioOpen = inviteOpen = false; serverFullAlert = false; takeoverName = null; chatImage = null; toast = null; bannerDismissedFor = null; }
         _ = InvokeAsync(StateHasChanged);
     }
 
@@ -614,13 +556,13 @@
         old.Dispose();
     }
 
-    private void Minimize() { menuOpen = emojiOpen = audioOpen = inviteOpen = false; minimizedByUser = true; Rooms.Minimized = true; }
+    private void Minimize() { menuOpen = audioOpen = inviteOpen = false; chatImage = null; minimizedByUser = true; Rooms.Minimized = true; }
     private void Restore() { minimizedByUser = false; Rooms.Minimized = false; }
     private bool minimizedByUser;
 
     private async Task LeaveAsync()
     {
-        menuOpen = peopleOpen = emojiOpen = audioOpen = inviteOpen = false;
+        menuOpen = peopleOpen = audioOpen = inviteOpen = false;
         takeoverName = null;
         if (Rooms.RecordingPc) await Rooms.StopPcRecordingAsync();
         await Rooms.LeaveAsync();

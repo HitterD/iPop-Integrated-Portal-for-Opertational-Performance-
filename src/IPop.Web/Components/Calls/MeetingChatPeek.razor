@@ -1,0 +1,46 @@
+@* A new message while the chat is closed: a small card for about five seconds; a click opens the chat. *@
+@implements IDisposable
+@inject IServiceProvider Services
+
+<button type="button" class="mc-peek" @onclick="OnOpen" aria-label="@($"New message from {Line.Name}. Open chat")">
+    <span class="mr-mono" style="background:@MeetingRoomOverlay.Tint(Line.UserId)" aria-hidden="true">@MeetingRoomOverlay.Initials(Line.Name)</span>
+    <span class="t"><b>@Line.Name</b><small>@(Line.Body.Length > 0 ? Line.Body : Line.Attachments.Count > 1 ? $"{Line.Attachments.Count} images" : "Image")</small></span>
+    @if (thumb is not null) { <img src="@thumb" alt="" /> }
+</button>
+
+@code {
+    [Parameter, EditorRequired] public MeetingRoomState.ChatLine Line { get; set; } = default!;
+    [Parameter] public EventCallback OnOpen { get; set; }
+    [Parameter] public EventCallback OnDone { get; set; }
+
+    private Guid shown;
+    private string? thumb;
+    private CancellationTokenSource? timer;
+
+    protected override void OnParametersSet()
+    {
+        if (shown == Line.Id) return;
+        shown = Line.Id;
+        thumb = null;
+        timer?.Cancel(); timer?.Dispose();
+        timer = new CancellationTokenSource();
+        _ = HideLaterAsync(timer.Token);
+        if (Line.Attachments.Count > 0) _ = LoadThumbAsync(Line.Id, Line.Attachments[0].Id);
+    }
+
+    private async Task HideLaterAsync(CancellationToken ct)
+    {
+        try { await Task.Delay(5000, ct); }
+        catch (OperationCanceledException) { return; }
+        await InvokeAsync(() => ct.IsCancellationRequested ? Task.CompletedTask : OnDone.InvokeAsync());
+    }
+
+    private async Task LoadThumbAsync(Guid line, Guid image)
+    {
+        if (Services.GetService<ChatAttachments>() is not { } files) return;
+        var url = await files.GetAsync(image, thumb: true);
+        if (shown == line) { thumb = url; StateHasChanged(); }
+    }
+
+    public void Dispose() { timer?.Cancel(); timer?.Dispose(); }
+}

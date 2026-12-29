@@ -1,0 +1,160 @@
+/* Meeting chat (mockup ipop-meeting-chat): runs of messages, pictures, the composer with its tray, sending and failing,
+   deleting, "New messages", the new-message card, the enlarged picture over the video area, and the chat in a meeting's
+   details. Loaded after modules/meeting-rooms.css, v6/meeting-kit.css and modules/chat/video-gallery.css. */
+/* Messages in a row: one picture and name (gap 10 minutes, as in Chat) */
+.mc-lines { display: flex; flex-direction: column; }
+.mc-lines .mr-sysm { margin-top: 12px; }
+.mc-lines > :first-child { margin-top: 0; }
+.mc-lines .mr-m:not(:first-child) { margin-top: 12px; }
+.mr-m { position: relative; }
+.mc-lines .mr-m.run:not(:first-child) { margin-top: 4px; }
+.mr-m.run { padding-left: 37px; }
+.mr-m.run.mine { padding-left: 0; padding-right: 37px; }
+.mr-bub { max-width: 242px; }
+.mr-m.run .mr-bub p { margin-top: 0; }
+.mr-m.mine.run .mr-bub p { border-radius: 14px 4px 4px 14px; }
+
+/* Pictures: the Chat grid (.att-grid / .media-tile) in a 340 px panel */
+.mc-media { width: 242px; margin-top: 4px; position: relative; text-align: left; }
+.mr-m.run .mc-media { margin-top: 0; }
+.mc-media .att-grid { border-radius: 14px; }
+.mc-media .att-grid.g-1 .media-tile { aspect-ratio: var(--r); max-height: 260px; }
+.mc-media .att-grid.g-2 .media-tile { aspect-ratio: 1; }
+.mc-media .att-grid.g-3 { grid-template-rows: repeat(2, 84px); }
+.mc-media .att-grid.g-4 { grid-template-rows: repeat(2, 92px); }
+.mc-media .media-tile { min-height: 0; background: #2c2c2e; }
+.mr-meet .mc-media .media-tile:focus-visible { outline-offset: -3px; }
+.mine .mc-media.cap { background: #2e9e5b; padding: 3px; border-radius: 14px 14px 4px 14px; }
+.mine .mc-media.cap .att-grid { border-radius: 11px; }
+.mr-bub .mc-media.cap p { margin: 6px 0 0; border-radius: 0; background: none; display: block; }
+.mine .mr-bub .mc-media.cap p { padding: 0 8px 5px; margin-top: 5px; }
+.mc-media .more-overlay { position: absolute; inset: 0; display: grid; place-items: center; background: rgba(0,0,0,.55); color: #fff; font-size: 20px; font-weight: 650; }
+
+/* Composer */
+.mr-composer.mc-composer { display: block; padding: 10px 12px; }
+.mc-row { display: flex; gap: 8px; align-items: flex-end; }
+.mc-composer .mr-in-wrap { height: auto; min-height: 38px; border-radius: 19px; align-items: flex-end; padding: 0 5px 0 14px; }
+.mc-composer textarea.mr-in { display: block; height: 38px; max-height: 114px; padding: 9.5px 0; line-height: 19px; resize: none; overflow-y: auto; scrollbar-width: thin; box-shadow: none; border-radius: 0; margin: 0; }
+.mr-meet .mc-composer textarea.mr-in:focus-visible { outline: 0; box-shadow: none; }
+.mc-composer .mr-emoji-btn { margin-bottom: 5px; flex: none; }
+.mr-meet .mc-composer .mr-emoji-btn { color: #aeaeb2; }
+.mr-meet .mc-composer .mr-emoji-btn:hover { color: #fff; background: rgba(255,255,255,.1); }
+.mr-meet .mc-composer .mr-emoji-btn:disabled { opacity: .4; cursor: default; background: none; }
+.mr-meet .mc-composer .mr-emoji-btn svg.lucide { width: 18px; height: 18px; }
+.mc-tray { display: flex; gap: 6px; padding: 2px 0 10px; }
+.mc-th { position: relative; width: 56px; height: 56px; flex: none; }
+.mc-th img { width: 100%; height: 100%; object-fit: cover; display: block; border-radius: 10px; background: #2c2c2e; }
+.mr-meet .mc-th .rm { position: absolute; right: -4px; top: -4px; width: 22px; height: 22px; border-radius: 50%; background: #48484a; color: #fff; display: grid; place-items: center; box-shadow: 0 0 0 2px #1c1c1e; }
+.mr-meet .mc-th .rm:hover { background: var(--mr-red); }
+.mr-meet .mc-th .rm svg.lucide { width: 12px; height: 12px; stroke-width: 2.4; }
+.mc-err { display: flex; gap: 8px; align-items: flex-start; margin: 0 0 10px; padding: 9px 6px 9px 11px; border-radius: 12px; background: rgba(255,69,58,.14); color: #ffb4ad; font-size: 12.5px; line-height: 1.4; }
+.mc-err > div { flex: 1; min-width: 0; display: grid; gap: 5px; }
+.mc-err b { font-weight: 650; color: #ffd6d2; overflow-wrap: anywhere; }
+.mr-meet .mc-err svg.lucide { width: 16px; height: 16px; margin-top: 1px; }
+.mr-meet .mc-err button { width: 24px; height: 24px; margin: -3px 0; display: grid; place-items: center; border-radius: 50%; }
+.mc-drop { display: none; }
+.mr-chat.mc-over .mc-drop { position: absolute; inset: 8px; z-index: 12; border-radius: 13px; border: 2px dashed #3fae6c; background: #17241c; display: grid; place-content: center; justify-items: center; gap: 4px; text-align: center; pointer-events: none; }
+.mc-drop b { font-size: 15px; } .mc-drop span { font-size: 12.5px; color: #c7c7cc; max-width: 210px; }
+.mr-meet .mc-drop svg.lucide { width: 30px; height: 30px; color: #6fd497; margin-bottom: 6px; }
+
+/* Sending, not sent, empty */
+.mc-media .att-grid { background: #1c1c1e; }
+.mc-media.up .media-tile img { opacity: .5; }
+.mc-prog { position: absolute; left: 50%; top: 50%; width: 52px; height: 52px; margin: -26px; border-radius: 50%; background: rgba(0,0,0,.62); }
+.mr-meet .mc-prog button { position: absolute; inset: 0; display: grid; place-items: center; border-radius: 50%; color: #fff; }
+.mc-prog > svg { position: absolute; inset: 3px; width: 46px; height: 46px; transform: rotate(-90deg); }
+.mc-prog circle { fill: none; stroke-width: 3; stroke: rgba(255,255,255,.22); } .mc-prog circle + circle { stroke: #fff; stroke-linecap: round; }
+.mc-media.bad .media-tile img { opacity: .5; }
+.mc-st { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 6px; margin-top: 5px; font-size: 12px; color: #aeaeb2; }
+.mc-st.bad { color: #ff9d94; }
+.mc-st .why { display: inline-flex; align-items: center; gap: 6px; text-align: left; overflow-wrap: anywhere; }
+.mr-meet .mc-st svg.lucide { width: 14px; height: 14px; }
+.mr-meet .mc-st button { height: 28px; padding: 0 11px; border-radius: 999px; background: rgba(255,255,255,.12); color: #f5f5f7; font-size: 12px; font-weight: 600; }
+.mr-meet .mc-st button:hover { background: rgba(255,255,255,.2); }
+.mr-meet .mc-st button.q { background: none; padding: 0 6px; color: #c7c7cc; }
+.mc-empty { margin: auto; max-width: 236px; text-align: center; color: #aeaeb2; font-size: 13px; line-height: 1.45; }
+.mc-empty b { display: block; color: #f2f2f7; font-size: 14px; margin-bottom: 3px; }
+.mr-meet .mc-empty svg.lucide { width: 26px; height: 26px; margin: 0 auto 8px; display: block; color: #8e8e93; stroke-width: 1.5; }
+
+/* The enlarged picture: the Chat viewer, only over the video area */
+.mr-meet > .att-viewer.in-place { position: absolute; inset: 72px 22px 126px 22px; z-index: 6; border-radius: 14px; overflow: hidden; background: #131314; animation: none; box-shadow: inset 0 0 0 .5px rgba(255,255,255,.1); }
+.mr-meet:has(> .mr-chat) > .att-viewer.in-place { right: 378px; }
+.mr-meet:has(> .att-viewer.in-place) #mr-stage { visibility: hidden; }
+.in-place .av-backdrop { display: none; }
+.att-viewer.wa-gallery.in-place .av-stage { padding: 14px 64px; }
+.mr-meet .in-place .av-acts button, .mr-meet .in-place .av-nav { display: grid; place-items: center; }
+.mr-meet .in-place .av-nav { background: rgba(44,44,46,.9); color: #fff; }
+.att-viewer.in-place .lb-filmstrip { background: none; border: 0; }
+.mc-talk { position: absolute; left: 34px; bottom: 138px; z-index: 8; display: flex; align-items: center; gap: 8px; height: 32px; padding: 0 12px 0 5px; border-radius: 999px; background: rgba(0,0,0,.7); font-size: 12.5px; font-weight: 600; pointer-events: none; }
+.mc-talk .mr-mono { width: 22px; height: 22px; font-size: 9px; box-shadow: 0 0 0 2px var(--mr-green); }
+
+/* Deleting */
+.mr-meet .mc-x, .mc-hist .mc-x { position: absolute; top: 50%; right: calc(100% + 4px); margin-top: -14px; width: 28px; height: 28px; border: 0; border-radius: 50%; display: grid; place-items: center; background: #3a3a3c; color: #f2f2f7; opacity: 0; cursor: pointer; }
+.mr-m:not(.mine) .mc-x { right: auto !important; left: calc(100% + 4px); }
+.mr-meet .mc-x svg.lucide, .mc-hist .mc-x svg.lucide { width: 15px; height: 15px; }
+.mc-hold { position: relative; width: fit-content; } .mine .mc-hold { margin-left: auto; }
+.mr-m:hover .mc-x, .mr-m .mc-x:focus-visible { opacity: 1; }
+.mc-x:hover { background: var(--mr-red, #ff3b30) !important; color: #fff !important; }
+.mr-bub p.mc-gone, .mr-m.mine .mr-bub p.mc-gone { display: inline-flex; align-items: center; gap: 6px; background: none; color: #aeaeb2; font-style: italic; box-shadow: inset 0 0 0 1px rgba(255,255,255,.16); padding: 6px 11px; border-radius: 14px; }
+.mr-meet .mc-gone svg.lucide, .mc-hist .mc-gone svg.lucide { width: 14px; height: 14px; }
+.mc-menu-scrim { position: fixed; inset: 0; z-index: 8; }
+.mc-menu { scroll-margin: 10px; position: absolute; z-index: 9; top: calc(100% + 6px); right: 0; width: 196px; border-radius: 14px; overflow: hidden; background: #3a3a3c; box-shadow: 0 14px 40px rgba(0,0,0,.55); text-align: left; }
+.mr-m:not(.mine) .mc-menu { right: auto; left: 0; }
+.mc-menu button { border: 0; background: none; font: inherit; width: 100%; height: 46px; padding: 0 14px; display: flex; align-items: center; justify-content: space-between; font-size: 15px; color: #f5f5f7; }
+.mc-menu button + button { border-top: .5px solid rgba(255,255,255,.14); }
+.mc-menu .del { color: #ff9d94; }
+.mc-menu svg.lucide { width: 17px; height: 17px; }
+
+/* A new message while the chat is closed; "New messages" */
+.mr-meet .mc-peek { position: absolute; right: 32px; bottom: 128px; z-index: 8; animation: mr-pop .3s var(--mr-ease); display: flex; align-items: center; gap: 10px; width: 284px; padding: 9px 10px; border-radius: 16px; background: #2c2c2e; border: .5px solid rgba(255,255,255,.16) !important; box-shadow: 0 16px 40px rgba(0,0,0,.5); text-align: left; }
+.mc-peek .mr-mono { width: 32px; height: 32px; font-size: 11px; flex: none; } .mc-peek .t { flex: 1; min-width: 0; } .mc-peek b { display: block; font-size: 13px; } .mc-peek small { display: block; font-size: 12.5px; color: #c7c7cc; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.mc-peek img { width: 44px; height: 36px; border-radius: 7px; object-fit: cover; }
+.mc-new { display: flex; align-items: center; gap: 10px; margin: 14px 0 2px; color: #7ddb9f; font-size: 12px; font-weight: 600; } .mc-new::before, .mc-new::after { content: ""; flex: 1; height: 1px; background: rgba(125,219,159,.35); }
+
+/* In the meeting's details (light and dark follow the app) */
+.mk-detail .ir.chat .v { font-weight: 600; }
+.mc-hist { display: flex; flex-direction: column; min-height: 0; background: var(--surface); }
+.mc-hist-top { display: flex; align-items: center; gap: 10px; padding: 14px 16px; border-bottom: 1px solid var(--line-soft); }
+.mc-hist-top button { width: 36px; height: 36px; border: 0; border-radius: 10px; background: var(--tray); color: var(--ink); display: grid; place-items: center; cursor: pointer; flex: none; } .mc-hist-top .lucide { width: 18px; height: 18px; }
+.mc-hist-top b { display: block; font-size: 16px; color: var(--ink); } .mc-hist-top span { display: block; font-size: 12.5px; color: var(--ink-2); }
+.mc-hist .mr-msgs { padding: 16px; overflow: visible; font-size: 14px; }
+.mc-hist-note { padding: 28px 16px; text-align: center; font-size: 13.5px; color: var(--ink-2); }
+.mc-hist-note button { border: 0; background: none; color: #0a84ff; font: inherit; font-weight: 600; cursor: pointer; }
+.mc-hist .mr-nm { color: var(--ink); } .mc-hist .mr-nm time { color: var(--ink-2); }
+.mc-hist .mr-bub { max-width: 330px; } .mc-hist .mr-bub p { color: var(--ink); } .mc-hist .mr-m.mine .mr-bub p { color: #fff; } .mc-hist .mc-media { width: 300px; }
+.mc-hist .mc-media .att-grid.g-3 { grid-template-rows: repeat(2, 100px); } .mc-hist .mc-media .att-grid.g-4 { grid-template-rows: repeat(2, 112px); }
+.mc-hist .mr-bub p.mc-gone, .mc-hist .mr-m.mine .mr-bub p.mc-gone { color: var(--ink-2); box-shadow: inset 0 0 0 1px var(--line); }
+.mc-hist-foot { padding: 12px 16px; border-top: 1px solid var(--line-soft); font-size: 12.5px; color: var(--ink-2); line-height: 1.45; }
+
+/* Pictures in the chat beside a recording: said, not shown */
+.mrt-bub .mrt-pics { color: #d1d1d6; }
+.mrt-pics small { display: block; font-size: 12px; color: #a1a1a6; }
+
+/* Phone */
+@media (max-width: 767px), (max-height: 500px) and (max-width: 932px) and (pointer: coarse) {
+  body .mr-bub { max-width: 280px; }
+  body .mc-media { width: 264px; }
+  body .mc-media .att-grid.g-4 { grid-template-rows: repeat(2, 100px); }
+  body .mc-composer .mr-in-wrap { min-height: 44px; border-radius: 22px; padding: 0 2px 0 14px; }
+  body .mc-composer textarea.mr-in { height: 44px; padding: 12px 0; line-height: 20px; max-height: 124px; font-size: 16px; }
+  body .mc-composer .mr-emoji-btn { margin-bottom: 0; } body .mc-composer .mr-emoji-btn + .mr-emoji-btn { margin-left: -6px; }
+  body .mr-meet .mc-th .rm { width: 26px; height: 26px; right: -6px; top: -6px; } body .mr-meet .mc-th .rm::after { content: ""; position: absolute; inset: -9px; }
+  body .mc-th { width: 60px; height: 60px; } body .mc-tray { gap: 9px; padding-top: 6px; }
+  body .mr-meet .mc-st button { height: 40px; padding: 0 14px; font-size: 13px; } body .mr-meet .mc-err button { width: 40px; height: 40px; margin: -9px -6px; }
+  body .mc-x { display: none !important; }
+  body .mc-talk { left: 12px; z-index: 23; bottom: calc(184px + var(--m-safe-b, 0px)); }
+  body .mc-hist-top button { width: 44px; height: 44px; }
+  body .mk-detail .ir.chat .v { min-width: 44px; min-height: 44px; }
+  body .mr-meet > .att-viewer.in-place { inset: 0 0 calc(110px + var(--m-safe-b, 0px)) 0; border-radius: 0; z-index: 22; background: #0b0b0c; padding-bottom: 0; }
+  body .mr-meet:has(> .att-viewer.in-place) :is(.ph-sheet, .ph-scrim) { visibility: hidden; }
+  body .in-place .av-nav, body .in-place .lb-zoom-grp, body .in-place .lb-sep { display: none !important; }
+  body .att-viewer.wa-gallery.in-place .av-stage { padding: 8px; }
+  body .att-viewer.wa-gallery.in-place .lb-sender { display: flex; }
+  body .mr-meet .in-place .av-acts button { width: 44px; height: 44px; }
+  body .mr-meet .mc-peek { left: 20px; right: 20px; width: auto; top: calc(72px + var(--m-safe-t, 0px)); bottom: auto; }
+  /* Under "You're muted" and the other sound alerts, which use the same place. */
+  body .mr-meet:has(.mx-muted-live > *) .mc-peek { top: calc(150px + var(--m-safe-t, 0px)); }
+  body .mc-lines img { -webkit-touch-callout: none; }
+  body [data-mc-hold] { -webkit-user-select: none; user-select: none; }
+}
+@media (prefers-reduced-motion: reduce) { .mr-meet .mc-peek { animation: none; } }

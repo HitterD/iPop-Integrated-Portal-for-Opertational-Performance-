@@ -14,12 +14,13 @@
     var isGallery = activeCtx is not null || kind is AttachmentKind.Image or AttachmentKind.Video;
     var stripItems = FilmstripItems;
 
-    <div class="att-viewer @(isGallery ? "wa-gallery" : "")" role="dialog" aria-modal="true" aria-label="@att.FileName">
+    <div class="att-viewer @(isGallery ? "wa-gallery" : "") @(InPlace ? "in-place" : "")" role="dialog" aria-modal="@(InPlace ? "false" : "true")" aria-label="@att.FileName">
         <div class="av-backdrop" @onclick="RequestClose"></div>
 
         <LightboxHeader Attachment="att"
                         MediaContext="activeCtx"
                         Kind="kind"
+                        Compact="Compact"
                         BlobUrl="@blobUrl"
                         Index="@Index"
                         TotalCount="@(Siblings?.Count ?? 1)"
@@ -117,7 +118,7 @@
             }
         </div>
 
-        @if (kind == AttachmentKind.Image && !loading && error is null)
+        @if (kind == AttachmentKind.Image && !loading && error is null && !Compact)
         {
             var pct = (int)Math.Round(zoom * 100);
             var hint = isActualSize
@@ -146,6 +147,10 @@
     [Parameter] public AttachmentDto? Attachment { get; set; }
     [Parameter] public IReadOnlyList<AttachmentDto>? Siblings { get; set; }
     [Parameter] public IReadOnlyList<RoomMediaItemDto>? MediaItems { get; set; }
+    /// Fills the area its container gives it instead of the whole screen; what is around it stays in use (a meeting).
+    [Parameter] public bool InPlace { get; set; }
+    /// Only zoom, download and close, in English.
+    [Parameter] public bool Compact { get; set; }
     [Parameter] public EventCallback OnClose { get; set; }
     [Parameter] public EventCallback<AttachmentDto> OnNavigate { get; set; }
     [Parameter] public Func<AttachmentDto, Guid?>? ConvertedPdf { get; set; }

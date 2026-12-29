@@ -37,6 +37,8 @@ public class AuthState(HttpClient http, IJSRuntime js)
 
     /// The current access token for Hub connections (ChatState, etc.). Null when signed out.
     public string? AccessToken => _accessToken;
+    /// Absolute address of an API path, for requests a script makes itself (uploads with progress).
+    public string ApiUrl(string path) => new Uri(http.BaseAddress!, path).ToString();
 
     /// What the SignalR hubs present on every (re)connect. After sleep or a long outage the cached token is dead and the
     /// negotiate would fail until an unrelated request refreshed it, so renew first when under a minute of life remains.

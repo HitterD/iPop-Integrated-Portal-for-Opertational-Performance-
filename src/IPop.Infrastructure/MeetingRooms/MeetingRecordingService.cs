@@ -237,8 +237,6 @@ public sealed class MeetingRecordingService(IPopDbContext db, ILiveKitRoomAdmin 
 
         row.Status = MeetingRecordingStatus.Deleted;
         await db.SaveChangesAsync(ct);
-        // The chat saved with it goes with it (its booking's chat was kept only for this recording).
-        await DeleteChatAsync(db, row.Id, CancellationToken.None);
         // The row is Deleted from here on (players and tickets answer 404); the file cleanup must finish even if the
         // caller goes away, so it does not use the request token.
         if (RecordingPaths.NasFile(config["MeetingRooms:NasFolder"] ?? "/sja/SJA SPJ/ICT/recordings", row.NasPath) is { } path && nas is { HasServiceAccount: true })
@@ -259,10 +257,6 @@ public sealed class MeetingRecordingService(IPopDbContext db, ILiveKitRoomAdmin 
         if (fileCache is not null) await fileCache.EvictAsync(row.Id, CancellationToken.None);
         return null;
     }
-
-    /// Removes the in-meeting chat lines saved with a recording (delete for everyone, and the retention purge).
-    public static Task<int> DeleteChatAsync(IPopDbContext db, Guid recordingId, CancellationToken ct) =>
-        db.MeetingChatMessages.Where(m => m.RecordingId == recordingId).ExecuteDeleteAsync(ct);
 
     /// A Processing recording deleted before the upload: its finished file in the spool folder goes too (best effort).
     private void DeleteSpool(MeetingRecording row)

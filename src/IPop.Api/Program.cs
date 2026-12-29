@@ -353,6 +353,8 @@ builder.Services.AddSingleton(new IPop.Infrastructure.MeetingRooms.RecordingTick
 builder.Services.AddHostedService<IPop.Infrastructure.MeetingRooms.MeetingRecordingWorker>();
 // Every 30 s: removes people no longer allowed in a hall room (booking ended / next booking / removed attendee) and keeps the room's booking metadata fresh.
 builder.Services.AddHostedService<IPop.Infrastructure.MeetingRooms.MeetingRoomBookingWorker>();
+// Every 10 min: meeting chat older than 30 days after the meeting, and picture files of deleted messages.
+builder.Services.AddHostedService<IPop.Infrastructure.MeetingRooms.MeetingChatCleanup>();
 // Someone taken off a running meeting goes out at once, and again whenever their old LiveKit token brings them back.
 builder.Services.AddHostedService<IPop.Infrastructure.MeetingRooms.MeetingRemovalGuard>();
 

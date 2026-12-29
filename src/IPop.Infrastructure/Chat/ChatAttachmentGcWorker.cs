@@ -90,7 +90,7 @@ public sealed class ChatAttachmentGcWorker(IServiceScopeFactory scopes, ILogger<
     }
 
     /// True when the file is gone afterwards (deleted now, or already missing).
-    private static async Task<bool> DeleteFileAsync(Guid attachmentId, string server, string path, IFileAccessService? files, string? contentRoot,
+    internal static async Task<bool> DeleteFileAsync(Guid attachmentId, string server, string path, IFileAccessService? files, string? contentRoot,
         ILogger log, CancellationToken ct)
     {
         if (string.IsNullOrWhiteSpace(path)) return true;

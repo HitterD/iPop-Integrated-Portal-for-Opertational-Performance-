@@ -1,0 +1,34 @@
+@* "Meeting chat" in a room meeting's details: how much there is and until when. Asks the API, which answers only the people of
+   the meeting (never someone taken off it): without an answer, or without messages, there is no row. *@
+@using IPop.Application.MeetingRooms
+@inject AuthState Auth
+
+@if (summary is { Messages: > 0 } s)
+{
+    <div class="ir chat">
+        <span class="tile t-teal"><i data-lucide="message-circle" aria-hidden="true"></i></span>
+        <span class="t"><b>Meeting chat</b><span>@Count(s.Messages, "message")@(s.Images > 0 ? ", " + Count(s.Images, "image") : "") · kept until @s.KeptUntil.ToLocalTime().ToString("d MMMM", System.Globalization.CultureInfo.InvariantCulture)</span></span>
+        <button type="button" class="v blue" @onclick="OnOpen">Open</button>
+    </div>
+}
+
+@code {
+    [Parameter, EditorRequired] public Guid MeetingId { get; set; }
+    [Parameter] public EventCallback OnOpen { get; set; }
+
+    private MeetingChatSummaryDto? summary;
+    private Guid asked;
+
+    private static string Count(int n, string word) => $"{n} {word}{(n == 1 ? "" : "s")}";
+
+    protected override async Task OnParametersSetAsync()
+    {
+        if (asked == MeetingId) return;
+        var id = asked = MeetingId;
+        summary = null;
+        MeetingChatSummaryDto? answer = null;
+        try { answer = (await Auth.GetResultAsync<MeetingChatSummaryDto>($"/api/meeting-rooms/meetings/{id}/chat/summary")).Value; }
+        catch (Exception e) when (e is HttpRequestException or TaskCanceledException or System.Text.Json.JsonException) { }
+        if (asked == id) summary = answer;
+    }
+}
