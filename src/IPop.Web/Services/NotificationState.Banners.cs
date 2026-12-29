@@ -31,6 +31,8 @@ public partial class NotificationState
 
     private void AddBanner(ShellNotificationItem item, bool stays = false, Guid? keptEdit = null)
     {
+        // A newer copy of the same document: one card, not two that stay.
+        if (keptEdit is not null && _activeBanners.FirstOrDefault(b => b.KeptEdit == keptEdit) is { } older) DismissBanner(older.Id);
         while (_activeBanners.Count >= 3)
         {
             // The oldest that would leave by itself anyway; one that stays (the summary) is not pushed out by newer ones.

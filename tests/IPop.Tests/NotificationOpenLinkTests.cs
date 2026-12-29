@@ -23,6 +23,9 @@ public class NotificationOpenLinkTests
         /// Known to the server, not on the first page.
         public List<FakeRow> Further { get; } = [];
         public List<string> Reads { get; } = [];
+        /// State of the kept copy; null = 404.
+        public string? CopyState { get; set; } = "available";
+        public bool CopyUnknown { get; set; }
 
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage req, CancellationToken ct)
         {
@@ -41,6 +44,10 @@ public class NotificationOpenLinkTests
                 return rows.Count == 0 ? new(HttpStatusCode.NotFound) : FakeGroups.Json(new { key, items = rows.Select(r => r.Latest), total = rows.Count });
             }
             if (path == "/api/notifications/v1/preferences") return FakeGroups.Json(new { quietHoursEnabled = false, mutedTypes = "" });
+            if (path == $"/api/onlyoffice/kept-edits/{Copy}/download") return new(CopyState == "available" ? HttpStatusCode.ServiceUnavailable : HttpStatusCode.Gone);
+            if (path == $"/api/onlyoffice/kept-edits/{Copy}")
+                return CopyUnknown ? new(HttpStatusCode.ServiceUnavailable) : CopyState is null ? new(HttpStatusCode.NotFound)
+                    : FakeGroups.Json(new { id = Copy, fileName = "Plan.docx", server = "spj", folder = "/home", reason = "nas_error", state = CopyState, refusedAt = DateTime.UtcNow, expiresAt = DateTime.UtcNow.AddDays(30), sharedEdit = false });
             if (path.EndsWith("/read")) { Reads.Add(path); return FakeGroups.Json(new { }); }
             return new(HttpStatusCode.NotFound);
         }
@@ -197,6 +204,50 @@ public class NotificationOpenLinkTests
         await cut.InvokeAsync(() => Button(cut).Instance.OnDone.InvokeAsync());
         cut.WaitForAssertion(() => Assert.Empty(cut.FindAll(".nb-acts")));
         Assert.Single(api.Reads);
+    }
+
+    /// The banner stays for hours; meanwhile the document was saved, or the copy is gone.
+    [Theory]
+    [InlineData("available", "The download didn’t finish. Your copy is still available.", true)]
+    [InlineData("editing", "The document is still open. Close it, then try again.", true)]
+    [InlineData("saved", "Your edits are in the file on the NAS now, so there is nothing to download.", false)]
+    [InlineData("expired", "Your edited copy is no longer available.", false)]
+    [InlineData("missing", "Your edited copy is no longer available.", false)]
+    [InlineData(null, "Your edited copy is no longer available.", false)]
+    [InlineData("unknown", "The download didn’t finish. Your copy is still available.", true)]
+    public async Task A_failed_download_says_whether_there_is_still_a_copy(string? state, string text, bool button)
+    {
+        var (ctx, api, notifs, _) = Start();
+        using var _ctx = ctx;
+        (api.CopyState, api.CopyUnknown) = (state, state == "unknown");
+        var cut = ctx.Render<GlobalNotificationBanner>();
+        await cut.InvokeAsync(() => notifs.OnNotificationReceived(Live(KeptEditNotice.EventType, "Edits not saved: Plan.docx", Url)));
+        cut.WaitForAssertion(() => Assert.NotNull(cut.Find(".toast-action")));
+        cut.Find(".toast-action").Click();
+        cut.WaitForAssertion(() => Assert.Equal(text, cut.Find(".nb-desc").TextContent));
+        Assert.Equal(button ? 1 : 0, cut.FindAll(".toast-action").Count);
+        Assert.Single(notifs.ActiveBanners);   // it still stays until closed
+    }
+
+    [Fact]
+    public async Task A_newer_copy_takes_the_place_of_its_older_banner_with_a_fresh_button()
+    {
+        var (ctx, api, notifs, _) = Start();
+        using var _ctx = ctx;
+        api.CopyState = "available";
+        var cut = ctx.Render<GlobalNotificationBanner>();
+        await cut.InvokeAsync(() => notifs.OnNotificationReceived(Live(KeptEditNotice.EventType, "First", Url)));
+        cut.WaitForAssertion(() => Assert.NotNull(cut.Find(".toast-action")));
+        cut.Find(".toast-action").Click();
+        cut.WaitForAssertion(() => Assert.Contains("Try again", cut.Find(".toast-action").TextContent));
+
+        await cut.InvokeAsync(() =>
+        {
+            notifs.OnNotificationReceived(Live(KeptEditNotice.EventType, "Second", Url));
+            notifs.OnNotificationReceived(Live(KeptEditNotice.EventType, "Another document", $"/notifications?open=kept-edit:{Guid.NewGuid()}"));
+        });
+        cut.WaitForAssertion(() => Assert.Equal(["Second", "Another document"], cut.FindAll(".nb-title").Select(e => e.TextContent)));
+        Assert.All(cut.FindAll(".toast-action"), b => Assert.Equal("Download", b.TextContent.Trim()));
     }
 
     [Fact]

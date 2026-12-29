@@ -69,7 +69,7 @@ async function open(browser, { phone = false, dark = false, rows = ROWS(), hidde
   });
   s.push = (eventType, title, body, targetUrl, priority, id) => s.hub.send(JSON.stringify({ type: 1, target: 'notificationReceived', arguments: [{ requestId: id, userId: guid(1), status: 'delivered',
     channel: 'signalr', attemptCount: 1, deliveredAt: new Date().toISOString(), title, body, eventType, priority, targetUrl }] }) + RS);
-  s.pushKept = () => s.push('files.edits_kept', TITLE, BODY, LINK, 'high', guid(12));
+  s.pushKept = (id = guid(12)) => s.push('files.edits_kept', TITLE, BODY, LINK, 'high', id);
   s.shot = async name => { if (SHOT) { await sleep(700); await page.screenshot({ path: `${SHOT}/${name}${phone ? '-phone' : '-desk'}${dark ? '-dark' : ''}${process.env.LONG ? '-long' : ''}.png` }); } };
   s.path = () => { const u = new URL(page.url()); return u.pathname + u.search; };
   s.title = () => page.locator('.notifs-dt-title').innerText();
@@ -155,6 +155,17 @@ async function banner(browser, opt) {
     assert.equal(await page.locator('.notifs-v6.m-detail').count(), 0);
     assert.equal(s.path(), '/notifications');
   }
+  // Saved meanwhile: the old banner says so, and a second one for the same copy never stands beside it.
+  await s.start('/files');
+  s.pushKept(guid(21)); s.pushKept(guid(22));
+  await page.locator(download).waitFor();
+  await sleep(500);
+  assert.equal(await page.locator('.apple-banner').count(), 1, 'one banner for one copy');
+  s.failDownload = true; s.state = 'saved';
+  await page.locator(download).click();
+  await page.getByText('Your edits are in the file on the NAS now').waitFor();
+  assert.equal(await page.locator(download).count(), 0);
+  await s.shot('banner-saved');
   await s.end();
 }
 
