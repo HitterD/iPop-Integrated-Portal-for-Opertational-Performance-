@@ -110,7 +110,9 @@ public class MeetingRingPushTests
                 foreach (var lane in Enum.GetValues<PushLane>()) await Worker().ProcessAsync(lane, from.AddSeconds(i), default);
         }
 
-        public PushDispatcher Worker() => new(T.Verify(), Out, Dp, NullLogger<PushDispatcher>.Instance, native: Out, meetingRings: Rings);
+        /// False = Calls & Meetings has not registered its side.
+        public bool Registered { get; set; } = true;
+        public PushDispatcher Worker() => new(T.Verify(), Out, Dp, NullLogger<PushDispatcher>.Instance, native: Out, meetingRings: Registered ? Rings : null);
         public List<PushDelivery> Rows() => T.Verify().PushDeliveries.AsNoTracking().Include(d => d.Job).ToList();
         public void Dispose() => T.Dispose();
     }
@@ -157,7 +159,7 @@ public class MeetingRingPushTests
 
     [Theory]
     [InlineData(true)]
-    [InlineData(false)]   // the API restarted: nobody wrote the end down
+    [InlineData(false)]   // as Calls & Meetings does it: only ExpiresAt says so
     public async Task Missed_TakesTheRingAway_AndLeavesTheInvitation(bool endWritten)
     {
         using var w = new World();
@@ -293,6 +295,19 @@ public class MeetingRingPushTests
         Assert.DoesNotContain("483", Assert.Single(w.Out.Web).P.Body);
     }
 
+    [Fact]
+    public async Task WithoutCallsAndMeetings_NoRing_AndTheInvitationComesAtOnce()
+    {
+        using var w = new World { Registered = false };
+        w.Device();
+        w.Invite();
+
+        await w.RunAsync(Now, 3);
+
+        Assert.Equal(["notif"], w.Out.Kinds);
+        Assert.All(w.T.Verify().PushJobs.AsNoTracking().ToList(), j => Assert.True(j.ExpandedAt is not null && j.LastError is null));
+    }
+
     // ── Decline ───────────────────────────────────────────────────────────────
 
     private sealed class Answers : IMeetingRingAnswers
@@ -304,27 +319,47 @@ public class MeetingRingPushTests
     private static string Token(IDataProtectionProvider dp, string purpose, Guid a, Guid b, TimeSpan life) =>
         dp.CreateProtector(purpose).ToTimeLimitedDataProtector().Protect($"{a:N}|{b:N}", life);
 
+    private static async Task<WebApplication> HostAsync(World w, Answers? answers)
+    {
+        var b = WebApplication.CreateBuilder();
+        b.WebHost.UseUrls("http://127.0.0.1:0");
+        b.Logging.ClearProviders();
+        b.Services.AddScoped(_ => w.T.Verify());
+        b.Services.AddSingleton(Dp).AddSingleton(new PushOptions()).AddSingleton(new FcmOptions()).AddSingleton<PushQueue>();
+        b.Services.AddSingleton((ICallService)RemoteAuthHost.Noop.For(typeof(ICallService)));
+        b.Services.AddSignalR();
+        b.Services.AddAuthentication(); b.Services.AddAuthorization();
+        b.Services.AddRateLimiter(o => o.AddPolicy("push-action", _ => System.Threading.RateLimiting.RateLimitPartition.GetNoLimiter("")));
+        if (answers is not null) b.Services.AddSingleton<IMeetingRingAnswers>(answers);
+        var app = b.Build();
+        app.UseAuthentication(); app.UseAuthorization();
+        app.MapPush();
+        await app.StartAsync();
+        return app;
+    }
+
+    private static async Task<HttpStatusCode> PostAsync(WebApplication app, string token, string action)
+    {
+        using var http = new HttpClient { BaseAddress = new Uri(app.Urls.First()) };
+        return (await http.PostAsJsonAsync("/api/push/meeting-ring-action", new { token, action })).StatusCode;
+    }
+
+    [Fact]
+    public async Task Decline_WithoutCallsAndMeetings_IsNotFound()
+    {
+        using var w = new World();
+        await using var app = await HostAsync(w, null);
+        var token = Token(Dp, PushDispatcher.MeetingRingActionPurpose, Guid.NewGuid(), w.Me.Id, TimeSpan.FromMinutes(1));
+        Assert.Equal(HttpStatusCode.NotFound, await PostAsync(app, token, "decline"));
+    }
+
     [Fact]
     public async Task Decline_OnlyWithATokenOfThatRing()
     {
         using var w = new World();
         var answers = new Answers();
-        var b = WebApplication.CreateBuilder();
-        b.WebHost.UseUrls("http://127.0.0.1:0");
-        b.Logging.ClearProviders();
-        b.Services.AddScoped(_ => w.T.Verify());
-        b.Services.AddSingleton(Dp).AddSingleton<IMeetingRingAnswers>(answers).AddSingleton(new PushOptions()).AddSingleton(new FcmOptions()).AddSingleton<PushQueue>();
-        b.Services.AddSingleton((ICallService)RemoteAuthHost.Noop.For(typeof(ICallService)));
-        b.Services.AddSignalR();
-        b.Services.AddAuthentication(); b.Services.AddAuthorization();
-        b.Services.AddRateLimiter(o => o.AddPolicy("push-action", _ => System.Threading.RateLimiting.RateLimitPartition.GetNoLimiter("")));
-        await using var app = b.Build();
-        app.UseAuthentication(); app.UseAuthorization();
-        app.MapPush();
-        await app.StartAsync();
-        using var http = new HttpClient { BaseAddress = new Uri(app.Urls.First()) };
-        async Task<HttpStatusCode> Post(string token, string action = "decline") =>
-            (await http.PostAsJsonAsync("/api/push/meeting-ring-action", new { token, action })).StatusCode;
+        await using var app = await HostAsync(w, answers);
+        Task<HttpStatusCode> Post(string token, string action = "decline") => PostAsync(app, token, action);
 
         var (ring, minute) = (Guid.NewGuid(), TimeSpan.FromMinutes(1));
         var good = Token(Dp, PushDispatcher.MeetingRingActionPurpose, ring, w.Me.Id, minute);
