@@ -17,6 +17,22 @@ public static class NotificationQuiet
 {
     public const string Info = NotificationViews.QuietInfo, Muted = "muted", QuietHours = "quiet_hours", Busy = "busy", Important = "important_only", Silent = "silent";
 
+    /// Only the push was held back: the apps still get it live and decide themselves (the Notifier shows a mention during quiet
+    /// hours, and what came while Busy afterwards). For the summary; clients never see these as quietReason (ForClients).
+    public const string PushQuietHours = "push_quiet_hours", PushBusy = "push_busy";
+
+    /// What the 08:00/13:00 summary counts. Not INFO, muted categories or lines that are quiet by design.
+    internal static readonly string[] InSummary = [Important, QuietHours, Busy, PushQuietHours, PushBusy];
+
+    /// The mark for a push that is held back now although the notification goes out live. Null for the rest (a muted type...).
+    internal static string? PushOnly(string? reason) => reason switch { QuietHours => PushQuietHours, Busy => PushBusy, _ => null };
+
+    /// quietReason as the apps know it: any value there means "no pop-up" to the Notifier.
+    public static string? ForClients(string? reason) => reason is PushQuietHours or PushBusy ? null : reason;
+
+    /// Why only the push was held back ("quiet_hours", "busy"): in the summary, although quietReason is empty.
+    public static string? PushHeld(string? reason) => reason switch { PushQuietHours => QuietHours, PushBusy => Busy, _ => null };
+
     public static async Task<Dictionary<Guid, string>> ReasonsAsync(IPopDbContext db, IReadOnlyCollection<Guid> userIds, QuietFacts f, NotificationOptions options, DateTime now, CancellationToken ct)
     {
         var reasons = new Dictionary<Guid, string>();

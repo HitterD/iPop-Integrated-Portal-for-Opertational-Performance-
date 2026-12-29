@@ -376,6 +376,9 @@ public sealed class NotificationGatewayService(
         var quiet = silent ? deliveryUsers.ToDictionary(u => u, _ => NotificationQuiet.Silent)
             : await NotificationQuiet.ReasonsAsync(db, deliveryUsers, new QuietFacts(request.EventType, request.TargetUrl, request.Priority, request.TagMask, request.ActorUserId, levels.GetValueOrDefault), opts, now, ct);
         var silenced = quiet.Keys.ToHashSet();
+        // Busy: the apps hold these themselves, but the push is dropped when it is sent. The summary counts them.
+        var pushHeld = request.EventType == "chat.emergency" ? []
+            : (await NotificationQuiet.BusyAsync(db, deliveryUsers.Where(u => !silenced.Contains(u)).ToList(), now, ct)).ToHashSet();
         foreach (var d in deliveries)
         {
             var lastSeen = userPresence.GetValueOrDefault(d.UserId);
@@ -394,6 +397,7 @@ public sealed class NotificationGatewayService(
                 d.QuietReason = why;
                 logger.LogDebug("Notification quiet ({Reason}): user {UserId}, request {RequestId}", why, d.UserId, d.RequestId);
             }
+            else if (pushHeld.Contains(d.UserId)) d.QuietReason = NotificationQuiet.PushBusy;
 
             // v2: enqueue a real send job here; v1 stub marks delivered + logs.
             logger.LogInformation("Notification delivery stub: {Status} -> user {UserId} via {Channel} (request {RequestId})",

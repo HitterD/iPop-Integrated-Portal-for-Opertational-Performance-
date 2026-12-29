@@ -53,7 +53,7 @@ public static partial class ChatEndpoints
 
     /// POST /api/chat/messages/{parentId}/thread/read: the page showed this thread up to reply UpTo while attended.
     /// A thread that is not the caller's, or a reply of another thread, answers 404 and changes nothing.
-    internal static async Task<IResult> MarkThreadReadAsync(Guid parentId, ThreadReadBody body, HttpContext http, IPopDbContext db,
+    internal static async Task<IResult> MarkThreadReadAsync(Guid parentId, ThreadReadBody body, HttpContext http, IPopDbContext db, IRealtime realtime,
         [Microsoft.AspNetCore.Mvc.FromServices] IPop.Application.Notifications.INotificationNeeds? needs = null, ILogger<ChatHub>? log = null)
     {
         var userId = await GetUserIdAsync(http, db);
@@ -64,7 +64,9 @@ public static partial class ChatEndpoints
             .Select(m => new { m.RoomId, m.CreatedAt })
             .FirstOrDefaultAsync(http.RequestAborted);
         if (reply is null) return Results.NotFound();
-        await IPop.Infrastructure.Chat.ChatMentionNeeds.MarkThreadReadAsync(db, needs, userId.Value, reply.RoomId, parentId, reply.CreatedAt, log);
+        if (await IPop.Infrastructure.Chat.ChatMentionNeeds.MarkThreadReadAsync(db, needs, userId.Value, reply.RoomId, parentId, reply.CreatedAt, log)
+            && http.User.FindFirst("nik")?.Value is { } nik)
+            await realtime.ToUserAsync(nik, RealtimeEvents.NotificationsChanged, ct: CancellationToken.None);
         return Results.NoContent();
     }
 }
