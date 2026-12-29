@@ -1,3 +1,5 @@
+using IPop.Application.Notifications;
+
 namespace IPop.Notifier.Core;
 
 /// The summary that has not been on screen yet (pop-ups paused, Do Not Disturb, full screen, Busy, no room). There is
@@ -20,4 +22,18 @@ public sealed record PendingDigest(DateTime At, int Total, Dictionary<string, in
     /// Is a row that came in at <paramref name="at"/> part of it? Later ones belong to the next summary, and earlier ones
     /// were in the last one on screen (<paramref name="shownAt"/>, null = none yet).
     public bool Covers(DateTime at, DateTime? shownAt) => at <= At && (shownAt is not { } shown || at > shown);
+
+    /// Could this later row have been part of it? A conversation has one row, and a new message moves its time forward.
+    public bool MayHaveMoved(DateTime at, string? eventType) => at > At && eventType == "chat.message";
+
+    /// The rows of a recount: the <paramref name="covered"/> ones, then as many <paramref name="moved"/> conversations as the
+    /// summary had chats that are not found any more. The summary does not say which chats it counted, so a new chat can stand
+    /// in for one that was read; the number never exceeds the server's.
+    public List<T> Recount<T>(IEnumerable<T> covered, IEnumerable<T> moved, Func<T, string> categoryOf)
+    {
+        var rows = covered.Take(Total).ToList();
+        var missing = ByCategory.GetValueOrDefault(NotificationCategory.Chat) - rows.Count(r => categoryOf(r) == NotificationCategory.Chat);
+        rows.AddRange(moved.Take(Math.Clamp(missing, 0, Total - rows.Count)));
+        return rows;
+    }
 }
