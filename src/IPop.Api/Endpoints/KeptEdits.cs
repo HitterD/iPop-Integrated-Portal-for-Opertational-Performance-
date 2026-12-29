@@ -9,9 +9,12 @@ using Microsoft.EntityFrameworkCore;
 
 namespace IPop.Api.Endpoints;
 
-/// <summary>What the page and the notification get. No NAS account and no other person's name.</summary>
+/// <summary>
+/// What the page and the notification get. No NAS account and no other person's name. <c>DownloadedAt</c> is the reader's own
+/// and is left out of the event, which goes to everyone who edited.
+/// </summary>
 public sealed record KeptEditDto(Guid Id, string FileName, string Server, string Folder, string Reason, string State,
-    DateTime RefusedAt, DateTime ExpiresAt, bool SharedEdit);
+    DateTime RefusedAt, DateTime ExpiresAt, bool SharedEdit, DateTime? DownloadedAt = null);
 
 /// <summary>
 /// Remembers the ONLYOFFICE saves that did not reach the NAS, one row per document session, so the people who made the
@@ -42,7 +45,8 @@ public sealed class KeptEdits(IPopDbContext db, IRealtime realtime, ILogger<Kept
     public async Task RefusedAsync(string docKey, string server, string path, string reason, IReadOnlyCollection<Guid> editors, bool closed)
     {
         var known = await db.Users.Where(u => editors.Contains(u.Id)).Select(u => u.Id).ToListAsync();
-        var row = await FindAsync(docKey);
+        // Without a history the document came from a copy, so when no row is open it is the last one after all.
+        var row = await FindAsync(docKey, open: true) ?? (known.Count == 0 ? await FindAsync(docKey, open: false) : null);
         if (row is null)
         {
             if (known.Count == 0) return;
@@ -52,7 +56,7 @@ public sealed class KeptEdits(IPopDbContext db, IRealtime realtime, ILogger<Kept
             catch (DbUpdateException)   // two callbacks of one document at the same time
             {
                 db.ChangeTracker.Clear();
-                row = await FindAsync(docKey);
+                row = await FindAsync(docKey, open: true);
                 if (row is null) throw;
             }
         }
@@ -62,23 +66,19 @@ public sealed class KeptEdits(IPopDbContext db, IRealtime realtime, ILogger<Kept
 
         async Task SaveAsync()
         {
-            // An earlier copy of this session is gone (its edits are on the NAS): this is a new one, with its own people.
-            // Without a history the document came from a copy after all, so it is still theirs.
-            if (row.ClosedAt is not null)
-            {
-                if (known.Count > 0) row.Authors.RemoveAll(a => !known.Contains(a.UserId));
-                row.ClosedAt = null;
-                row.State = "";
-            }
+            if (row.ClosedAt is not null) { row.ClosedAt = null; row.State = ""; }
             var before = row.State;
             var had = row.Authors.Select(a => a.UserId).ToHashSet();
             row.Reason = reason;
             row.RefusedAt = Now;
             // A copy that is already there stays downloadable while the document is open again.
             row.State = closed || before == KeptEditStates.Available ? KeptEditStates.Available : KeptEditStates.Editing;
+            if (closed) foreach (var a in row.Authors) a.DownloadedAt = null;   // it replaces the copy they have
             foreach (var id in known.Where(id => !had.Contains(id))) row.Authors.Add(new KeptEditAuthor { KeptEditId = row.Id, UserId = id });
             await db.SaveChangesAsync();
             // Once when it happens and once when the copy is ready, not at every Save.
+            // Refused again in a document that was opened from its copy: the page that is open has to know, the state stays.
+            if (!closed && before == KeptEditStates.Available) await TellAsync(row, row.Authors.Select(a => a.UserId).ToList(), KeptEditStates.Editing);
             var tell = row.State != before ? row.Authors.Select(a => a.UserId).ToList() : known.Where(id => !had.Contains(id)).ToList();
             await TellAsync(row, tell);
         }
@@ -87,27 +87,52 @@ public sealed class KeptEdits(IPopDbContext db, IRealtime realtime, ILogger<Kept
     /// <summary>The copy of a document we thought was still open turns out to be there: the callback on closing never arrived.</summary>
     public async Task ReadyAsync(KeptEdit row, CancellationToken ct)
     {
+        row.RefusedAt = Now;   // the page that closed the document waits for a copy newer than its last Save
         var changed = await db.KeptEdits.Where(k => k.Id == row.Id && k.State == KeptEditStates.Editing)
-            .ExecuteUpdateAsync(s => s.SetProperty(k => k.State, KeptEditStates.Available), ct);
+            .ExecuteUpdateAsync(s => s.SetProperty(k => k.State, KeptEditStates.Available).SetProperty(k => k.RefusedAt, row.RefusedAt), ct);
         row.State = KeptEditStates.Available;
         if (changed > 0) await TellAsync(row, row.Authors.Select(a => a.UserId).ToList());
     }
 
-    private async Task TellAsync(KeptEdit row, List<Guid> people)
+    /// <summary>Whoever pressed Save sees on their page whether it reached the NAS, also when they typed nothing themselves.</summary>
+    public Task TellSaveAsync(JsonElement callback, string server, string path, bool saved)
+    {
+        var pressed = new List<Guid>();
+        if (callback.TryGetProperty("actions", out var actions) && actions.ValueKind == JsonValueKind.Array)
+            foreach (var a in actions.EnumerateArray())
+                if (a.ValueKind == JsonValueKind.Object && a.TryGetProperty("userid", out var id) && id.ValueKind == JsonValueKind.String && Guid.TryParse(id.GetString(), out var g)) pressed.Add(g);
+        return PushAsync(pressed, RealtimeEvents.DocumentSave, new { server, path, saved });
+    }
+
+    private Task TellAsync(KeptEdit row, List<Guid> people, string? state = null)
+    {
+        var dto = ToDto(row, row.Authors.Count);
+        return PushAsync(people, RealtimeEvents.EditsKept, state is null ? dto : dto with { State = state });
+    }
+
+    private async Task PushAsync(List<Guid> people, string evt, object payload)
     {
         if (people.Count == 0) return;
-        var niks = await db.Users.Where(u => people.Contains(u.Id)).Select(u => u.Nik).ToListAsync();
-        try { await realtime.ToUsersAsync(niks, RealtimeEvents.EditsKept, ToDto(row, row.Authors.Count)); }
-        catch (Exception ex) { logger.LogWarning("Telling the editors about a kept copy failed: {Error}", ChatLogText.Failure(ex)); }
+        try { await realtime.ToUsersAsync(await db.Users.Where(u => people.Contains(u.Id)).Select(u => u.Nik).ToListAsync(), evt, payload); }
+        catch (Exception ex) { logger.LogWarning("Telling the editors about a save failed: {Error}", ChatLogText.Failure(ex)); }
     }
 
     /// <summary>
     /// A save reached the NAS. The Document Server drops its copy only when the document is closed, so while it is open
     /// a copy that already exists stays on the list.
     /// </summary>
-    public Task SavedAsync(string docKey, bool closed) =>
-        db.KeptEdits.Where(k => k.DocKey == docKey && k.ClosedAt == null && (closed || k.State == KeptEditStates.Editing))
-            .ExecuteUpdateAsync(s => s.SetProperty(k => k.State, KeptEditStates.Saved).SetProperty(k => k.ClosedAt, Now));
+    public async Task SavedAsync(string docKey, bool closed)
+    {
+        var row = await FindAsync(docKey, open: true);
+        if (row is null || !closed && row.State != KeptEditStates.Editing) return;
+        row.State = KeptEditStates.Saved;
+        row.ClosedAt = Now;
+        await db.SaveChangesAsync();
+        await TellAsync(row, row.Authors.Select(a => a.UserId).ToList());
+    }
+
+    public Task<int> DownloadedAsync(Guid id, Guid userId, CancellationToken ct) =>
+        db.Set<KeptEditAuthor>().Where(a => a.KeptEditId == id && a.UserId == userId).ExecuteUpdateAsync(s => s.SetProperty(a => a.DownloadedAt, Now), ct);
 
     public Task OpenedAsync(string docKey, CancellationToken ct) =>
         db.KeptEdits.Where(k => k.DocKey == docKey && k.ClosedAt == null).ExecuteUpdateAsync(s => s.SetProperty(k => k.OpenedAt, Now), ct);
@@ -124,8 +149,9 @@ public sealed class KeptEdits(IPopDbContext db, IRealtime realtime, ILogger<Kept
         _ => KeptEditReasons.NasError,
     };
 
-    internal static KeptEditDto ToDto(KeptEdit k, int people) => new(k.Id, FilePaths.NameOf(k.Path), k.Server.Trim().ToLowerInvariant(),
-        FilePaths.ParentOf(k.Path), k.Reason, k.State, k.RefusedAt, k.RefusedAt + Retention, people > 1);
+    internal static KeptEditDto ToDto(KeptEdit k, int people, DateTime? downloadedAt = null) => new(k.Id, FilePaths.NameOf(k.Path), k.Server.Trim().ToLowerInvariant(),
+        FilePaths.ParentOf(k.Path), k.Reason, k.State, k.RefusedAt, k.RefusedAt + Retention, people > 1, downloadedAt);
 
-    private Task<KeptEdit?> FindAsync(string docKey) => db.KeptEdits.Include(k => k.Authors).FirstOrDefaultAsync(k => k.DocKey == docKey);
+    private Task<KeptEdit?> FindAsync(string docKey, bool open) => db.KeptEdits.Include(k => k.Authors)
+        .Where(k => k.DocKey == docKey && (k.ClosedAt == null) == open).OrderByDescending(k => k.RefusedAt).FirstOrDefaultAsync();
 }

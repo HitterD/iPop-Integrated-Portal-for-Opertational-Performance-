@@ -23,9 +23,10 @@ public static class KeptEditEndpoints
 
         g.MapGet("/", async (HttpContext http, IPopDbContext db, CancellationToken ct) =>
         {
+            var me = Me(http);
             var rows = await Mine(http, db).Where(k => k.ClosedAt == null).OrderByDescending(k => k.RefusedAt)
-                .Select(k => new { Kept = k, People = k.Authors.Count }).Take(100).ToListAsync(ct);
-            return Results.Ok(rows.Select(r => KeptEdits.ToDto(r.Kept, r.People)));
+                .Select(k => new { Kept = k, People = k.Authors.Count, Mine = k.Authors.Where(a => a.UserId == me).Select(a => a.DownloadedAt).FirstOrDefault() }).Take(100).ToListAsync(ct);
+            return Results.Ok(rows.Select(r => KeptEdits.ToDto(r.Kept, r.People, r.Mine)));
         });
 
         g.MapGet("/{id:guid}", async (Guid id, HttpContext http, IPopDbContext db, KeptEdits kept, OnlyOfficeCommands office, CancellationToken ct) =>
@@ -35,8 +36,12 @@ public static class KeptEditEndpoints
             if (row.ClosedAt is null)
                 try { await LocateAsync(row, kept, office, ct); }
                 catch (HttpRequestException) { /* it can't say now: the last known state */ }
-            return Results.Ok(KeptEdits.ToDto(row, row.Authors.Count));
+            return Results.Ok(KeptEdits.ToDto(row, row.Authors.Count, row.Authors.Find(a => a.UserId == Me(http))?.DownloadedAt));
         });
+
+        // Sent by the page when the whole file has arrived: starting a download is not having it.
+        g.MapPost("/{id:guid}/downloaded", async (Guid id, HttpContext http, KeptEdits kept, CancellationToken ct) =>
+            await kept.DownloadedAsync(id, Me(http), ct) > 0 ? Results.NoContent() : NotFound());
 
         g.MapGet("/{id:guid}/download", async (Guid id, HttpContext http, IPopDbContext db, KeptEdits kept, OnlyOfficeCommands office,
             ILoggerFactory loggers, CancellationToken ct) =>
@@ -70,9 +75,12 @@ public static class KeptEditEndpoints
         return app;
     }
 
+    private static Guid Me(HttpContext http) =>
+        Guid.TryParse(http.User.FindFirst(ClaimTypes.NameIdentifier)?.Value ?? http.User.FindFirst("sub")?.Value, out var id) ? id : Guid.Empty;
+
     private static IQueryable<KeptEdit> Mine(HttpContext http, IPopDbContext db)
     {
-        var me = Guid.TryParse(http.User.FindFirst(ClaimTypes.NameIdentifier)?.Value ?? http.User.FindFirst("sub")?.Value, out var id) ? id : Guid.Empty;
+        var me = Me(http);
         return db.KeptEdits.AsNoTracking().Where(k => k.Authors.Any(a => a.UserId == me));
     }
 

@@ -1,0 +1,112 @@
+@* The preview of a "files.edits_kept" notification. /notifications puts it inside <div class="nf-dt has-facts">, after the
+   preview's head: two sibling elements, no wrapper. The state is read from the server, never from the notification. *@
+@using System.Globalization
+@using IPop.Web.Components.Notifications
+@implements IDisposable
+@inject AuthState Auth
+@inject IJSRuntime JS
+
+<div class="nf-dt-m">
+    <div class="nf-quick" aria-busy="@(loading ? "true" : "false")">
+        @if (loading) { <p class="notifs-hint">Loading…</p> }
+        else if (item is null && !gone)
+        {
+            <p class="notifs-hint nf-error" role="alert"><i data-lucide="circle-alert" aria-hidden="true"></i>Couldn’t check your copy.</p>
+            <div class="notifs-acts"><button type="button" class="nf-soft" @onclick="LoadAsync"><i data-lucide="rotate-cw" aria-hidden="true"></i><span>Try again</span></button></div>
+        }
+        else if (item is not { HasCopy: true }) { <p class="notifs-dt-text">@GoneText(item)</p> }
+        else
+        {
+            <p class="notifs-dt-text">@KeptEditCopies.Why(item.Reason) The file on the NAS is unchanged. Your edits are in a separate copy.@(item.SharedEdit ? " The copy also includes edits from others who had the document open." : "")</p>
+            @if (phase == KeptDownload.Failed)
+            {
+                <p class="notifs-hint nf-error" role="alert"><i data-lucide="circle-alert" aria-hidden="true"></i>@KeptDownload.FailedText</p>
+            }
+            else
+            {
+                <p class="notifs-hint nf-state" role="status"><i data-lucide="@(phase == KeptDownload.Done ? "check" : "clock")" aria-hidden="true"></i>@(phase == KeptDownload.Done ? $"Downloaded. You can download it again until {item.Until}." : $"Available until {item.Until}")</p>
+            }
+            <div class="notifs-acts">
+                <button type="button" class="@(phase == KeptDownload.Done ? "nf-soft" : "nf-primary")" disabled="@(phase == KeptDownload.Downloading)" @onclick="Download">
+                    <i data-lucide="@(phase switch { KeptDownload.Downloading => "loader-circle", KeptDownload.Failed => "rotate-cw", _ => "download" })" class="@(phase == KeptDownload.Downloading ? "spin" : "")" aria-hidden="true"></i>
+                    <span>@(phase switch { KeptDownload.Downloading => "Downloading…", KeptDownload.Done => "Download again", KeptDownload.Failed => "Try again", _ => "Download edited copy" })</span>
+                </button>
+            </div>
+        }
+    </div>
+</div>
+@if (item is not null) { <NotificationFacts Title="File" Rows="Facts(item)" /> }
+
+@code {
+    [Parameter, EditorRequired] public Guid Id { get; set; }
+
+    private Guid shownId;
+    private KeptEditDto? item;
+    private bool loading, gone;
+    private string phase = KeptDownload.Ready;
+    private IDisposable? sub;
+
+    /// Why there is nothing to download. Null: the row is not there any more, or never was this person's.
+    internal static string GoneText(KeptEditDto? item) => item?.State switch
+    {
+        "saved" => "You opened the document again and it was saved. Your edits are in the file on the NAS, so there is nothing to download.",
+        "editing" => $"{KeptEditCopies.Why(item.Reason)} The file on the NAS is unchanged. The document is still open. Close it, then download your edited copy here.",
+        "expired" => $"The file on the NAS is unchanged. Your edited copy was available until {item.Until} and has been removed.",
+        _ => "The file on the NAS is unchanged. Your edited copy can’t be found, so there is nothing to download. Contact ICT if you need help.",
+    };
+
+    private static List<NotificationFacts.Row> Facts(KeptEditDto item)
+    {
+        var at = item.RefusedAt.ToLocalTime();
+        var rows = new List<NotificationFacts.Row>
+        {
+            new("Name", item.FileName),
+            new("Location", $"{item.Server.ToUpperInvariant()} · {item.Folder}"),
+            new("Edited", (at.Date == DateTime.Today ? "Today" : at.ToString("d MMMM", CultureInfo.InvariantCulture)) + " at " + at.ToString("HH:mm", CultureInfo.InvariantCulture)),
+        };
+        if (item.HasCopy) rows.Add(new("Available until", item.Until));
+        return rows;
+    }
+
+    protected override void OnInitialized() => sub = KeptEditCopies.OnChanged(Auth, changed =>
+    {
+        // The event does not say what this person downloaded, so ask.
+        if (changed.Id == Id) _ = InvokeAsync(LoadAsync);
+    });
+
+    protected override async Task OnParametersSetAsync()
+    {
+        if (Id == shownId) return;
+        shownId = Id;
+        item = null;
+        await LoadAsync();
+    }
+
+    private async Task LoadAsync()
+    {
+        var id = Id;
+        loading = item is null;
+        var answer = await KeptEditCopies.GetAsync(Auth, id);
+        if (id != Id) return;   // another notification was opened meanwhile
+        loading = false;
+        gone = answer.Gone;
+        if (answer.Item is not null || answer.Gone) item = answer.Item;
+        if (phase != KeptDownload.Downloading) phase = KeptDownload.For(item);
+        StateHasChanged();
+    }
+
+    private async Task Download()
+    {
+        if (item is null || phase == KeptDownload.Downloading) return;
+        var id = item.Id;
+        phase = KeptDownload.Downloading;
+        var ok = await KeptEditCopies.DownloadAsync(Auth, JS, id, item.FileName);
+        if (id != Id) return;
+        phase = ok ? KeptDownload.Done : KeptDownload.Failed;
+        if (ok) return;
+        if ((await KeptEditCopies.GetAsync(Auth, id)).Item is { } now && id == Id) item = now;   // gone, or only this download failed
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender) => await JS.InvokeVoidAsync("ipop.icons");
+    public void Dispose() => sub?.Dispose();
+}

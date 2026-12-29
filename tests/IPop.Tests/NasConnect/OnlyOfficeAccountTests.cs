@@ -155,6 +155,7 @@ public class OnlyOfficeAccountTests
                 ["status"] = status, ["key"] = key, ["url"] = "http://docs/cache/files/data/output.docx",
                 // Measured on 9.4.0: "users" is the last one who typed, or whoever closed or saved a document that was opened from a
                 // kept copy, typed or not; the history names everyone who typed but is empty for such a document.
+                ["actions"] = new JsonArray(editors.TakeLast(1).Select(e => (JsonNode)new JsonObject { ["type"] = status == 6 ? 2 : 0, ["userid"] = e.ToString() }).ToArray()),
                 ["users"] = new JsonArray(editors.TakeLast(1).Select(e => (JsonNode)e.ToString()).ToArray()),
                 ["history"] = Copies.ContainsKey(key) ? new JsonObject() : new JsonObject { ["changes"] = new JsonArray(editors.Select(e => (JsonNode)new JsonObject { ["user"] = new JsonObject { ["id"] = e.ToString() } }).ToArray()) },
             };

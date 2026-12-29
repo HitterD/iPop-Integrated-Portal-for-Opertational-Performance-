@@ -456,7 +456,8 @@ public class IPopDbContext(DbContextOptions<IPopDbContext> options) : DbContext(
             e.Property(x => x.Server).HasMaxLength(16);
             e.Property(x => x.Reason).HasMaxLength(24);
             e.Property(x => x.State).HasMaxLength(16);
-            e.HasIndex(x => x.DocKey).IsUnique();
+            // One per document while its copy is there; a copy after a good save is a new one, with its own notification.
+            e.HasIndex(x => x.DocKey).IsUnique().HasFilter("\"ClosedAt\" IS NULL");
             e.HasMany(x => x.Authors).WithOne().HasForeignKey(x => x.KeptEditId).OnDelete(DeleteBehavior.Cascade);
         });
         b.Entity<KeptEditAuthor>(e =>

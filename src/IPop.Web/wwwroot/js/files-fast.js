@@ -108,6 +108,13 @@ export async function clearAll() {
   } catch { /* nothing cached to clear */ }
 }
 
+/** Saves a file that .NET already has (a DotNetStreamReference), under its own name. */
+export async function saveStream(stream, name) {
+  const url = URL.createObjectURL(new Blob([await stream.arrayBuffer()], { type: "application/octet-stream" }));
+  saveUrl(url, name);
+  setTimeout(() => URL.revokeObjectURL(url), 60000);
+}
+
 /** A direct download: the browser fetches `url` itself; the file name comes from the response's Content-Disposition. */
 export function saveUrl(url, name) {
   const a = document.createElement("a");
