@@ -951,6 +951,7 @@ window.ipop = {
     const input = document.querySelector(selector);
     if (input) input.value = "";
     ipop._mailRejected = [];
+    ipop._mailOnAttached = null;
   },
   // Chat: clipboard paste + drag-drop for attachments (bound to composer wrap)
   _chatPaste: null,
@@ -1231,6 +1232,9 @@ window.ipop = {
     // One row per file the person offered (dropped folders included), in order: the page shows each with its own state.
     const refused = ipop._mailRejected || [];
     ipop._mailRejected = [];
+    // Set by "Make attachment" (mail-attach.js) for the one file it hands over; called when that file is attached.
+    const onAttached = ipop._mailOnAttached;
+    ipop._mailOnAttached = null;
     const plan = refused.map(r => ({ name: r.name, size: r.size, error: r.error }));
     const picked = [];
     for (const f of all) {
@@ -1273,7 +1277,11 @@ window.ipop = {
         if (job.cancelled) break; // the finally below gives the lease back
         // Never retry this POST: a transport failure may hide a successfully stored attachment.
         const res = await send(f, lease.token, lease.reservation, index);
-        if (res.status >= 200 && res.status < 300 && Array.isArray(res.body)) { files.push(...res.body); say("FileDone", index, res.body[0] || null, null); }
+        if (res.status >= 200 && res.status < 300 && Array.isArray(res.body)) {
+          files.push(...res.body);
+          say("FileDone", index, res.body[0] || null, null);
+          if (onAttached && res.body.length && !job.cancelled) onAttached(f);
+        }
         else if (res.status === 413) failure = "Too large to upload.";
         else {
           console.warn("mail upload failed", f.name, res.status, res.body);
