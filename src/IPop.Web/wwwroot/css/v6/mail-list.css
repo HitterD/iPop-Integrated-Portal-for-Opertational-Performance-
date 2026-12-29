@@ -28,6 +28,7 @@
 
 /* EPop chip next to the title */
 .mlx .mlx-epop { --c: #8a6d1c; }
+.mlx .mlx-epop > i { width: 12px; height: 12px; border-radius: 0; background: none; }   /* an icon, not the label dot */
 .mlx .mlx-epop .lucide { width: 12px; height: 12px; }
 [data-theme="dark"] .mlx .mlx-epop { color: color-mix(in srgb, var(--c) 58%, var(--ink)); }
 
