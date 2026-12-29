@@ -74,8 +74,9 @@ public static partial class CalendarEndpoints
             var (result, ev, invited) = await CreateSeriesAsync(db, ownerId, req, ct, actedBy, issue);
             if (result != SaveResult.Ok) return ErrorFor(result, issue);
             var log = MeetingEndpoints.NotifyLog(http);
-            await NotifyChangedAsync(db, realtime, ev!.MeetingId, [ownerId, userId.Value], ct);
-            await NotifyInvitedAsync(db, notifs, ev!, ownerId, invited, log, ct, actedBy);
+            var gone = await GroupEventAccess.RecheckCreatedAsync(db, ev!.MeetingId, ct);
+            await NotifyChangedAsync(db, realtime, ev!.MeetingId, gone.Append(ownerId).Append(userId.Value), ct);
+            await NotifyInvitedAsync(db, notifs, ev!, ownerId, invited.Except(gone).ToList(), log, ct, actedBy);
             if (actedBy is { } by) await CalendarDelegateEndpoints.NotifyOwnerOfChangeAsync(db, notifs, log, ownerId, by, "added", ev!.Title, ct);
             return Results.Ok(await LoadDetailAsync(db, ev!.Id, userId.Value, ct));
         }).RefreshesLeavePresence();   // a Cuti event shows as presence "leave" at once (#206)
@@ -126,6 +127,7 @@ public static partial class CalendarEndpoints
             var (result, ev, invited) = await UpdateEventAsync(db, id, ownerId, req, ct, actedBy, issue);
             if (result != SaveResult.Ok) return ErrorFor(result, issue);
             var log = MeetingEndpoints.NotifyLog(http);
+            if (beforeMeeting is null) invited = invited.Except(await GroupEventAccess.RecheckCreatedAsync(db, ev!.MeetingId, ct)).ToList();   // just became a group event
             await MeetingNeeds.RemovedFromEventAsync(db, MeetingEndpoints.NeedsOf(http), id, before, log);
             await MeetingNeeds.MovedEventAsync(db, realtime, id, log);
             await NotifyChangedAsync(db, realtime, ev!.MeetingId, before.Append(ownerId).Append(userId.Value), ct);
@@ -350,7 +352,7 @@ public static partial class CalendarEndpoints
         // An explicit kind makes a meeting too (a voice call or an in-person meeting without invitees yet).
         if (req.RoomId is not null || req.HasAttendees || hallRoom || req.Kind is not null)
         {
-            var (ok, ids) = await ResolveAttendeesAsync(db, userId, req, ct);
+            var (ok, ids, direct) = await ResolveAttendeesAsync(db, userId, req, ct);
             if (!ok) return (SaveResult.NotRoomMember, null, []);
             var meeting = new Meeting
             {
@@ -365,7 +367,7 @@ public static partial class CalendarEndpoints
                 db.MeetingAttendees.Add(new MeetingAttendee
                 {
                     Id = Guid.NewGuid(), MeetingId = meeting.Id, UserId = uid, Required = true,
-                    RsvpStatus = uid == userId ? "accept" : "pending", RespondedAt = uid == userId ? DateTime.UtcNow : null,
+                    RsvpStatus = uid == userId ? "accept" : "pending", RespondedAt = uid == userId ? DateTime.UtcNow : null, FromGroup = !direct.Contains(uid),
                 });
             AddReminders(db, meeting.Id, start, ev.ReminderMinutes, ids);
             ev.MeetingId = meeting.Id;
@@ -436,7 +438,7 @@ public static partial class CalendarEndpoints
             // Menambah peserta/grup ke event pribadi menjadikannya rapat.
             if (req.RoomId is not null || req.HasAttendees || hallRoom || req.Kind is not null)
             {
-                var (ok, ids) = await ResolveAttendeesAsync(db, userId, req, ct);
+                var (ok, ids, direct) = await ResolveAttendeesAsync(db, userId, req, ct);
                 if (!ok) return (SaveResult.NotRoomMember, null, []);
                 var meeting = new Meeting
                 {
@@ -451,7 +453,7 @@ public static partial class CalendarEndpoints
                     db.MeetingAttendees.Add(new MeetingAttendee
                     {
                         Id = Guid.NewGuid(), MeetingId = meeting.Id, UserId = uid, Required = true,
-                        RsvpStatus = uid == userId ? "accept" : "pending", RespondedAt = uid == userId ? DateTime.UtcNow : null,
+                        RsvpStatus = uid == userId ? "accept" : "pending", RespondedAt = uid == userId ? DateTime.UtcNow : null, FromGroup = !direct.Contains(uid),
                     });
                 AddReminders(db, meeting.Id, start, ev.ReminderMinutes, ids);
                 ev.MeetingId = meeting.Id;
@@ -499,21 +501,21 @@ public static partial class CalendarEndpoints
     private static string? BookerZone(SaveEventRequest req, Guid? actedBy) =>
         actedBy is null ? IPop.Application.MeetingRooms.RoomBookingRules.KnownZone(req.TimeZone) : null;
 
-    private static async Task<(bool Ok, List<Guid> Ids)> ResolveAttendeesAsync(IPopDbContext db, Guid userId, SaveEventRequest req, CancellationToken ct)
+    /// Direct: those of Ids who are in it by themselves (the organizer, a direct invitation), not only through the chat group.
+    private static async Task<(bool Ok, List<Guid> Ids, HashSet<Guid> Direct)> ResolveAttendeesAsync(IPopDbContext db, Guid userId, SaveEventRequest req, CancellationToken ct)
     {
-        var ids = new List<Guid> { userId };
+        List<Guid> ids = [userId], group = [];
         if (req.RoomId is { } roomId)
         {
-            var members = await db.ChatRoomMembers.AsNoTracking()
+            group = await db.ChatRoomMembers.AsNoTracking()
                 .Where(m => m.RoomId == roomId && m.LeftAt == null).Select(m => m.UserId).ToListAsync(ct);
-            if (!members.Contains(userId)) return (false, []);
-            ids.AddRange(members);
+            if (!group.Contains(userId)) return (false, [], []);
         }
         if (req.AttendeeIds is { Count: > 0 })
             ids.AddRange(await db.Users.AsNoTracking().Where(u => req.AttendeeIds.Contains(u.Id) && u.IsActive).Select(u => u.Id).ToListAsync(ct));
         if (req.AttendeeNiks is { Count: > 0 })   // old callers: NIKs (a user id here works too)
             ids.AddRange(await CalendarPersonKey.IdsAsync(db, req.AttendeeNiks, activeOnly: true, ct));
-        return (true, ids.Distinct().ToList());
+        return (true, ids.Concat(group).Distinct().ToList(), ids.ToHashSet());
     }
 
     private static void AddReminders(IPopDbContext db, Guid meetingId, DateTime start, int? minutes, IEnumerable<Guid> userIds)

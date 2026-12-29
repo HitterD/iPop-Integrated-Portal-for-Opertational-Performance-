@@ -102,6 +102,9 @@ public class MeetingAttendee
     public DateTime? RespondedAt { get; set; }
     /// A full delegate who answered on this attendee's behalf.
     public Guid? RespondedById { get; set; }
+    /// How they got in: true = only as a member of the chat group (Meeting.RoomId), false = invited directly or the organizer,
+    /// null = written before 2026-12-29, unknown. See GroupEventAccess.
+    public bool? FromGroup { get; set; }
 
     public Meeting Meeting { get; set; } = default!;
     public User User { get; set; } = default!;

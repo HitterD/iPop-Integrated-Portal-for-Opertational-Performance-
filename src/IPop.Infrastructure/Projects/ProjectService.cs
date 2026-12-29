@@ -242,7 +242,11 @@ public sealed partial class ProjectService(IPopDbContext db, INotificationGatewa
                 if (oldChat is not null) oldChat.Role = "member";
                 var newChat = await db.ChatRoomMembers.FirstOrDefaultAsync(m => m.RoomId == linked.RoomId && m.UserId == project.OwnerId && m.LeftAt == null, ct);
                 if (newChat is not null) newChat.Role = successorChatRole;
-                else db.ChatRoomMembers.Add(new ChatRoomMember { Id = Guid.NewGuid(), RoomId = linked.RoomId, UserId = project.OwnerId, Role = successorChatRole, JoinedAt = DateTime.UtcNow });
+                else
+                {
+                    db.ChatRoomMembers.Add(new ChatRoomMember { Id = Guid.NewGuid(), RoomId = linked.RoomId, UserId = project.OwnerId, Role = successorChatRole, JoinedAt = DateTime.UtcNow });
+                    await IPop.Infrastructure.Meetings.GroupEventAccess.StageBackAsync(db, linked.RoomId, project.OwnerId, ct);
+                }
             }
         }
         project.UpdatedAt = DateTime.UtcNow;
@@ -521,7 +525,11 @@ public sealed partial class ProjectService(IPopDbContext db, INotificationGatewa
         var room = await RemoveMemberFromProjectRoomAsync(projectId, userId, ct);
         await ProjectNotifications.StageMemberRemovedAsync(db, projectId, userId, ct);
         await TargetNotifications.SaveSkippingDeletedAsync(db, ct);
-        if (room is { } left) await IPop.Infrastructure.Notes.NoteService.ClearRoomNotificationsAsync(db, left, [userId], log);
+        if (room is { } left)
+        {
+            await IPop.Infrastructure.Meetings.GroupEventAccess.RecheckLeftAsync(db, left, userId, ct);
+            await IPop.Infrastructure.Notes.NoteService.ClearRoomNotificationsAsync(db, left, [userId], log);
+        }
 
         return new MemberResultDto(true, null);
     }
@@ -1504,6 +1512,7 @@ public sealed partial class ProjectService(IPopDbContext db, INotificationGatewa
         {
             Id = Guid.NewGuid(), RoomId = pr.RoomId, UserId = userId, Role = chatRole, JoinedAt = DateTime.UtcNow
         });
+        await IPop.Infrastructure.Meetings.GroupEventAccess.StageBackAsync(db, pr.RoomId, userId, ct);
         await db.SaveChangesAsync(ct);
     }
 
@@ -1515,6 +1524,7 @@ public sealed partial class ProjectService(IPopDbContext db, INotificationGatewa
         if (pr is null) return null;
 
         await ChatNotificationCleanup.StageRoomLeftAsync(db, pr.RoomId, userId, ct);
+        await IPop.Infrastructure.Meetings.GroupEventAccess.StageLeftAsync(db, pr.RoomId, userId, ct);
         var link = await db.ChatRoomMembers
             .FirstOrDefaultAsync(m => m.RoomId == pr.RoomId && m.UserId == userId && m.LeftAt == null, ct);
         if (link is not null) link.LeftAt = DateTime.UtcNow;
