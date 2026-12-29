@@ -68,6 +68,8 @@ public class OnlyOfficeAccountTests
         public readonly HashSet<string> Open = [];
         public readonly List<string> Commands = [];
         public bool Down;
+        /// Someone opens and closes the document without typing or Save: then the callback has no "notmodified".
+        public bool Untouched;
         public IServiceProvider Services => _app.Services;
         public HttpClient Http => _http;
         public void Be(Guid user) => _nik = user == Colleague ? "99702" : user == S.Me ? "99701" : "99703";
@@ -177,6 +179,7 @@ public class OnlyOfficeAccountTests
                 ["users"] = new JsonArray(editors.TakeLast(1).Select(e => (JsonNode)e.ToString()).ToArray()),
                 ["history"] = Copies.ContainsKey(key) ? new JsonObject() : new JsonObject { ["changes"] = new JsonArray(editors.Select(e => (JsonNode)new JsonObject { ["user"] = new JsonObject { ["id"] = e.ToString() } }).ToArray()) },
             };
+            if (status == 2 && !Untouched) body["notmodified"] = false;
             return _http.PostAsJsonAsync(url, new { token = OnlyOfficeJwt.Sign(body, Secret, DateTimeOffset.UtcNow, TimeSpan.FromMinutes(5)) });
         }
 

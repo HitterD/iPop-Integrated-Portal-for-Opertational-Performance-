@@ -61,7 +61,8 @@ public class KeptEditTests
         await using var __ = o;
         Assert.Equal(("a.docx", "spj", "/home", "account_changed", "available", false),
             (item.FileName, item.Server, item.Folder, item.Reason, item.State, item.SharedEdit));
-        Assert.Equal(TimeSpan.FromDays(30), item.ExpiresAt - item.RefusedAt);
+        Assert.InRange(item.ExpiresAt - item.RefusedAt, TimeSpan.FromDays(30) - TimeSpan.FromSeconds(1), TimeSpan.FromDays(31));
+        Assert.Equal(new TimeSpan(23, 59, 59), item.ExpiresAt.AddHours(7).TimeOfDay);   // "by 28 Jan" holds until the end of that day, WIB
         var nasCalls = o.S.Calls.Count;
 
         var res = await o.Http.GetAsync($"{Url}/{item.Id}/download");
@@ -225,7 +226,11 @@ public class KeptEditTests
         o.Be(o.Stranger);
         Assert.Equal(HttpStatusCode.NotFound, (await o.Http.PostAsync($"{Url}/{id}/downloaded", null)).StatusCode);
 
-        Assert.False(await o.SaveAsync(doc, 2, o.S.Me));   // opened from the copy, closed again
+        o.Untouched = true;
+        Assert.False(await o.SaveAsync(doc, 2, o.S.Me));   // only looked at: they have this copy
+        Assert.NotNull(Assert.Single(await ListAsync(o, o.S.Me)).DownloadedAt);
+        o.Untouched = false;
+        Assert.False(await o.SaveAsync(doc, 2, o.S.Me));   // opened from the copy and edited
         Assert.Null(Assert.Single(await ListAsync(o, o.S.Me)).DownloadedAt);
     }
 
@@ -255,6 +260,57 @@ public class KeptEditTests
         Assert.Equal(new[] { o.S.Me, o.Colleague }.Order(), rows.Select(d => d.UserId).Order());
         Assert.All(rows, d => Assert.Equal($"kept-edit:{item.Id}", d.TargetKey));
         Assert.DoesNotContain("account", string.Concat(sent.Select(r => r.Title + r.Body)));
+    }
+
+    /// Only for who has the older copy, and only when the new one can differ from it.
+    [Fact]
+    public async Task A_newer_copy_is_announced_again_only_to_who_downloaded_the_older_one()
+    {
+        await using var o = await Office.StartAsync();
+        await o.S.SignIn("old");
+        var doc = await o.OpenAsync(HomeDoc);
+        await o.S.SignIn("new");
+        async Task<List<(Guid User, string Key, string? Url)>> Sent()
+        {
+            await using var db = o.S.H.Tdb.Verify();
+            return (await db.NotificationDeliveries.Include(d => d.Request).OrderBy(d => d.CreatedAt).AsNoTracking().ToListAsync()).Select(d => (d.UserId, d.Request.IdempotencyKey, d.Request.TargetUrl)).ToList();
+        }
+        Assert.False(await o.SaveAsync(doc, 2, o.S.Me, o.Colleague));
+        var item = Assert.Single(await ListAsync(o, o.S.Me));
+        await o.Http.PostAsync($"{Url}/{item.Id}/downloaded", null);
+
+        o.Untouched = true;
+        Assert.False(await o.SaveAsync(doc, 2, o.S.Me));
+        Assert.Equal(2, (await Sent()).Count);
+        o.Untouched = false;
+        for (var i = 0; i < 3; i++) Assert.False(await o.SaveAsync(doc, 6, o.S.Me));   // Save, Save, Save
+        Assert.Equal(2, (await Sent()).Count);
+        for (var i = 0; i < 3; i++) Assert.False(await o.SaveAsync(doc, 2, o.S.Me));
+
+        var sent = await Sent();
+        Assert.Equal(3, sent.Count);
+        Assert.Equal(2, sent.Count(n => n.User == o.S.Me));
+        Assert.Equal(3, sent.Select(n => n.Key).Distinct().Count());
+        Assert.All(sent, n => Assert.Contains(n.User.ToString(), n.Key));
+        Assert.Single(sent.Select(n => n.Url).Distinct());   // the older one opens the same item: the newest copy
+        Assert.Equal("available", (await GetAsync(o, item.Id)).State);
+
+        await o.Http.PostAsync($"{Url}/{item.Id}/downloaded", null);
+        Assert.False(await o.SaveAsync(doc, 2, o.S.Me));
+        Assert.Equal(4, (await Sent()).Count);
+    }
+
+    /// The date in the text is the last day the copy is there.
+    [Theory]
+    [InlineData("2026-12-29T02:00:00Z", "2027-01-28T16:59:59Z")]
+    [InlineData("2026-12-29T16:59:59Z", "2027-01-28T16:59:59Z")]
+    [InlineData("2026-12-29T17:00:00Z", "2027-01-29T16:59:59Z")]   // midnight WIB
+    public void The_copy_stays_until_the_end_of_its_last_day(string refused, string expires)
+    {
+        DateTime Utc(string s) => DateTimeOffset.Parse(s, System.Globalization.CultureInfo.InvariantCulture).UtcDateTime;
+        Assert.Equal(Utc(expires), KeptEdits.ExpiresAt(Utc(refused)));
+        Assert.False(Utc(refused) < KeptEdits.ExpiredBefore(Utc(expires)));
+        Assert.True(Utc(refused) < KeptEdits.ExpiredBefore(Utc(expires).AddSeconds(1)));
     }
 
     /// "Download by" goes away for the one who downloaded, and for everyone when there is nothing to download any more.
