@@ -41,8 +41,8 @@ public static partial class MeetingEndpoints
             await MeetingNeeds.InvitedByMailAsync(db, NeedsOf(http), meetingId!.Value, invited, NotifyLog(http));
             await NotifyMeetingChangedAsync(db, realtime, meetingId!.Value, gone, ct);
             var dto = await LoadMeetingDto(meetingId!.Value, userId.Value, db, ct);
-            // A mail invitation (SourceMailId) already notified its recipients through mail.new; a hall room still sends the
-            // invite so the room password reaches them.
+            // Whom a mail invitation (SourceMailId) still notifies: see PublishCreatedAsync.
+            await IPop.Api.MeetingRooms.MeetingRingSignal.RingAsync(http, meetingId, userId.Value, invited, ct);
             if (notifs is not null && dto is not null)
                 await PublishCreatedAsync(db, notifs, dto, invited, req.SourceMailId, NotifyLog(http), ct);
             return Results.Ok(dto);
@@ -261,18 +261,18 @@ public static partial class MeetingEndpoints
             await MeetingNeeds.MovedAsync(db, realtime, [id], NotifyLog(http));
             await NotifyMeetingChangedAsync(db, realtime, id, before, ct);
             await IPop.Infrastructure.MeetingRooms.MeetingRemovals.RefreshInboxesAsync(db, realtime, before, ct);
+            await IPop.Api.MeetingRooms.MeetingRingSignal.RingAsync(http, id, userId.Value, added, ct);
             var dto = await LoadMeetingDto(id, userId.Value, db, ct);
             if (notifs is not null && dto is not null)
             {
-                var link = $"/calls?tab=scheduled&meeting={id}";
                 // Awaited, in sequence: both run on the request's DbContext (see PublishBestEffortAsync).
                 var log = NotifyLog(http);
                 await PublishBestEffortAsync(notifs, log, "meeting.invited", $"Meeting invite: {dto.Title}",
                     InviteMessage(dto.OrganizerName, dto.Title, dto.StartAt, dto.Location, dto.RoomPassword),
-                    added.ToList(), "normal", link, dto.OrganizerId);
+                    added.ToList(), "normal", IPop.Application.Hall.HallBooking.DetailUrl(id), dto.OrganizerId);
                 await PublishBestEffortAsync(notifs, log, "meeting.updated", $"Meeting updated: {dto.Title}",
                     $"{dto.OrganizerName} updated \"{dto.Title}\".",
-                    others.ToList(), "normal", link, dto.OrganizerId);
+                    others.ToList(), "normal", IPop.Application.Hall.HallBooking.DetailUrl(id), dto.OrganizerId);
                 await IPop.Infrastructure.Meetings.CalendarNotifications.RecheckAsync(db, id, others, log);
                 await CalendarDelegateEndpoints.ForwardInvitesAsync(db, notifs, log, id, added, dto.Title, dto.StartAt, dto.OrganizerName, null, ct);
             }

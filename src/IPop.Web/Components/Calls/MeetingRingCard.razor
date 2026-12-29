@@ -1,0 +1,69 @@
+@implements IDisposable
+@using IPop.Application.Hall
+@using IPop.Application.MeetingRooms
+@inject CallState CallSvc
+@inject NotificationState Notifs
+@inject NavigationManager Nav
+@inject ToastService Toasts
+@inject IJSRuntime JS
+
+@* Invited into a meeting that is running (owner decision 5): the call ring card, for 30 seconds. Join opens the meeting's own
+   page; Decline answers "can't go". Missed: the invitation shows as a normal banner, with Join. *@
+@if (CallSvc.MeetingRing is { } ring)
+{
+    var first = IPop.Application.PersonName.First(ring.FromName);
+    <div class="callx-incoming callx-group mi-ringing-call" role="alertdialog" aria-live="assertive" aria-label="@ring.FromName invites you to @ring.Title now" @key="ring.RingId">
+        <div class="callx-incoming-main">
+            <PersonAvatar UserId="@ring.FromUserId" Name="@ring.FromName" Size="52" Class="callx-avatar callx-ring" Decorative="true" />
+            <div class="callx-incoming-text">
+                <strong>@ring.Title</strong>
+                <span><i data-lucide="video"></i> @first invites you to join now</span>
+                <small class="callx-sub">@ring.RoomName@(ring.People > 0 ? $" · {ring.People} {(ring.People == 1 ? "person" : "people")} in the meeting" : "")</small>
+            </div>
+        </div>
+        <div class="callx-incoming-actions callx-two">
+            <button type="button" class="callx-btn callx-decline" @onclick="() => CallSvc.AnswerMeetingRingAsync(false)"><i data-lucide="x"></i> Decline</button>
+            <button type="button" class="callx-btn callx-accept" @onclick="JoinAsync"><i data-lucide="video"></i> Join</button>
+        </div>
+    </div>
+}
+
+@code {
+    private Guid? shown;
+
+    protected override void OnInitialized()
+    {
+        CallSvc.StateChanged += OnState;
+        CallSvc.MeetingRingClosed += OnClosed;
+        CallSvc.MeetingRingAnswered += OnAnswered;
+        Notifs.InviteShownAsRing = title => CallSvc.MeetingRing is { } r && title == $"Meeting invite: {r.Title}";
+    }
+
+    private void OnState() { if (shown != CallSvc.MeetingRing?.RingId) _ = InvokeAsync(StateHasChanged); }
+    private void OnClosed(MeetingRingDto ring, string reason) => _ = InvokeAsync(() => Notifs.ReleaseHeldInvite(show: reason == "missed"));
+    private void OnAnswered(MeetingRingAnsweredDto a) => _ = InvokeAsync(() => Toasts.Show($"{a.Name} can't join right now.", ToastKind.Info));
+
+    private async Task JoinAsync()
+    {
+        if (CallSvc.MeetingRing is not { } ring) return;
+        await CallSvc.AnswerMeetingRingAsync(true);
+        Nav.NavigateTo(HallBooking.JoinUrl(ring.MeetingId));
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (shown == CallSvc.MeetingRing?.RingId) return;
+        shown = CallSvc.MeetingRing?.RingId;
+        if (shown is null) return;
+        try { await JS.InvokeVoidAsync("ipop.icons"); }
+        catch (Exception e) when (e is JSException or JSDisconnectedException or InvalidOperationException or TaskCanceledException) { }
+    }
+
+    public void Dispose()
+    {
+        CallSvc.StateChanged -= OnState;
+        CallSvc.MeetingRingClosed -= OnClosed;
+        CallSvc.MeetingRingAnswered -= OnAnswered;
+        Notifs.InviteShownAsRing = null;
+    }
+}

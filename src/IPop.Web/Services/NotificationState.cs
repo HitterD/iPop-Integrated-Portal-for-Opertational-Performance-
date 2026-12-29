@@ -230,6 +230,17 @@ public partial class NotificationState : IDisposable
     /// The Notifier on this PC plays the sound; the banner (and bell) stay. Test hook for BIGIS 71.
     internal Task RefreshNotifierPresenceAsync() => _notifier.RefreshAsync();
 
+    /// Set by MeetingRingCard: is this invitation (by its title) the one ringing now?
+    internal Func<string?, bool>? InviteShownAsRing { get; set; }
+    private NotificationDeliveryState? _heldInvite;
+
+    internal void ReleaseHeldInvite(bool show)
+    {
+        if (_heldInvite is not { } held) return;
+        _heldInvite = null;
+        if (show) OnNotificationReceived(held);
+    }
+
     internal void OnNotificationReceived(NotificationDeliveryState delivery)
     {
         if (PracticeHold is { } hold) { hold(); return; }
@@ -265,6 +276,9 @@ public partial class NotificationState : IDisposable
             HandleIncomingChatDelivery(delivery, chatRoomId);
             return;
         }
+
+        // The ring card says it already: the banner waits, and shows when the ring was missed.
+        if (delivery.EventType == "meeting.invited" && InviteShownAsRing?.Invoke(delivery.Title) == true) { _heldInvite = delivery; return; }
 
         // Add to floating banners queue (max 3 concurrent) — kecuali preferensi membisukan.
         // Prioritas diteruskan agar AllowImportant bisa menembus jam senyap untuk "high".

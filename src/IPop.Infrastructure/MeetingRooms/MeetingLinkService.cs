@@ -11,7 +11,7 @@ namespace IPop.Infrastructure.MeetingRooms;
 
 /// Meeting links (Meeting rooms 10): a booking is found by its 9-digit Meeting ID and opened with its 6-digit passcode.
 /// The server decides everything: the passcode, the 10-minute window (RoomAccess), the lock and the room capacity.
-public sealed class MeetingLinkService(IPopDbContext db, IMeetingRoomService rooms, ILiveKitRoomAdmin liveKit, RoomPasswordLimiter limiter,
+public sealed partial class MeetingLinkService(IPopDbContext db, IMeetingRoomService rooms, ILiveKitRoomAdmin liveKit, RoomPasswordLimiter limiter,
     RoomOccupancyTracker occupancy, MeetingRoomMedia? mediaRooms = null, ILogger<MeetingLinkService>? log = null) : IMeetingLinkService
 {
     private readonly MeetingRoomMedia media = mediaRooms ?? MeetingRoomMedia.Default;
@@ -103,7 +103,8 @@ public sealed class MeetingLinkService(IPopDbContext db, IMeetingRoomService roo
             state = MeetingLinkState.Ready;
             people = await PeopleAsync(key, m.Id, ct);
             var inside = people.Any(p => p.UserId == userId);
-            if (m.LockedAt is not null && m.OrganizerId != userId && !inside) state = MeetingLinkState.Locked;
+            if (m.LockedAt is not null && m.OrganizerId != userId && !inside
+                && !await db.MeetingAttendees.AsNoTracking().AnyAsync(a => a.MeetingId == m.Id && a.UserId == userId, ct)) state = MeetingLinkState.Locked;
         }
         else state = now < start - RoomAccess.Early ? MeetingLinkState.Early : MeetingLinkState.Ended;
         var locked = (state is MeetingLinkState.Ready or MeetingLinkState.Locked) && m.LockedAt is not null;

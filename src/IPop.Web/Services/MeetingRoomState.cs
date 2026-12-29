@@ -20,6 +20,7 @@ public sealed partial class MeetingRoomState : IAsyncDisposable
         this.auth = auth; this.js = js; this.calls = calls; this.toasts = toasts;
         // A 1:1/group call or scheduled meeting is about to use the microphone: one at a time, so leave the room.
         calls.MediaStarting += OnCallMediaStartingAsync;
+        calls.InMeetingRoom = () => Room is not null;
         // The host changed the passcode, or an edit removed or invited me: what Invite shares must follow while I am inside.
         meetingSub = auth.On<Guid>(IPop.Application.Realtime.RealtimeEvents.MeetingChanged, OnMeetingChanged);
         auth.HubReconnected += RefreshRoomPassword;      // a change while the connection was down

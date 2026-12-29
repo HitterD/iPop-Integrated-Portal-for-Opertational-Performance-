@@ -115,15 +115,15 @@ public sealed class MeetingReminderWorker(IServiceScopeFactory scopeFactory, ILo
                     + (IPop.Application.Hall.HallBooking.RoomKey(row.Meeting.Location) is not null && !string.IsNullOrEmpty(row.Meeting.RoomPassword)
                         ? $" Passcode: {IPop.Application.Hall.RoomPasswords.Format(row.Meeting.RoomPassword)}" : ""),
                 target: new NotificationTarget(UserId: row.UserId),
-                // The link names the room or the calendar event, so the meeting names itself.
+                // The link may name the calendar event, so the meeting names itself.
                 meta: new NotificationMeta(TargetKey: NotificationTargetKey.For("meeting", row.Meeting.Id)),
                 // Stable per reminder row: SentAt is saved once per batch, so a batch that fails half-way used to
                 // publish the already-sent reminders again every minute until the meeting started.
                 idempotencyKey: $"reminder-{row.Id:N}",
                 priority: "high",
                 // Open the meeting itself on the person's calendar (their own row when they have one).
-                targetUrl: IPop.Application.Hall.HallBooking.RoomKey(row.Meeting.Location) is { } roomKey
-                    ? $"/calls?tab=rooms&join={roomKey}"
+                targetUrl: IPop.Application.Hall.HallBooking.RoomKey(row.Meeting.Location) is not null
+                    ? IPop.Application.Hall.HallBooking.JoinUrl(row.Meeting.Id)
                     : await db.CalendarEvents.AsNoTracking().Where(e => e.MeetingId == row.Meeting.Id)
                         .OrderBy(e => e.OwnerId == row.UserId ? 0 : 1).Select(e => (Guid?)e.Id).FirstOrDefaultAsync(ct) is { } evId
                     ? $"/calendar?event={evId}&date={row.Meeting.StartAt.ToLocalTime():yyyy-MM-dd}"

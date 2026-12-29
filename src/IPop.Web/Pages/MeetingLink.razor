@@ -1,4 +1,6 @@
 @page "/calls/j/{Code}"
+@page "/calls/m/{MeetingId:guid}"
+@* /calls/m/{id} is the same page for someone who is invited (Join on an invitation, a ring, a reminder): no passcode. *@
 @* Meeting rooms 10 (mockup 5): where a meeting link lands. js/meeting-link.js has already moved the passcode from the
    #fragment into this tab's sessionStorage and cleaned the address bar; it is sent only in POST bodies. The server
    says what to show: ready (prep + Join), early (countdown + Add to Calendar), ended, cancelled, locked, old passcode. *@
@@ -25,13 +27,15 @@
         <div class="ml-card">
             <div class="ml-body">
                 <span class="ml-ic warn"><i data-lucide="key-round"></i></span>
-                <h1>@(problem == "wrong" ? "This link isn't right" : problem == "not_invited" ? "You're no longer invited" : problem == "too_many_attempts" ? "Too many tries" : problem == "failed" ? "iPop couldn't open the meeting" : "Enter the passcode")</h1>
+                <h1>@(problem == "wrong" ? "This link isn't right" : problem == "not_invited" ? "You're no longer invited" : problem == "too_many_attempts" ? "Too many tries" : problem == "failed" ? "iPop couldn't open the meeting" : problem == "not_found" ? "This meeting is not available" : problem == "password_required" ? "You're not invited to this meeting" : "Enter the passcode")</h1>
                 <p>@(problem switch
                 {
                     "wrong" => "The Meeting ID or passcode isn't right. Check the invitation, or enter them yourself.",
                     "not_invited" => "Ask the organizer to invite you again.",
                     "too_many_attempts" => "Wait a few minutes, then try again.",
                     "failed" => "Check your connection and try again.",
+                    "not_found" => "It may have been deleted. Ask the person who invited you.",
+                    "password_required" => "Ask someone in the meeting to invite you, or use its Meeting ID and passcode.",
                     _ => "Use the passcode from your invitation.",
                 })</p>
                 <button type="button" class="ml-btn primary" @onclick="() => dialog = true"><i data-lucide="key-round"></i>Enter Meeting ID and passcode</button>
@@ -75,6 +79,7 @@
 
 @code {
     [Parameter] public string Code { get; set; } = "";
+    [Parameter] public Guid? MeetingId { get; set; }
     [CascadingParameter] public IPop.Web.Layout.MainLayout? Layout { get; set; }
 
     private MeetingLinkDto? link;
@@ -89,6 +94,15 @@
 
     protected override async Task OnParametersSetAsync()
     {
+        if (MeetingId is { } meeting)
+        {
+            if (loadedFor == meeting.ToString()) return;
+            loadedFor = meeting.ToString(); link = null; problem = null; loading = true;
+            await LoadAsync();
+            timer?.Dispose();
+            timer = new Timer(_ => InvokeAsync(TickAsync), null, 1000, 1000);
+            return;
+        }
         string? fresh = null;
         try { fresh = await JS.InvokeAsync<string?>("ipopMeetingLink.captureNow"); }
         catch (Exception e) when (e is JSException or InvalidOperationException or TaskCanceledException) { }
@@ -113,6 +127,14 @@
 
     private async Task LoadAsync()
     {
+        if (MeetingId is { } meeting)
+        {
+            var m = await Rooms.OpenMeetingAsync(meeting);
+            // A failed refresh keeps the page; not invited = the Meeting ID + passcode form.
+            if (m.Error == "failed" && link is not null) return;
+            (link, problem, loading) = (m.Link, m.Error, false);
+            return;
+        }
         if (MeetingCodes.Normalize(Code) is null) { (link, problem, loading) = (null, "wrong", false); return; }
         if (passcode is null) { (link, problem, loading) = (null, null, false); dialog = true; return; }
         var r = await Rooms.OpenLinkAsync(Code, passcode);
@@ -132,11 +154,11 @@
 
     private async Task JoinAsync()
     {
-        if (link is null || passcode is null || joining) return;
+        if (link is null || (passcode is null && MeetingId is null) || joining) return;
         joining = true; joinError = null;
         var (micOn, camOn, camId) = (prep?.MicOn ?? false, prep?.CameraOn ?? false, prep?.CameraId);
         if (prep is not null) await prep.ReleaseAsync();
-        var (error, _) = await Rooms.JoinByLinkAsync(link.RoomKey, Code, passcode);
+        var (error, _) = MeetingId is { } meeting ? await Rooms.JoinMeetingAsync(link.RoomKey, meeting) : await Rooms.JoinByLinkAsync(link.RoomKey, Code, passcode!);
         joining = false;
         if (error is null)
         {
@@ -152,7 +174,7 @@
         {
             "room_full" => "This room is full (20 people).",
             "in_call" => "You're on a call. Hang up first, then join.",
-            "room_locked" => "The room is locked. Nobody new can join for now.",
+            "room_locked" => "The room is locked. Only invited people can join.",
             "connect_failed" => "The meeting couldn't connect. Check your network and try again.",
             _ => "The meeting server is not reachable right now. Try again.",
         };
@@ -160,6 +182,7 @@
 
     private async Task ForgetAsync()
     {
+        if (MeetingId is not null) return;
         try { await JS.InvokeVoidAsync("ipopMeetingLink.forget", Code); }
         catch (Exception e) when (e is JSException or InvalidOperationException or TaskCanceledException) { }
     }
@@ -222,7 +245,7 @@
         MeetingLinkState.Locked => @<text>
             <span class="ml-ic warn"><i data-lucide="lock"></i></span>
             <h2>The room is locked</h2>
-            <p><b>@(l.LockedByName ?? l.OrganizerName)</b> locked it@(l.LockedAt is { } at ? $" at {at.ToLocalTime():HH:mm}" : ""). Nobody new can join for now.</p>
+            <p><b>@(l.LockedByName ?? l.OrganizerName)</b> locked it@(l.LockedAt is { } at ? $" at {at.ToLocalTime():HH:mm}" : ""). Only invited people can join.</p>
             <button type="button" class="ml-btn primary" @onclick="LoadAsync"><i data-lucide="refresh-cw"></i>Try again</button>
             <a class="ml-btn" href="@ChatHref(l.OrganizerId)"><i data-lucide="message-circle"></i>Message @First(l.OrganizerName)</a>
         </text>,
