@@ -7,7 +7,7 @@
 @* The Audio menu of a call: a bottom sheet on phones, a dropdown above the button on desktop. "Speaker" is the earpiece /
    loudspeaker / Bluetooth / headset list in the native Android app, the browser's own output list elsewhere (setSinkId),
    and a note on iPhone, where only Control Center can move the sound. "Microphone" is the input list. The tick shows what
-   the call uses right now, read from js/call-devices.js, which also remembers the choice on this device.
+   the call uses right now, read from js/call-devices.js. A choice lasts until the call ends.
    Meeting Room: the same panel is "Meeting settings" with two tabs, Devices (Camera, Speaker, Microphone) and Sound
    (MeetingSoundTab); the dock's Audio button and the header gear both open it, on the tab used last. *@
 @if (Open && view is not null)
@@ -37,6 +37,13 @@
                             </button>
                         }
                         @if (speakers.Count == 0) { @StaticSpeaker(false) }
+                        @if (!view.HasRoutes)
+                        {
+                            <button type="button" class="ph-row" data-test-speaker @onclick="TestSpeaker">
+                                <span class="ph-row-lead cas-ico"><i data-lucide="play"></i></span>
+                                <span class="ph-row-main"><span class="ph-row-title">Test speaker</span><span class="ph-row-sub" role="status">@(toneNote ?? "Plays three tones only you can hear.")</span></span>
+                            </button>
+                        }
                     </div>
                 </section>
                 <section>
@@ -56,7 +63,7 @@
                         }
                     </div>
                 </section>
-                <p class="ph-note">@(view.IsIos ? "Microphone choice is remembered on this iPhone." : view.HasRoutes ? "Your choice is remembered on this phone. We switch automatically when a headset connects." : "Your choice is remembered on this phone.")</p>
+                <p class="ph-note">@(view.HasRoutes ? "Your speaker choice is remembered on this phone. We switch automatically when a headset connects." : $"Used until this {(Meeting ? "meeting" : "call")} ends. The next one starts on your phone's default.")</p>
                 }
             </ChildContent>
         </BottomSheet>
@@ -101,6 +108,7 @@
                 }
                 @if (speakers.Count == 0) { @StaticSpeaker(true) }
             </div>
+            <button type="button" class="cap-opt cap-test" data-test-speaker @onclick="TestSpeaker"><i data-lucide="play"></i><span role="status">@(toneNote ?? "Test speaker")</span></button>
             <div class="cap-sec">Microphone</div>
             <div role="radiogroup" aria-label="Microphone">
                 @foreach (var r in mics)
@@ -112,7 +120,7 @@
                 }
                 @if (mics.Count == 0) { <div class="cap-opt static" role="note"><i data-lucide="mic-off"></i><span>No microphone found</span></div> }
             </div>
-            <p class="cap-foot">Remembered on this computer.</p>
+            <p class="cap-foot">Used until this @(Meeting ? "meeting" : "call") ends. The next one starts on your computer's default.</p>
             }
             <OverlayHook OnClose="Close" />
         </div>
@@ -142,6 +150,17 @@
     private static readonly IReadOnlyList<SegmentItem> Tabs = [new("devices", "Devices"), new("sound", "Sound")];
     private string tab = "devices";
     private void SetTab(string value) => tab = value;
+
+    // "I can't hear anyone": is it this speaker? Plays on the one in use, only here.
+    private string? toneNote;
+    private sealed record Tone(bool Ok, string? Message);
+    private async Task TestSpeaker()
+    {
+        Tone? r = null;
+        try { r = await JS.InvokeAsync<Tone>("ipopAudio.playTestTone", view?.OutputId ?? ""); }
+        catch (Exception e) when (e is JSException or JSDisconnectedException or InvalidOperationException or TaskCanceledException) { }
+        toneNote = r?.Ok == true ? "Heard three tones? If not, choose another one." : "This speaker couldn't play. Choose another one.";
+    }
 
     private AudioPanel? view;
     private int seenVersion = -1;
@@ -176,7 +195,7 @@
 
     protected override async Task OnParametersSetAsync()
     {
-        if (Open && !wasOpen) { callSettings = false; await Load(); focusPending = !Phone.IsPhone; }
+        if (Open && !wasOpen) { callSettings = false; toneNote = null; await Load(); focusPending = !Phone.IsPhone; }
         // Keyboard users: the dropdown takes focus when it opens and gives it back to the Audio button when it closes.
         else if (!Open && wasOpen && !Phone.IsPhone) _ = FocusAsync(ButtonId(Meeting, FromTop));
         wasOpen = Open;
@@ -204,6 +223,7 @@
         if (row.On) return;
         var ok = view!.HasRoutes ? await CallSvc.SetAudioRouteAsync(row.Value) : await CallSvc.SetOutputDeviceAsync(row.Value);
         if (!ok) Toasts.Show("That speaker can't be used.", ToastKind.Error);
+        toneNote = null;
         CallSvc.OnDevicesChanged();   // every Audio button and this sheet read the devices again
     }
 

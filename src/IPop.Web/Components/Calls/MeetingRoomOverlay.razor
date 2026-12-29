@@ -95,19 +95,9 @@
             <div class="mr-toast" role="status" aria-live="polite"><i data-lucide="@toastIcon"></i><span>@toast</span></div>
         }
 
-        @* "You're muted": the local check (js/meeting-audio.js) heard a voice while the mic is off. The live region is always
-           there, so a screen reader announces the prompt when it appears. *@
-        <div class="mx-muted-live" role="status" aria-live="polite">
-            @if (Rooms.MutedPrompt)
-            {
-                <div class="mx-muted">
-                    <span class="ic"><i data-lucide="mic-off"></i></span>
-                    <div class="t"><b>You're muted<span class="mx-wave" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span></b><small>Looks like you are talking.@(Phone.IsPhone ? "" : " Others cannot hear you.")</small></div>
-                    <button type="button" class="mx-un" @onclick="Rooms.ToggleMicAsync"><i data-lucide="mic"></i>Unmute</button>
-                    <button type="button" class="x" aria-label="Dismiss" @onclick="Rooms.DismissMutedPromptAsync"><i data-lucide="x"></i></button>
-                </div>
-            }
-        </div>
+        @* Sound blocked, microphone trouble or "You're muted" (MeetingAudioAlert). The live region is always there, so a screen
+           reader announces what appears in it. *@
+        <div class="mx-muted-live" role="status" aria-live="polite"><MeetingAudioAlert OnChooseMic="OpenSettings" /></div>
 
         <section id="mr-stage" class="mr-stage grid">
             <video class="mr-share" autoplay playsinline muted></video>

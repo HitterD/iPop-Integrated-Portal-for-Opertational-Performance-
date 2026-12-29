@@ -64,7 +64,14 @@
 .ml-dev-k { display:flex; align-items:center; gap:8px; font-size:14px; font-weight:600; color:var(--ink); }
 .ml-dev-k .lucide { width:16px; height:16px; color:var(--ink-2); }
 .ml-dev-v { display:flex; flex-direction:column; gap:8px; min-width:0; }
-.ml-meter { display:block; }
+.callx-meter.ml-meter { flex:none; background:color-mix(in srgb, var(--ink) 14%, transparent); }
+.ml-note { display:flex; align-items:center; justify-content:space-between; gap:10px; min-height:32px; font-size:13px; line-height:1.35; color:var(--ink-3); }
+.ml-note .ok { color:var(--success); font-weight:600; }
+.ml-note .bad { color:var(--ink-2); }
+.ml-note .bad b { display:block; color:var(--danger); }
+.ml-mini { flex:none; display:inline-flex; align-items:center; gap:6px; min-height:32px; padding:0 12px; border:0; border-radius:999px; background:color-mix(in srgb, var(--ink) 8%, transparent); color:var(--ink); font:600 13px/1 inherit; cursor:pointer; }
+.ml-mini .lucide { width:15px; height:15px; }
+.ml-mini:focus-visible { outline:2px solid #2e9e5b; outline-offset:2px; }
 
 @media (max-width: 767px), (max-height: 500px) and (max-width: 932px) and (pointer: coarse) {
   .ml-page { padding:14px 12px 32px; }
@@ -78,6 +85,8 @@
   .ml-err { order:4; }
   .ml-right > .ml-btn { order:5; }
   .ml-dev { grid-template-columns:100px minmax(0, 1fr); gap:10px; }
+  .ml-dev:has(.ml-note) { grid-template-columns:minmax(0, 1fr); gap:8px; }
+  .ml-mini { min-height:44px; padding:0 16px; }
   .ml-head h1 { font-size:20px; }
 }
 

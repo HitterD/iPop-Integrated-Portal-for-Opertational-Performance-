@@ -13,11 +13,11 @@
    events from connected calendars are never shared. *@
 <section class="cs-sec" aria-label="Share my calendar">
     <h3><i data-lucide="share-2"></i> Share my calendar</h3>
-    <p>Let Outlook or MDaemon show your busy times. Paste the link where the app asks for a calendar address.</p>
+    <p>Let Outlook Calendar or another calendar app show your busy times. Paste the link where the app asks for a calendar address.</p>
     <div class="cs-group feed" style="margin-top:0">
         <div class="cs-row">
             <span class="cs-gi" aria-hidden="true"><i data-lucide="link"></i></span>
-            <span class="cs-t" style="gap:3px"><b style="overflow:visible">Share on Outlook or MDaemon<span class="lan net"><i data-lucide="building-2" aria-hidden="true"></i>Internal link</span></b><small style="white-space:normal">Anyone who has this link can open it, from any network. Share it with care.</small></span>
+            <span class="cs-t" style="gap:3px"><b style="overflow:visible">Share on Outlook Calendar<span class="lan net"><i data-lucide="building-2" aria-hidden="true"></i>Internal link</span></b><small style="white-space:normal">Anyone who has this link can open it, from any network. Share it with care.</small></span>
         </div>
         <div class="feed-body">
             @if (status is null)
@@ -27,7 +27,7 @@
             else if (!status.Exists)
             {
                 <div class="acct-acts"><button type="button" class="cal-btn" disabled="@busy" @onclick="CreateAsync"><i data-lucide="link"></i> Create link</button></div>
-                <small class="cs-hint">Private events and events from Google or MDaemon are never shared.</small>
+                <small class="cs-hint">Private events and events from connected calendars are never shared.</small>
             }
             else
             {
@@ -50,7 +50,7 @@
                         <button type="button" class="cal-seg-item @(!status.IncludeDetails ? "on" : "")" aria-pressed="@(!status.IncludeDetails ? "true" : "false")" disabled="@busy" @onclick="() => SetDetailsAsync(false)">Show Busy only</button>
                         <button type="button" class="cal-seg-item @(status.IncludeDetails ? "on" : "")" aria-pressed="@(status.IncludeDetails ? "true" : "false")" disabled="@busy" @onclick="() => SetDetailsAsync(true)">Show titles &amp; locations</button>
                     </div>
-                    <small>Busy only shows grey blocks. Private events and events from Google or MDaemon are never shared.</small>
+                    <small>Busy only shows grey blocks. Private events and events from connected calendars are never shared.</small>
                 </div>
                 <div class="feed-meta">@(status.LastFetchedAt is { } lf ? $"Last opened {Opened(lf)}" : "Not opened yet")
                     <div class="acct-acts">

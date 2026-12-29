@@ -12,9 +12,11 @@ public record ExtCalendarInfo(string Id, string Name, bool Selected, int Count, 
 public record ExtAccountInfo(Guid Id, string Provider, string AccountEmail, List<ExtCalendarInfo> Calendars, bool DefaultPrivate,
     bool IsInvalid, string? LastError, DateTime? LastSyncedAt, DateTime? InvalidatedAt)
 {
-    public string ProviderLabel => Provider == "google" ? "Google" : "MDaemon";
-    public string Letter => Provider == "google" ? "G" : "M";
+    public string ProviderLabel => Provider == "google" ? "Google" : "Outlook Calendar";
+    public string Letter => Provider == "google" ? "G" : "O";
     public int FailedCount => Calendars.Count(c => c.Failed);
+    /// A Google account whose sync stopped: it cannot be reconnected, only disconnected.
+    public bool IsGoogleStopped => Provider == "google" && IsInvalid;
 }
 
 public record ExtAccountsInfo(List<ExtAccountInfo> Accounts, bool GoogleConfigured, bool MdaemonConfigured, string? MdaemonHost);
@@ -26,7 +28,7 @@ public record IcsFeedCreated(string Url, bool IncludeDetails, string MaskedUrl);
 /// One row of the rail's CONNECTED group: a picked calendar of a connected account. Key matches FeedItem.ExtKey.
 public record ConnectedCalendarRow(string Key, Guid AccountId, string Provider, string Label, bool Reconnect)
 {
-    public string Letter => Provider == "google" ? "G" : "M";
+    public string Letter => Provider == "google" ? "G" : "O";
 }
 
 public static class ExternalCalendarText
@@ -77,7 +79,7 @@ public static class ExternalCalendarText
 
     /// The orange dot on the "Connected calendars" tab: an account to reconnect, a failed calendar, or double holiday calendars.
     public static bool NeedsAttention(ExtAccountsInfo? info, ICollection<string> keepBoth) =>
-        info is not null && info.Accounts.Any(a => a.IsInvalid || a.FailedCount > 0 || DoubleHolidays(a, keepBoth).Count > 0);
+        info is not null && info.Accounts.Any(a => !a.IsGoogleStopped && (a.IsInvalid || a.FailedCount > 0 || DoubleHolidays(a, keepBoth).Count > 0));
 
     public static List<string> ParseKeepBoth(string? json)
     {
@@ -87,8 +89,8 @@ public static class ExternalCalendarText
     }
 
     /// The rail rows: every picked calendar of every account (an account that needs reconnecting keeps its rows,
-    /// marked, so the user knows why its events are gone).
+    /// marked, so the user knows why its events are gone; a stopped Google account has none, it is only listed in Settings).
     public static List<ConnectedCalendarRow> Rows(IEnumerable<ExtAccountInfo> accounts) =>
-        accounts.SelectMany(a => a.Calendars.Where(c => c.Selected)
+        accounts.Where(a => !a.IsGoogleStopped).SelectMany(a => a.Calendars.Where(c => c.Selected)
             .Select(c => new ConnectedCalendarRow($"ext:{a.Id}:{c.Name}", a.Id, a.Provider, $"{a.ProviderLabel} · {c.Name}", a.IsInvalid))).ToList();
 }

@@ -52,6 +52,7 @@
   const LK = () => window.LivekitClient;
   let room = null, ref = null, opts = null, rec = null, peopleTimer = 0, lastVideoAllowed = null, micChanging = false, session = 0;
   let shareChanging = null, cameraChanging = null;
+  let micProblem = null, micOpening = null, soundBlocked = false, unlock = null;   // what the overlay's alert says
   let cameraCount = 0, mutedSpeech = false;   // cameras on this device (self-view Flip) / the local "You're muted" check hears a voice
   const audio = () => window.ipopMeetingAudio;   // sound settings + muted check (meeting-audio.js); optional, like ipopCallDevices
   // navigator.mediaDevices 'devicechange' → .NET OnDevicesChanged (Flip shows only with >1 camera). One listener per room.
@@ -76,21 +77,61 @@
   const pipe = {
     input: async (id) => {
       if (!room) return true;
-      const ok = (await room.switchActiveDevice('audioinput', id || 'default')) !== false;
-      if (ok) syncMuted();   // muted: the "You're muted" check listens on the new microphone too
+      const ok = await devices().moveRoom(room, 'audioinput', id);
+      if (ok) { tellMic(null); syncMuted(); }   // muted: the "You're muted" check listens on the new microphone too
       return ok;
     },
     output: async (id) => {
       if (!room) return true;
-      if ((await room.switchActiveDevice('audiooutput', id || 'default')) === false) return false;
+      if (!(await devices().moveRoom(room, 'audiooutput', id))) return false;
       await Promise.all([...remoteAudio.values()].filter(a => a.setSinkId).map(a => a.setSinkId(id || '')));
       return true;
     },
     inputDead: () => { const t = room?.localParticipant.getTrackPublication(LK().Track.Source.Microphone)?.track?.mediaStreamTrack; return !!t && t.readyState === 'ended'; },
   };
 
+  // ── Microphone and playback trouble: said on screen, and the error name goes to the server log ──
+  const report = (step, name) => window.ipopClientError?.audio?.(step, name);
+
+  /// null = fine; else a code of meeting-audio.js micProblem, 'asking' (the browser's question is open) or 'silent'.
+  function tellMic(code) {
+    if (micProblem === code) return;
+    micProblem = code;
+    ref?.invokeMethodAsync('OnMicProblem', code).catch(() => {});
+  }
+
+  async function micFailed(e, r) {
+    const code = (await audio()?.micProblem?.(e)) || 'error';
+    report('meeting-mic', `${e?.name || 'Error'} ${code}`);
+    if (room === r) tellMic(code);
+  }
+
+  /// Someone's sound is not playing: the browser blocks it until a click (a link opened in a new tab). Any click or key turns
+  /// it on; the overlay also has a button, because nobody knows to click.
+  function checkSound() {
+    const now = !!room && [...remoteAudio.values()].some(a => a.srcObject && a.paused);
+    if (now === soundBlocked) return;
+    soundBlocked = now;
+    if (now) {
+      report('meeting-play', 'NotAllowedError');
+      unlock = () => { void resumeSound(); };
+      for (const type of ['click', 'keydown']) document.addEventListener(type, unlock, true);
+    } else dropUnlock();
+    ref?.invokeMethodAsync('OnSoundBlocked', now).catch(() => {});
+  }
+  function dropUnlock() {
+    if (unlock) for (const type of ['click', 'keydown']) document.removeEventListener(type, unlock, true);
+    unlock = null;
+  }
+  async function resumeSound() {
+    await Promise.all([...remoteAudio.values()].map(a => Promise.resolve(a.play()).catch(() => {})));
+    checkSound();
+    return !soundBlocked;
+  }
+
   function detachAudio(track) {
-    track.detach().forEach(x => { if (x.dataset.mrAudio) { x.srcObject = null; x.remove(); } });
+    // LiveKit has already let go of the element when someone leaves: take ours too, or it stays in the page.
+    new Set([...track.detach(), remoteAudio.get(track)]).forEach(x => { if (x?.dataset.mrAudio) { x.srcObject = null; x.remove(); } });
     remoteAudio.delete(track);
   }
 
@@ -141,9 +182,9 @@
       if (cam && cam.track && !cam.isMuted) { if (v.srcObject !== cam.track.mediaStream) cam.track.attach(v); t.classList.add('cam'); }
       else { v.srcObject = null; t.classList.remove('cam'); }
       t.classList.toggle('speaking', p.isSpeaking);
+      const mic = p.getTrackPublication(LK().Track.Source.Microphone);
+      t.classList.toggle('mic-off', !mic || mic.isMuted);   // everyone's: nobody talks to someone who can't be heard, or waits for them
       if (p === room.localParticipant) {
-        const mic = p.getTrackPublication(LK().Track.Source.Microphone);
-        t.classList.toggle('mic-off', !mic || mic.isMuted);
         t.classList.toggle('speaking-muted', mutedSpeech);
         t.classList.toggle('can-flip', !!(cam && cam.track && !cam.isMuted) && cameraCount > 1 && canCamera());
       }
@@ -192,6 +233,7 @@
     clearTimeout(peopleTimer);
     peopleTimer = setTimeout(pushPeople, 150);
     syncMuted();
+    checkSound();
   }
 
   function canCamera() {
@@ -225,10 +267,10 @@
         if (track.kind === 'audio' && !remoteAudio.has(track)) {
           const a = track.attach(); a.dataset.mrAudio = '1'; remoteAudio.set(track, a);
           const out = devices()?.selected().output;
-          if (out && a.setSinkId) a.setSinkId(out).catch(() => {});
+          if (out && a.setSinkId) a.setSinkId(out).catch(e => report('meeting-speaker', e?.name));   // stays on the default speaker
           document.body.appendChild(a);
-          // Explicit play covers both microphone and ScreenShareAudio; autoplay policies still apply.
-          a.play()?.catch(() => {});
+          // Explicit play covers both microphone and ScreenShareAudio; when the browser refuses, checkSound says so.
+          Promise.resolve(a.play()).catch(() => {}).then(checkSound);
         }
         changed();
       })
@@ -283,20 +325,35 @@
     }
     if (ticket !== session || room !== current) { await current.disconnect().catch(() => {}); return false; }
     lastVideoAllowed = canCamera();
-    // Publish an already-muted track: never transmit a moment of audio on join.
-    let mic;
-    try {
-      mic = await L.createLocalAudioTrack(current.options.audioCaptureDefaults);
-      await mic.mute();
-      if (ticket !== session || room !== current) { mic.stop(); return false; }
-      await current.localParticipant.publishTrack(mic, audio()?.publishOptions());
-    } catch { mic?.stop(); /* microphone permission may be denied; joining listen-only still works */ }
-    if (ticket !== session || room !== current) return false;
     if (room.metadata) ref.invokeMethodAsync('OnRoomMetadata', room.metadata).catch(() => {});
     watchDevices(ref, () => room === current && ticket === session);
     devices()?.attach(pipe);
+    audio()?.watchSilence?.(() => {
+      const pub = room === current && current.localParticipant.getTrackPublication(L.Track.Source.Microphone);
+      return pub && pub.track && !pub.isMuted ? pub.track.mediaStreamTrack : null;
+    }, on => {
+      if (room !== current) return;
+      if (on) { report('meeting-mic', 'silent'); tellMic('silent'); } else if (micProblem === 'silent') tellMic(null);
+    });
     changed();
+    // Not awaited: the meeting, its chat and the headset switch never wait for a microphone.
+    const opening = micOpening = openMuted(current).finally(() => { if (micOpening === opening) micOpening = null; });
     return true;
+  }
+
+  /// Everyone joins muted. A microphone that is already allowed is opened now, so Unmute is instant: published muted, never a
+  /// moment of sound. Otherwise nothing is asked here; the browser's question comes with Unmute (or on the prep screen).
+  async function openMuted(r) {
+    if ((await audio()?.micPermission?.()) !== 'granted' || room !== r) return;
+    let mic;
+    try {
+      mic = await LK().createLocalAudioTrack(r.options.audioCaptureDefaults);
+      await mic.mute();
+      if (room !== r) { mic.stop(); return; }
+      await r.localParticipant.publishTrack(mic, audio()?.publishOptions());
+      devices()?.refresh?.();
+      changed();
+    } catch (e) { mic?.stop(); await micFailed(e, r); }   // still in the meeting, as a listener
   }
 
   async function teardown(r, disconnect) {
@@ -308,7 +365,9 @@
     const oldRef = ref, oldOpts = opts;
     room = null; ref = null; opts = null; lastVideoAllowed = null;
     shareChanging = null; cameraChanging = null; mutedSpeech = false; cameraCount = 0;
+    micProblem = null; micOpening = null; soundBlocked = false; dropUnlock();
     audio()?.watchMuted(false);
+    audio()?.stopSilence?.();
     [...remoteAudio.keys()].forEach(detachAudio);
     document.querySelectorAll('[data-mr-audio]').forEach(a => a.remove());
     const strip = oldOpts && el(oldOpts.stripId); if (strip) strip.innerHTML = '';
@@ -325,12 +384,22 @@
   async function setMic(on) {
     if (!room) return false;
     const current = room;
-    micChanging = true;
-    if (on) audio()?.pauseWatch();   // unmuting re-acquires the mic if a sound change is pending: the check's own input must be closed first
-    try { await current.localParticipant.setMicrophoneEnabled(on); }
-    catch { return false; }
-    finally { micChanging = false; }
+    if (micOpening) await micOpening;   // the join is still opening it: a second track would be published
     if (room !== current) return false;
+    micChanging = true;
+    micProblem = null;   // the same problem again is told again
+    if (on) audio()?.pauseWatch();   // unmuting re-acquires the mic if a sound change is pending: the check's own input must be closed first
+    // The browser's question is easy to miss: point at it while it is open.
+    const asking = on ? setTimeout(async () => {
+      if ((await audio()?.micPermission?.()) === 'prompt' && micChanging && room === current) tellMic('asking');
+    }, 600) : 0;
+    try { await current.localParticipant.setMicrophoneEnabled(on, undefined, audio()?.publishOptions()); }
+    catch (e) { micChanging = false; clearTimeout(asking); await micFailed(e, current); return false; }
+    finally { micChanging = false; clearTimeout(asking); }
+    if (room !== current) return false;
+    ref?.invokeMethodAsync('OnMicProblem', null).catch(() => {});
+    micProblem = null;
+    if (on) devices()?.refresh?.();   // allowed just now: the browser shows the devices from here on
     changed(); return current.localParticipant.isMicrophoneEnabled;
   }
 
@@ -471,6 +540,9 @@
     } });
   }
   function dismissMuted() { audio()?.dismiss(); mutedSpeech = false; render(); }
+
+  /// The alert was closed: a silent microphone is not mentioned again until another one is used.
+  function dismissMicProblem() { if (micProblem === 'silent') audio()?.dismissSilence?.(); micProblem = null; }
 
   async function setShare(on, takeover) {
     const r = room;
@@ -686,5 +758,5 @@
     if (el && el.value !== value) el.value = value;
   }
 
-  window.ipopRooms = { join, leave, floatTrack, setMic, setCamera, listCameras, flipCamera, listCameraDevices, setCameraDevice, previewCamera, setSound, resetSound, dismissMuted, setShare, startPcRecording, stopPcRecording, setRecordingAttr, tileLayout, reveal, download, seek, focus, setValue };
+  window.ipopRooms = { join, leave, floatTrack, setMic, setCamera, listCameras, flipCamera, listCameraDevices, setCameraDevice, previewCamera, setSound, resetSound, dismissMuted, resumeSound, dismissMicProblem, setShare, startPcRecording, stopPcRecording, setRecordingAttr, tileLayout, reveal, download, seek, focus, setValue };
 })();

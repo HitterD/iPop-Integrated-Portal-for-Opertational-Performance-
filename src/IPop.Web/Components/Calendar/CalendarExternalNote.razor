@@ -43,7 +43,7 @@ else
     [Parameter] public EventCallback<string> OnVisibility { get; set; }
 
     private bool IsPrivate => Visibility == PrivateValue;
-    private string Provider => Source == "google" ? "Google" : "MDaemon";
-    private string Letter => Source == "google" ? "G" : "M";
+    private string Provider => Source == "google" ? "Google" : "Outlook Calendar";
+    private string Letter => Source == "google" ? "G" : "O";
     private string SourceClass => Source == "google" ? "ext-google" : "ext-mdaemon";
 }
