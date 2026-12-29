@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1" />
 <meta name="theme-color" content="#123528" />
 <title>Privacy Policy — iPop</title>
-<meta name="description" content="How iPop, the internal portal of PT Santos Jaya Abadi, handles Google Calendar data: what it reads, why, where it is stored, who can see it and how to remove it." />
+<meta name="description" content="How iPop, the internal portal of PT Santos Jaya Abadi, handles calendar data copied from Outlook Calendar: what it reads, why, where it is stored, who can see it and how to remove it." />
 <link rel="icon" href="/favicon.png" />
 <link rel="stylesheet" href="/css/public-pages.css?v=20261217-public4" />
 </head>
@@ -26,59 +26,54 @@
     </header>
 
     <h1>Privacy Policy</h1>
-    <p class="meta">iPop &middot; Last updated 17 December 2026</p>
-    <p class="lead">iPop is the internal workplace portal of PT Santos Jaya Abadi (&ldquo;SJA&rdquo;, &ldquo;we&rdquo;). This page explains what happens to your <strong>Google Calendar data</strong> if you choose to connect it. <a href="/about">Learn more about iPop</a>.</p>
+    <p class="meta">iPop &middot; Last updated 29 December 2026</p>
+    <p class="lead">iPop is the internal workplace portal of PT Santos Jaya Abadi (&ldquo;SJA&rdquo;, &ldquo;we&rdquo;). This page explains what happens to your <strong>calendar data</strong> if you choose to connect <strong>Outlook Calendar</strong>, your office email calendar (MDaemon). <a href="/about">Learn more about iPop</a>.</p>
 
     <ol class="toc">
-      <li><a href="#google-data">Google data iPop reads</a></li>
+      <li><a href="#calendar-data">Calendar data iPop reads</a></li>
       <li><a href="#use">How we use it</a></li>
       <li><a href="#storage">Where it is stored</a></li>
       <li><a href="#access">Who can see it</a></li>
       <li><a href="#remove">How to disconnect and delete it</a></li>
-      <li><a href="#limited-use">Google API Services User Data Policy</a></li>
       <li><a href="#contact">Contact</a></li>
     </ol>
 
-    <h2 id="google-data">1. Google data iPop reads</h2>
-    <p>iPop only touches Google data when an employee clicks <strong>Connect Google</strong> in <em>Calendar settings</em> and approves Google's consent screen. The only permission requested is <code>https://www.googleapis.com/auth/calendar.readonly</code>: <strong>read-only</strong> access to Google Calendar. iPop cannot create, change or delete anything in your Google account.</p>
-    <p>With that permission iPop reads:</p>
+    <h2 id="calendar-data">1. Calendar data iPop reads</h2>
+    <p>iPop reads this calendar only after an employee connects <strong>Outlook Calendar</strong> in <em>Calendar settings</em> with their office email address and an <strong>App Password</strong> made in MDaemon Webmail (a separate password just for iPop). iPop does not create, change or delete anything in Outlook Calendar.</p>
+    <p>iPop reads:</p>
     <ul>
-      <li>the <strong>list of your calendars</strong> (name and id), so you can choose which ones to show;</li>
-      <li>the <strong>events</strong> in the calendars you choose, from 7 days ago up to 84 days ahead: title, location, description, start and end time, and whether it is an all-day event;</li>
-      <li>your Google <strong>email address</strong> (the id of your main calendar), to recognise the connection.</li>
+      <li>the <strong>list of your calendars</strong> (name and address on the mail server), so you can choose which ones to show;</li>
+      <li>the <strong>events</strong> in the calendars you choose, from 7 days ago up to 84 days ahead: title, location, description, start and end time, whether it is an all-day event and whether it is marked as &ldquo;free&rdquo;;</li>
+      <li>your office <strong>email address</strong>, as you enter it, to sign in to the mail server and to name the connection.</li>
     </ul>
-    <p>Events that are cancelled or that you declined are not imported. Events marked as &ldquo;free&rdquo; (such as public-holiday calendars) are imported, but they never make you appear busy to colleagues. Guest lists and attachments are not stored. The data flows one way only, from Google to iPop. It is refreshed about every 10 minutes and when you press <em>Sync now</em>.</p>
+    <p>Events that are cancelled or that you declined are not imported. Events marked as &ldquo;free&rdquo; are imported, but they never make you appear busy to colleagues. Guest lists and attachments are not stored. The data flows one way only, from Outlook Calendar to iPop. It is refreshed about every 10 minutes and when you press <em>Sync now</em>.</p>
 
     <h2 id="use">2. How we use it</h2>
-    <p>We use your Google Calendar data for one purpose: to show your Google events inside your iPop calendar, and to show your colleagues when you are busy so that meetings can be planned without conflicts. We do not use it for advertising, profiling or marketing, we do not sell it, and we do not use it to train artificial-intelligence or machine-learning models. We do not share it with third parties.</p>
+    <p>We use this calendar data for one purpose: to show your events inside your iPop calendar, and to show your colleagues when you are busy so that meetings can be planned without conflicts. We do not use it for advertising, profiling or marketing, we do not sell it, and we do not use it to train artificial-intelligence or machine-learning models. We do not share it with third parties.</p>
 
     <h2 id="storage">3. Where it is stored</h2>
-    <p>The imported events and calendar list are stored in iPop's own database, which runs on servers operated by SJA. iPop does not copy it to any other service. Data travels between your browser, iPop and Google over HTTPS.</p>
-    <p>To keep the connection alive, iPop stores a Google <strong>refresh token</strong>. It is stored encrypted, is never shown in the app, and is never written to logs. The short-lived access token Google gives iPop is kept in memory only while a sync is running.</p>
-    <p>Imported events are kept only while the connection exists. Each sync also removes events that ended more than 7 days ago, that were deleted or cancelled in Google, or that belong to a calendar you stop showing. If your iPop account is deactivated, syncing stops. Regular backups of the whole iPop database are kept on SJA's own storage for a limited time (normally up to about two months) and are used only to recover from a failure; a deleted event can remain in an older backup until that backup expires.</p>
+    <p>The imported events and calendar list are stored in iPop's own database, which runs on servers operated by SJA. iPop connects to the office mail server over HTTPS only.</p>
+    <p>To keep syncing, iPop stores your <strong>App Password</strong>. It is stored encrypted, is never shown in the app again, is never written to logs and is sent only to the office mail server.</p>
+    <p>Imported events are kept only while the connection exists. Each sync also removes events that ended more than 7 days ago, that were deleted or cancelled in Outlook Calendar, or that belong to a calendar you stop showing. If your iPop account is deactivated, syncing stops. Regular backups of the whole iPop database are kept on SJA's own storage for a limited time (normally up to about two months) and are used only to recover from a failure; a deleted event or App Password (encrypted) can remain in an older backup until that backup expires.</p>
 
     <h2 id="access">4. Who can see it</h2>
     <ul>
       <li><strong>You</strong> see your imported events in your iPop calendar, marked as read-only.</li>
-      <li><strong>Everyone else</strong> sees only a &ldquo;<strong>Busy</strong>&rdquo; block, and nothing at all for events marked as &ldquo;free&rdquo;. Imported events start out <strong>Private</strong>, so titles, places and descriptions stay hidden, even from people you share your calendar with. The only exception is a person you yourself appoint as an &ldquo;Act on my behalf&rdquo; assistant.</li>
-      <li>You can switch an account to &ldquo;follow my sharing settings&rdquo;. Details are then visible only to the people you gave access to, at the level you chose.</li>
-      <li>Imported Google events are never included in the optional calendar feed (ICS) that iPop can generate.</li>
+      <li><strong>Colleagues</strong> see a &ldquo;<strong>Busy</strong>&rdquo; block, and events marked as &ldquo;free&rdquo; do not show you as busy. Imported events start out <strong>Private</strong>, so titles, places and descriptions stay hidden, even from people you share your calendar with. The only exception is a person you yourself appoint as an &ldquo;Act on my behalf&rdquo; assistant.</li>
+      <li>You can turn off <em>New events from this account are Private</em> to follow your sharing settings. Details are then visible only to the people you gave access to, at the level you chose.</li>
+      <li>Imported events are never included in the optional calendar feed (ICS) that iPop can generate.</li>
       <li>iPop system administrators who run the servers and the database have technical access to stored data in order to operate and secure the service.</li>
     </ul>
 
     <h2 id="remove">5. How to disconnect and delete it</h2>
-    <p>You stay in control and can stop at any time, in either of two ways:</p>
+    <p>You stay in control and can stop at any time:</p>
     <ul>
-      <li><strong>In iPop:</strong> open <em>Calendar &rarr; Calendar settings &rarr; Connected calendars</em> and press <strong>Disconnect</strong> on the Google account. iPop immediately deletes the connection, the stored token and every event it imported from that account, and asks Google to revoke its access.</li>
-      <li><strong>In Google:</strong> remove iPop at <a href="https://myaccount.google.com/permissions" rel="noopener">https://myaccount.google.com/permissions</a>. iPop's next sync is refused by Google; iPop then stops syncing that account and deletes its imported events, normally within about 10 minutes.</li>
+      <li><strong>In iPop:</strong> open <em>Calendar &rarr; Calendar settings &rarr; Connected calendars</em> and press <strong>Disconnect</strong> on the Outlook Calendar account. iPop immediately deletes the connection, the stored App Password and every event it imported from that account.</li>
+      <li><strong>In MDaemon Webmail:</strong> Disconnect does not delete the App Password on the mail server. You can delete it under <em>Options &rarr; Security &rarr; App Passwords</em>. When the mail server rejects an App Password, iPop stops syncing that account and deletes its imported events at the next sync, normally within about 10 minutes.</li>
     </ul>
     <p>Choosing fewer calendars in Calendar settings also removes the events of the calendars you turned off. To ask for anything else to be deleted, write to us at the address below.</p>
 
-    <h2 id="limited-use">6. Google API Services User Data Policy</h2>
-    <div class="callout"><p>iPop's use and transfer of information received from Google APIs to any other app will adhere to the Google API Services User Data Policy, including the Limited Use requirements.</p></div>
-    <p>Read the policy: <a href="https://developers.google.com/terms/api-services-user-data-policy" rel="noopener">https://developers.google.com/terms/api-services-user-data-policy</a>.</p>
-
-    <h2 id="contact">7. Contact</h2>
+    <h2 id="contact">6. Contact</h2>
     <p>Questions about this policy or about your data: the iPop administrator, <a href="mailto:administrator@santosjayaabadi.co.id">administrator@santosjayaabadi.co.id</a>.</p>
     <p>We will post any change to this policy on this page and update the date at the top.</p>
 

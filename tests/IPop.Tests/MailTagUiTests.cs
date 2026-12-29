@@ -56,7 +56,7 @@ public sealed class MailTagUiTests
     }
 
     [Fact]
-    public void The_sidebar_lists_official_tags_locked_then_my_tags_with_unread_counts_and_picks_on_click()
+    public void The_sidebar_lists_official_tags_then_my_tags_as_rows_with_unread_counts_and_picks_on_click()
     {
         using var ctx = Ctx();
         string? picked = null;
@@ -65,16 +65,40 @@ public sealed class MailTagUiTests
             .Add(c => c.Unread, new Dictionary<Guid, int> { [Kpi.Id] = 2, [Team.Id] = 1 })
             .Add(c => c.Active, "kpi")
             .Add(c => c.OnPick, (string n) => picked = n));
-        Assert.Contains("Official", side.Markup);
-        Assert.Contains("My tags", side.Markup);
+        Assert.DoesNotContain("Official", side.Markup);
+        Assert.Equal("My tags", side.Find(".mtag-mine").TextContent);
         var rows = side.FindAll(".mtag-tn");
         Assert.Equal(3, rows.Count);
         Assert.Contains("on", rows[0].ClassList);                         // KPI is the active filter (case-insensitive)
         Assert.DoesNotContain("on", rows[1].ClassList);
         Assert.Equal("2", rows[0].QuerySelector(".mlx-n")!.TextContent);
         Assert.Null(rows[1].QuerySelector(".mlx-n"));                      // nothing unread: no number
+        Assert.Empty(side.FindAll(".mtag"));                               // rows like folders: a dot and the name, no chip
         rows[2].Click();
         Assert.Equal("Team", picked);
+    }
+
+    [Fact]
+    public void My_tags_heading_needs_a_tag_and_a_folded_section_keeps_the_active_tag_and_the_add_button()
+    {
+        using var ctx = Ctx();
+        var folds = 0;
+        var side = ctx.Render<MailTagSidebar>(p => p.Add(c => c.Official, new[] { Kpi, Sign }).Add(c => c.OnManage, () => { }).Add(c => c.OnFold, () => folds++));
+        Assert.Empty(side.FindAll(".mtag-mine"));
+        Assert.Equal("true", side.Find(".mtag-fold").GetAttribute("aria-expanded"));
+        side.Find(".mtag-fold").Click();
+        Assert.Equal(1, folds);
+
+        side.Render(p => p.Add(c => c.Folded, true));
+        Assert.Empty(side.FindAll(".mtag-tn"));
+        Assert.Single(side.FindAll("[aria-label='Manage my tags']"));
+        side.Render(p => p.Add(c => c.Active, "sign"));
+        Assert.Equal("SIGN", Assert.Single(side.FindAll(".mtag-tn")).QuerySelector(".lbl")!.TextContent);
+
+        var sheet = ctx.Render<IPop.Web.Components.Phone.Mail.MailTagSheetSection>(p => p.Add(c => c.Official, new[] { Kpi }).Add(c => c.Folded, true));
+        Assert.Empty(sheet.FindAll(".ph-row"));
+        var strip = ctx.Render<MailTagStrip>(p => p.Add(c => c.Official, new[] { Kpi }));
+        Assert.Equal("All tags", strip.Find(".mtag-sb").TextContent);
     }
 
     [Fact]

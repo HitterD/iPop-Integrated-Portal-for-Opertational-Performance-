@@ -1,0 +1,19 @@
+@using System.Globalization
+@using IPop.Web.Services
+@* Read state of my sent mail on a list row: one check = nobody read it yet, two + "3/5" = some did, two green = all did.
+   Mail without read data (Read = null) shows nothing. *@
+@if (Read is { Total: > 0 } r)
+{
+    var all = r.Read >= r.Total;
+    var icon = r.Read > 0 ? "check-check" : "check";
+    <span class="mlr-rc @(all ? "all" : "")" title="@Tip(r)" role="img" aria-label="@Tip(r)">
+        <i data-lucide="@icon" @key="icon"></i>@if (r.Total > 1) { <span>@N(r.Read)/@N(r.Total)</span> }
+    </span>
+}
+
+@code {
+    [Parameter] public MailRowRead? Read { get; set; }
+
+    private static string N(int n) => n.ToString("N0", CultureInfo.InvariantCulture);
+    private static string Tip(MailRowRead r) => r.Total > 1 ? $"Read by {N(r.Read)} of {N(r.Total)}" : r.Read > 0 ? "Read" : "Sent, not read yet";
+}

@@ -168,6 +168,8 @@ public sealed partial class ChatService
         settings.ClearedAt = DateTime.UtcNow;
         settings.LastReadMessageAt = settings.ClearedAt;
         await db.SaveChangesAsync(ct);
+        // Read = also its lines in the notifications (a held-back thread reply would stay in the 08:00/13:00 summary).
+        await IPop.Infrastructure.Notifications.ChatHistoryNotifications.SyncAfterReadAsync(db, userId, roomId, ct);
         return new RoomSettingsResultDto(true, null);
     }
 
@@ -182,6 +184,7 @@ public sealed partial class ChatService
         settings.IsArchived = false;
         settings.IsPinned = false;
         await db.SaveChangesAsync(ct);
+        await IPop.Infrastructure.Notifications.ChatHistoryNotifications.SyncAfterReadAsync(db, userId, roomId, ct);
         return new RoomSettingsResultDto(true, null);
     }
 

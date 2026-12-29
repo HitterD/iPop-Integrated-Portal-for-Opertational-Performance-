@@ -328,7 +328,7 @@ public static partial class ChatEndpoints
 
         // POST /api/chat/messages/{parentId}/thread — reply in thread
         g.MapPost("/messages/{parentId:guid}/thread", async (Guid parentId, SendMessageBody body,
-            HttpContext http, IChatService svc, IChatNotifier notifier, IPopDbContext db, CancellationToken ct,
+            HttpContext http, IChatService svc, IChatNotifier notifier, IPopDbContext db, IRealtime realtime, CancellationToken ct,
             [Microsoft.AspNetCore.Mvc.FromServices] IPop.Application.Notifications.INotificationNeeds? needs = null, ILogger<ChatHub>? log = null) =>
         {
             var userId = await GetUserIdAsync(http, db);
@@ -348,8 +348,10 @@ public static partial class ChatEndpoints
             }
 
             // Replying shows the thread was seen: its mentions of the sender no longer wait.
-            if (result.Message is not null)
-                await IPop.Infrastructure.Chat.ChatMentionNeeds.MarkThreadReadAsync(db, needs, userId.Value, result.Message.RoomId, parentId, result.Message.CreatedAt, log);
+            if (result.Message is not null
+                && await IPop.Infrastructure.Chat.ChatMentionNeeds.MarkThreadReadAsync(db, needs, userId.Value, result.Message.RoomId, parentId, result.Message.CreatedAt, log)
+                && http.User.FindFirst("nik")?.Value is { } nik)
+                await realtime.ToUserAsync(nik, RealtimeEvents.NotificationsChanged, ct: CancellationToken.None);
 
             if (result.Message is not null && !result.Replayed)
                 await notifier.NotifyNewMessageAsync(result.Message.RoomId, result.Message, ct);

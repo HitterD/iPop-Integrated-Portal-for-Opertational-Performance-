@@ -10,13 +10,16 @@ public sealed record DigestEvent(DateTime At, int Total, Dictionary<string, int>
 /// (compiled into IPop.Tests).
 public static class DigestText
 {
-    /// Why the server kept a notification quiet, for the ones the summary counts.
-    public static bool Counted(string? quietReason) => quietReason is "important_only" or "quiet_hours" or "busy";
+    /// Why the server kept a notification quiet, for the ones the summary counts. <paramref name="pushHeld"/>: only the
+    /// push was held back (quietReason is empty, so it may pop up), older servers never send it.
+    public static bool Counted(string? quietReason, string? pushHeld = null) =>
+        quietReason is "important_only" or "quiet_hours" or "busy" || pushHeld is "quiet_hours" or "busy";
 
     /// The same, and not of a kind muted since: the server leaves those out of the summary too. <paramref name="mutedTypes"/>
     /// = the preference's comma list; <paramref name="coarse"/> = the inbox row's "type".
-    public static bool Counted(string? quietReason, string? mutedTypes, string? eventType, string? targetUrl, string coarse) =>
-        Counted(quietReason) && !NotificationCategory.IsMuted(
+    public static bool Counted(string? quietReason, string? mutedTypes, string? eventType, string? targetUrl, string coarse,
+        string? pushHeld = null) =>
+        Counted(quietReason, pushHeld) && !NotificationCategory.IsMuted(
             (mutedTypes ?? "").Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries), eventType ?? "", targetUrl, coarse);
 
     /// The summary reaches every PC in the same minute: each waits a few seconds of its own before it reads the inbox.

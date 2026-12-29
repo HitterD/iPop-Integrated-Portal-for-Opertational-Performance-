@@ -18,7 +18,9 @@ public sealed record InboxItem(Guid Id, string Type, string Title, string Body, 
     Guid? ActorId = null, string? ActorName = null, string? EventType = null, string? Sound = null,
     IReadOnlyList<string>? Tags = null, string? Level = null, string? TargetKey = null, string? Needs = null,
     DateTime? NeedsResolvedAt = null, DateTime? DoneAt = null, string? QuietReason = null, bool HideContent = false,
-    DateTime? NeedsUntil = null);
+    DateTime? NeedsUntil = null,
+    // "quiet_hours" or "busy": only the push was held back. For the summary only, never a reason not to pop up.
+    string? PushHeld = null);
 
 public sealed record InboxPage(List<InboxItem> Items, int TotalCount, int UnreadCount, int Page, int PageSize);
 

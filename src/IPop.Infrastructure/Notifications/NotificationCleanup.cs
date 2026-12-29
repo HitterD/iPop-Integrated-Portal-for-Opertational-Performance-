@@ -61,11 +61,14 @@ public static class ChatNotificationCleanup
     {
         if (message.Type == "system") return;
         var (id, room, sender, at) = (message.Id, $"/chat/{message.RoomId}", message.SenderId, message.CreatedAt);
+        var reply = $"{room}?jump={id}";
         var (mention, emergency) = ($"chat-mention-{id:N}", $"chat-emergency-{id:N}");
         var rows = await db.NotificationRequests.Include(r => r.Deliveries.Where(d => d.Needs != null && d.NeedsResolvedAt == null)).Where(r => r.Client.ClientId == ChatHistoryNotifications.ClientSlug
                 && (r.IdempotencyKey.StartsWith(mention) || r.IdempotencyKey == emergency
                     // UpsertAsync stamps the message's own time on the copy.
-                    || (r.EventType == ChatHistoryNotifications.EventType && r.TargetUrl == room && r.ActorUserId == sender && r.Deliveries.Any(d => d.DeliveredAt == at))))
+                    || (r.EventType == ChatHistoryNotifications.EventType && r.TargetUrl == room && r.ActorUserId == sender && r.Deliveries.Any(d => d.DeliveredAt == at))
+                    // A held thread reply links to its newest reply.
+                    || (r.EventType == ChatHistoryNotifications.EventType && r.TargetUrl == reply)))
             .ToListAsync(ct);
         NotificationCleanup.StageDeletedText(rows);
         if (rows.Count == 0 && at < DateTime.UtcNow - NotificationCleanup.ToastLife) return;

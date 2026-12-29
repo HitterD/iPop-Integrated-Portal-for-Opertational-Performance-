@@ -330,7 +330,8 @@ public sealed partial class PushDispatcher(IPopDbContext db, IWebPushTransport t
 
     /// Chat history row ("Ursula · 3 new messages") for every other member who would see this message: not for a muted
     /// or archived room, or the person @-mentioned in it (the mention row covers it). Quiet hours and
-    /// Busy still keep history (they only silence the toast). Failure never blocks the toast.
+    /// Busy still keep history (they only silence the toast). A thread reply gets a row only for whom its toast is held back
+    /// (ThreadReplyNotifications). Failure never blocks the toast.
     private async Task ChatHistoryAsync(PushJob job, CancellationToken ct)
     {
         try
@@ -339,7 +340,7 @@ public sealed partial class PushDispatcher(IPopDbContext db, IWebPushTransport t
                 .Select(m => new { m.Id, m.RoomId, m.SenderId, SenderName = m.Sender.Name, m.Type, m.Content, m.IsDeleted, m.CreatedAt,
                     m.ThreadParentId, RoomType = m.Room.Type, RoomName = m.Room.Name, Files = m.Attachments.Count })
                 .FirstOrDefaultAsync(ct);
-            if (msg is null || msg.IsDeleted || msg.Type is "system" or "emergency" || msg.ThreadParentId is not null) return;
+            if (msg is null || msg.IsDeleted || msg.Type is "system" or "emergency") return;
             var now = DateTime.UtcNow;
             var members = await db.ChatRoomMembers.AsNoTracking()
                 .Where(m => m.RoomId == msg.RoomId && m.LeftAt == null && m.UserId != msg.SenderId && m.User.IsActive)
@@ -352,12 +353,16 @@ public sealed partial class PushDispatcher(IPopDbContext db, IWebPushTransport t
             var mentioned = await db.ChatMentions.AsNoTracking().Where(m => m.MessageId == msg.Id && !m.SuppressNotification)
                 .Select(m => m.UserId).ToListAsync(ct);
             var recipients = members.Except(quietRoom).Except(mentioned).ToList();
+            var quiet = await ChatQuietAsync(recipients, msg.SenderId, msg.RoomType, now, ct);
             var isGroup = msg.RoomType == "group";
             var preview = msg.Type == "sticker" ? "🎨 Sticker" : ChatPreview(msg.Content, msg.Files);
             var name = isGroup ? (string.IsNullOrWhiteSpace(msg.RoomName) ? "Group" : msg.RoomName!) : msg.SenderName;
             var body = isGroup ? $"{msg.SenderName}: {preview}" : preview;
-            var changed = await IPop.Infrastructure.Notifications.ChatHistoryNotifications.UpsertAsync(db, msg.RoomId, msg.SenderId, name, body,
-                recipients, msg.CreatedAt, ct, await ChatQuietAsync(recipients, msg.SenderId, msg.RoomType, now, ct), log);
+            var changed = msg.ThreadParentId is { } parent
+                ? await ThreadReplyNotifications.HoldAsync(db, new(msg.Id, msg.RoomId, parent, msg.SenderId, msg.CreatedAt), name,
+                    isGroup ? $"{msg.SenderName} replied in a thread: {preview}" : $"Replied in a thread: {preview}", quiet, ct, log)
+                : await IPop.Infrastructure.Notifications.ChatHistoryNotifications.UpsertAsync(db, msg.RoomId, msg.SenderId, name, body,
+                    recipients, msg.CreatedAt, ct, quiet, log);
             await ChatNotificationCleanup.RecheckAsync(db, msg.Id, changed, ct);
             IPop.Infrastructure.Notifications.ChatHistoryNotifications.DetachRows(db);
             if (changed.Count > 0 && realtime is not null)
@@ -436,7 +441,7 @@ public sealed partial class PushDispatcher(IPopDbContext db, IWebPushTransport t
         p with { Title = PasscodeMask.Title(p.Title), Body = PasscodeMask.Body(p.Body), Url = PasscodeMask.Url(p.Url) };
 
     /// The message a mention links to (/chat/{room}?jump={message}).
-    private static Guid? JumpOf(string? url) =>
+    internal static Guid? JumpOf(string? url) =>
         url?.IndexOf("?jump=", StringComparison.Ordinal) is > 0 and var i && Guid.TryParse(url.AsSpan(i + 6), out var id) ? id : null;
 
     internal static Guid? ChatRoomOf(string? url) =>

@@ -32,7 +32,7 @@ public partial class MailComposer
     }
 
     /// A saved draft's recipient as a chip: the user id is the identity, details follow from Directory (HydrateRecipientsAsync).
-    private static MemberSearchRow DraftRow(MailRecipient r) => new(r.Nik, r.Name, null, null, r.UserId);
+    private static MemberSearchRow DraftRow(MailRecipient r) => new(r.Nik, r.Name, null, null, r.UserId == Guid.Empty ? null : r.UserId);
 
     /// A draft, a reply or a forward hands over people by name only: one Directory call fills in department,
     /// site and email so the chips (and same-name people) are told apart.

@@ -53,8 +53,10 @@ public sealed partial class PopupManager(IPopClient api, SettingsService setting
     public bool Held(Notice n, NotifierSettings s)
     {
         if (n.BreaksBusy(s.UrgentBreaksThrough)) return false;
-        return s.DuringMeetings == "hold" && (Native.UserIsBusy() || device.IPopBusy);
+        return BusyNow(s);
     }
+
+    private bool BusyNow(NotifierSettings s) => s.DuringMeetings == "hold" && (Native.UserIsBusy() || device.IPopBusy);
 
     /// Everything still unread from while the PC was off. Only Needs action opens windows, one at a time (the next
     /// opens when that one is closed, read or answered). Messages collapse into toasts: one per conversation (chat,

@@ -47,7 +47,7 @@ html:not(.theme-xmas) .fir .glow,
 @media (min-width: 768px) and (min-height: 501px), (min-width: 933px), (min-width: 768px) and (pointer: fine), (min-width: 768px) and (pointer: none) {
   html.theme-xmas .shell .sidebar { container: menu / size; }
   html.theme-xmas .shell .sidebar::after { content: none; }
-  html.theme-xmas .shell .sidebar .nav-glide { background: var(--panel); }
+  html.theme-xmas .shell .sidebar .nav-glide { background: var(--tab-bg, var(--panel)); }
   html.theme-xmas .sidebar-foot .me-card { border-color: var(--xm-gold-line); }
   html.theme-xmas .v6-topbar .tb-spacer::before {
     background: url("../../images/christmas/north.svg") center / min(220px, 100%) auto no-repeat;
