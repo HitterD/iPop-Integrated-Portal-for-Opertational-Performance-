@@ -155,6 +155,54 @@ sudo k3s crictl rmi --prune                       # hapus image container yang t
 ```
 Volume `ipop-data` bisa diperbesar: ubah `storage: 30Gi` di `apps/ipop/storage.yaml` → push (Longhorn mendukung resize).
 
+## Mencari hasil edit ONLYOFFICE yang tidak tersimpan
+
+Bila simpanan ditolak atau gagal, NAS tidak berubah dan ONLYOFFICE menyimpan salinan dokumen yang sudah diedit selama 30 hari.
+Orang yang mengetik biasanya bisa mengunduhnya sendiri di iPop.
+
+**Kapan ICT perlu membantu:** seseorang membuka dokumen dari salinan itu, mengetik, lalu simpanannya gagal lagi. ONLYOFFICE
+tidak memberi tahu iPop siapa yang mengetik di sana, jadi orang baru itu tidak mendapat unduhan. Ketikannya tetap ada di
+salinan.
+
+**1. Cari salinannya** (hanya membaca, dari salah satu node). Ganti `Rencana` dengan bagian nama filenya:
+
+```bash
+P=$(kubectl -n ipop get pods -l cnpg.io/cluster=ipop-db,cnpg.io/instanceRole=primary -o jsonpath='{.items[0].metadata.name}')
+kubectl -n ipop exec -i $P -c postgres -- env PGOPTIONS='-c default_transaction_read_only=on' psql -X -d ipop -v nama='Rencana' <<'SQL'
+SELECT k."DocKey", k."Server", k."Path", k."State", k."RefusedAt" AT TIME ZONE 'Asia/Jakarta' AS ditolak_wib,
+       string_agg(u."Name", ', ' ORDER BY u."Name") AS bisa_mengunduh
+FROM "KeptEdits" k
+LEFT JOIN "KeptEditAuthor" a ON a."KeptEditId" = k."Id"
+LEFT JOIN "Users" u ON u."Id" = a."UserId"
+WHERE k."Path" ILIKE '%' || :'nama' || '%'
+GROUP BY k."Id" ORDER BY k."RefusedAt" DESC LIMIT 20;
+SQL
+```
+
+| `State` | Artinya |
+|---|---|
+| `available` | Salinan ada. Lanjut ke langkah 2. |
+| `editing` | Dokumen masih terbuka. Minta semua orang menutupnya, lalu cek lagi. |
+| `saved` | Sudah tersimpan ke NAS sesudahnya. Lihat file di NAS. |
+| `expired` | Lewat 30 hari dan sudah dihapus. |
+| `missing` | Salinan tidak ditemukan lagi di ONLYOFFICE. |
+
+**2. Minta orang di kolom `bisa_mengunduh` mengunduhnya dan memberikan filenya.** Salinan berisi dokumen utuh, termasuk edit orang
+lain, jadi merekalah yang menentukan siapa yang boleh menerimanya.
+
+**3. Hanya bila tidak ada satu pun dari mereka yang bisa** (cuti atau sudah keluar): minta izin atasan pemilik dokumen, lalu ambil
+filenya. Isi `KEY` dengan `DocKey` dari langkah 1:
+
+```bash
+KEY=...
+DIR=/var/lib/onlyoffice/documentserver/App_Data/cache/files/forgotten/$KEY
+kubectl -n ipop exec deploy/onlyoffice -- ls -l $DIR          # biasanya output.docx, output.xlsx atau output.pptx
+kubectl -n ipop exec deploy/onlyoffice -- cat $DIR/output.docx > salinan.docx
+```
+Serahkan langsung ke orangnya, lalu hapus `salinan.docx` dari node. **Jangan** menghapus atau mengubah isi folder `forgotten` dan
+baris di `KeptEdits`: iPop membersihkannya sendiri sesudah 30 hari. ONLYOFFICE prod juga dipakai staging, jadi di folder itu ada
+salinan yang tidak tercatat di database prod.
+
 ## Satu node mati — apa yang terjadi otomatis
 
 Diukur 2026-11-03 dengan mematikan k3s di satu node:
