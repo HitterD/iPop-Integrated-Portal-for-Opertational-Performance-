@@ -119,6 +119,17 @@ public class NoteVersion
     /// Comma-separated user ids who edited since the previous version.
     public string? Contributors { get; set; }
     public DateTime CreatedAt { get; set; }
+    /// Where the version came from (see <see cref="NoteVersionOrigins"/>). Null = unknown: written before this column existed,
+    /// or by a tab still running the older editor.
+    public string? Origin { get; set; }
+}
+
+public static class NoteVersionOrigins
+{
+    /// Saved by itself while people edit; the only kind that is thinned to one per hour after a day.
+    public const string Auto = "auto";
+    /// The page just before, or just after, someone restored an older version. Never thinned out.
+    public const string Restore = "restore";
 }
 
 /// A comment thread on a text range. Anchored with Yjs relative positions (not a document mark)

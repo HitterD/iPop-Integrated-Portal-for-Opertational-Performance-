@@ -10,22 +10,24 @@ public sealed partial class NoteService
 {
     private const int MaxVersions = 200; // list cap only; StaleVersions bounds what is stored
 
-    public readonly record struct VersionStamp(Guid Id, DateTime CreatedAt, bool Named = false);
+    public readonly record struct VersionStamp(Guid Id, DateTime CreatedAt, bool Named = false, string? Origin = null);
 
-    /// Which versions to drop: everything from the last 7 days stays, then one per day (the newest of that day) up to
-    /// 90 days, then one per ISO week. Applied on every new version, so history stays dense where people look and the table
-    /// stops growing without bound (each version stores the full document state).
+    /// Which versions to drop: everything from the last 24 hours stays, then one per hour (the newest of that hour) up to 7 days,
+    /// then one per day up to 90 days, then one per ISO week. Named versions and those around a restore always stay. A version of
+    /// unknown origin may be a restore, so it is not thinned per hour, only by the daily and weekly steps.
+    /// Applied on every new version, so history stays dense where people look and the table stops growing without bound (each version stores the full document state).
     public static IEnumerable<Guid> StaleVersions(IReadOnlyCollection<VersionStamp> versions, DateTime now)
     {
         var keep = new HashSet<Guid>();
         var buckets = new HashSet<string>();
-        foreach (var v in versions.OrderByDescending(v => v.CreatedAt))
+        foreach (var v in versions.OrderByDescending(v => v.CreatedAt).ThenByDescending(v => v.Id))
         {
             var age = now - v.CreatedAt;
-            if (v.Named) { keep.Add(v.Id); continue; }   // a version someone named is never thinned out
-            if (age <= TimeSpan.FromDays(7)) { keep.Add(v.Id); continue; }
+            if (v.Named || v.Origin == NoteVersionOrigins.Restore) { keep.Add(v.Id); continue; }
+            if (age <= TimeSpan.FromHours(24) || (age <= TimeSpan.FromDays(7) && v.Origin != NoteVersionOrigins.Auto)) { keep.Add(v.Id); continue; }
             var d = v.CreatedAt.Date;
-            var bucket = age <= TimeSpan.FromDays(90)
+            var bucket = age <= TimeSpan.FromDays(7) ? "h" + v.CreatedAt.ToString("yyyyMMddHH")
+                : age <= TimeSpan.FromDays(90)
                 ? "d" + d.ToString("yyyyMMdd")
                 : "w" + System.Globalization.ISOWeek.GetYear(d) + "-" + System.Globalization.ISOWeek.GetWeekOfYear(d);
             if (buckets.Add(bucket)) keep.Add(v.Id);
@@ -139,14 +141,20 @@ public sealed partial class NoteService
 
         var merged = (req.MergedUpdateIds ?? []).Distinct().ToList();
 
-        var last = await db.NoteVersions.Where(v => v.PageId == pageId).MaxAsync(v => (DateTime?)v.CreatedAt, ct);
+        var restore = req.Restore == true;
+        var last = await db.NoteVersions.AsNoTracking().Where(v => v.PageId == pageId).OrderByDescending(v => v.CreatedAt).ThenByDescending(v => v.Id)
+            .Select(v => new { v.Id, v.CreatedAt, Same = restore && v.State == state }).FirstOrDefaultAsync(ct);
         var wroteVersion = false;
-        if (page.PendingContributors is not null && (last is null || at - last.Value >= VersionEvery))
+        if (restore && last is { Same: true })
+            // Nothing changed since the newest version: that one already is this state, so keep it instead of storing a copy.
+            await db.NoteVersions.Where(v => v.Id == last.Id).ExecuteUpdateAsync(s => s.SetProperty(v => v.Origin, NoteVersionOrigins.Restore), ct);
+        else if (restore || (page.PendingContributors is not null && (last is null || at - last.CreatedAt >= VersionEvery)))
         {
             db.NoteVersions.Add(new NoteVersion
             {
                 Id = Guid.NewGuid(), PageId = pageId, State = state, Title = page.Title,
-                Contributors = page.PendingContributors, CreatedAt = at,
+                Contributors = page.PendingContributors ?? userId.ToString(), CreatedAt = at,
+                Origin = req.Restore switch { true => NoteVersionOrigins.Restore, false => NoteVersionOrigins.Auto, null => null },
             });
             page.PendingContributors = null;
             wroteVersion = true;
@@ -162,10 +170,11 @@ public sealed partial class NoteService
         if (wroteVersion)
         {
             var all = await db.NoteVersions.AsNoTracking().Where(v => v.PageId == pageId)
-                .Select(v => new VersionStamp(v.Id, v.CreatedAt, v.Name != null)).ToListAsync(ct);
+                .Select(v => new VersionStamp(v.Id, v.CreatedAt, v.Name != null, v.Origin)).ToListAsync(ct);
             var staleIds = StaleVersions(all, at).ToList();
             if (staleIds.Count > 0)
-                await db.NoteVersions.Where(v => staleIds.Contains(v.Id)).ExecuteDeleteAsync(ct);
+                // Checked again on the row itself: someone may have named it or restored from it since the list was read.
+                await db.NoteVersions.Where(v => staleIds.Contains(v.Id) && v.Name == null && v.Origin != NoteVersionOrigins.Restore).ExecuteDeleteAsync(ct);
         }
         return Ok(new NoteSnapshotResultDto(next));
     }
