@@ -212,7 +212,7 @@ public static class OnlyOfficeEndpoints
                             payload.Key);
                     }
                     await TrackAsync(k => k.SavedAsync(payload.Key ?? "", closed));
-                    if (!closed) await TrackAsync(k => k.TellSaveAsync(signed.Value, server, cleanPath, saved: true));
+                    if (!closed) await TrackAsync(k => k.TellSaveAsync(signed.Value, payload.Key, saved: true));
                 }
                 catch (Exception ex)
                 {
@@ -226,7 +226,7 @@ public static class OnlyOfficeEndpoints
                 {
                     if (!string.IsNullOrWhiteSpace(payload.Key))
                         await TrackAsync(k => k.RefusedAsync(payload.Key, server, cleanPath, reason, editors, closed, editors.Count > 0 || KeptEdits.MayHaveChanged(signed.Value)));
-                    if (!closed) await TrackAsync(k => k.TellSaveAsync(signed.Value, server, cleanPath, saved: false));
+                    if (!closed) await TrackAsync(k => k.TellSaveAsync(signed.Value, payload.Key, saved: false));
                     return Results.Json(new { error = 1 });
                 }
 

@@ -13,10 +13,11 @@ namespace IPop.Api.Endpoints;
 
 /// <summary>
 /// What the page and the notification get. No NAS account and no other person's name. <c>DownloadedAt</c> is the reader's own
-/// and is left out of the event, which goes to everyone who edited.
+/// and is left out of the event, which goes to everyone who edited. <c>Key</c> is the document key the editor page has in its
+/// config: a path is not enough, because "/home" is another folder for another NAS account.
 /// </summary>
 public sealed record KeptEditDto(Guid Id, string FileName, string Server, string Folder, string Reason, string State,
-    DateTime RefusedAt, DateTime ExpiresAt, bool SharedEdit, DateTime? DownloadedAt = null);
+    DateTime RefusedAt, DateTime ExpiresAt, bool SharedEdit, DateTime? DownloadedAt = null, string? Key = null);
 
 /// <summary>
 /// Remembers the ONLYOFFICE saves that did not reach the NAS, one row per document session, so the people who made the
@@ -143,13 +144,13 @@ public sealed class KeptEdits(IPopDbContext db, IRealtime realtime, ILogger<Kept
     }
 
     /// <summary>Whoever pressed Save sees on their page whether it reached the NAS, also when they typed nothing themselves.</summary>
-    public Task TellSaveAsync(JsonElement callback, string server, string path, bool saved)
+    public Task TellSaveAsync(JsonElement callback, string? key, bool saved)
     {
         var pressed = new List<Guid>();
         if (callback.TryGetProperty("actions", out var actions) && actions.ValueKind == JsonValueKind.Array)
             foreach (var a in actions.EnumerateArray())
                 if (a.ValueKind == JsonValueKind.Object && a.TryGetProperty("userid", out var id) && id.ValueKind == JsonValueKind.String && Guid.TryParse(id.GetString(), out var g)) pressed.Add(g);
-        return PushAsync(pressed, RealtimeEvents.DocumentSave, new { server, path, saved });
+        return PushAsync(pressed, RealtimeEvents.DocumentSave, new { key, saved });
     }
 
     private Task TellAsync(KeptEdit row, List<Guid> people, string? state = null)
@@ -208,7 +209,7 @@ public sealed class KeptEdits(IPopDbContext db, IRealtime realtime, ILogger<Kept
     };
 
     internal static KeptEditDto ToDto(KeptEdit k, int people, DateTime? downloadedAt = null) => new(k.Id, FilePaths.NameOf(k.Path), k.Server.Trim().ToLowerInvariant(),
-        FilePaths.ParentOf(k.Path), k.Reason, k.State, k.RefusedAt, ExpiresAt(k.RefusedAt), people > 1, downloadedAt);
+        FilePaths.ParentOf(k.Path), k.Reason, k.State, k.RefusedAt, ExpiresAt(k.RefusedAt), people > 1, downloadedAt, k.DocKey);
 
     private Task<KeptEdit?> FindAsync(string docKey, bool open) => db.KeptEdits.Include(k => k.Authors)
         .Where(k => k.DocKey == docKey && (k.ClosedAt == null) == open).OrderByDescending(k => k.RefusedAt).FirstOrDefaultAsync();

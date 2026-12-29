@@ -19,11 +19,12 @@ public class KeptEditUiTests
 
     private sealed class Server : HttpMessageHandler
     {
-        public KeptEditDto? Item = new(Id, "Plan.docx", "spj", "/home/Plans", "account_changed", "available", Until.AddDays(-30), Until, false);
+        public KeptEditDto? Item = new(Id, "Plan.docx", "spj", "/home/Plans", "account_changed", "available", Until.AddDays(-30), Until, false, Key: "k");
         public HttpStatusCode Download = HttpStatusCode.OK;
         public TaskCompletionSource? Hold;
         public bool Down;
         public bool OpensFromCopy;
+        public string Key = "k";
         public readonly List<string> Calls = [];
 
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage req, CancellationToken ct)
@@ -39,7 +40,7 @@ public class KeptEditUiTests
             if (path.EndsWith("/downloaded")) return new(HttpStatusCode.NoContent);
             if (path == $"/api/onlyoffice/kept-edits/{Id}") return Item is null ? new(HttpStatusCode.NotFound) : Json(JsonSerializer.Serialize(Item, JsonSerializerOptions.Web));
             if (path == "/api/onlyoffice/kept-edits") return Json(JsonSerializer.Serialize(new[] { Item }, JsonSerializerOptions.Web));
-            return Json("""{"serverUrl":"https://docs.example/onlyoffice","document":{"key":"k"}""" + (OpensFromCopy ? ""","hasUnsavedEdits":true}""" : "}"));
+            return Json("""{"serverUrl":"https://docs.example/onlyoffice","document":{"key":" """.TrimEnd() + Key + "\"}" + (OpensFromCopy ? ""","hasUnsavedEdits":true}""" : "}"));
         }
         private static HttpResponseMessage Json(string json) => new(HttpStatusCode.OK) { Content = new StringContent(json, Encoding.UTF8, "application/json") };
     }
@@ -219,10 +220,10 @@ public class KeptEditUiTests
         var (ctx, api) = New();
         using var _ = ctx;
         var cut = await EditorAsync(ctx);
-        DocumentSaveDto Save(bool saved, string path = "/home/Plans/Plan.docx") => new("spj", path, saved);
+        DocumentSaveDto Save(bool saved, string key = "k") => new(key, saved);
         await cut.InvokeAsync(() => cut.Instance.OnKeptEdit(Editing(api)));
         await cut.InvokeAsync(() => cut.Instance.OnDocumentSave(Save(false)));
-        await cut.InvokeAsync(() => cut.Instance.OnDocumentSave(Save(true, "/home/Plans/Other.docx")));
+        await cut.InvokeAsync(() => cut.Instance.OnDocumentSave(Save(true, "k2")));
         Assert.Contains("Not saved", cut.Markup);
 
         await cut.InvokeAsync(() => cut.Instance.OnDocumentSave(Save(true)));
@@ -244,9 +245,10 @@ public class KeptEditUiTests
         using var _ = ctx;
         var cut = await EditorAsync(ctx);
         await cut.InvokeAsync(() => cut.Instance.OnKeptEdit(Editing(api)));
-        await cut.InvokeAsync(() => cut.Instance.OnDocumentSave(new("spj", "/home/Plans/Plan.docx", false)));
+        await cut.InvokeAsync(() => cut.Instance.OnDocumentSave(new("k", false)));
         if (closing) { api.Item = Editing(api); cut.Find(".ed-strip button").Click(); }
 
+        api.Key = "k2";
         ctx.Services.GetRequiredService<NavigationManager>().NavigateTo("/files/editor?server=spj&path=%2Fict%2FOther.docx");
         cut.WaitForAssertion(() => Assert.Equal(2, ctx.JSInterop.Invocations.Count(i => i.Identifier == "ipop.initOnlyOffice")));
         Assert.Contains("Other.docx", cut.Find(".ed-name").TextContent);
@@ -270,7 +272,43 @@ public class KeptEditUiTests
         await cut.InvokeAsync(() => cut.Instance.OnDocumentStateChange(false));
         Assert.Equal("Not saved", cut.Find(".ed-status.error").TextContent.Trim());
         Assert.Empty(cut.FindAll(".ed-strip"));
-        await cut.InvokeAsync(() => cut.Instance.OnDocumentSave(new("spj", "/home/Plans/Plan.docx", true)));
+        Assert.Contains("Press Save in the editor", cut.Find(".ed-status").GetAttribute("title"));
+        await cut.InvokeAsync(() => cut.Instance.OnDocumentSave(new("k", true)));
+        Assert.Contains("Saved to NAS", cut.Markup);
+    }
+
+    /// Two tabs, one path, two NAS accounts: "/home/Plans/Plan.docx" is another file for each. A good save of one says nothing about the other.
+    [Fact]
+    public async Task A_save_of_another_document_at_the_same_path_changes_nothing()
+    {
+        var (ctx, api) = New();
+        using var _ = ctx;
+        var cut = await EditorAsync(ctx);
+        await cut.InvokeAsync(() => cut.Instance.OnKeptEdit(Editing(api)));
+        await cut.InvokeAsync(() => cut.Instance.OnDocumentSave(new("other-account", true)));
+        await cut.InvokeAsync(() => cut.Instance.OnDocumentSave(new(null, true)));
+        Assert.Single(cut.FindAll(".ed-strip"));
+        Assert.Equal("Not saved", cut.Find(".ed-status.error").TextContent.Trim());
+        Assert.DoesNotContain(cut.FindAll("header button"), b => b.TextContent.Contains("Download"));
+    }
+
+    /// After a day the editor asks for a new config; the status follows the document it then shows.
+    [Theory]
+    [InlineData("k", true)]
+    [InlineData("k2", false)]
+    public async Task A_refreshed_config_keeps_the_status_only_for_the_same_document(string key, bool notSaved)
+    {
+        var (ctx, api) = New();
+        using var _ = ctx;
+        var cut = await EditorAsync(ctx);
+        await cut.InvokeAsync(() => cut.Instance.OnKeptEdit(Editing(api)));
+        api.Key = key;
+        await cut.InvokeAsync(() => cut.Instance.RefreshEditorConfig());
+        await cut.InvokeAsync(() => cut.Instance.OnEditorReady());
+        Assert.Equal(notSaved, cut.FindAll(".ed-strip").Count == 1);
+
+        await cut.InvokeAsync(() => cut.Instance.OnKeptEdit(Editing(api) with { Key = key }));
+        await cut.InvokeAsync(() => cut.Instance.OnDocumentSave(new(key, true)));
         Assert.Contains("Saved to NAS", cut.Markup);
     }
 
@@ -292,7 +330,7 @@ public class KeptEditUiTests
         var (ctx, api) = New();
         using var _ = ctx;
         var cut = await EditorAsync(ctx);
-        await cut.InvokeAsync(() => cut.Instance.OnKeptEdit(Editing(api) with { FileName = "Other.docx" }));
+        await cut.InvokeAsync(() => cut.Instance.OnKeptEdit(Editing(api) with { Key = "k2" }));
         await cut.InvokeAsync(() => cut.Instance.OnKeptEdit(api.Item!));
         Assert.Empty(cut.FindAll(".ed-strip"));
         Assert.Contains("Saved to NAS", cut.Markup);

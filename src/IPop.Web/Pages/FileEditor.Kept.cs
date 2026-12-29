@@ -1,3 +1,4 @@
+using System.Text.Json;
 using IPop.Web.Components.Files;
 using IPop.Web.Models;
 using IPop.Web.Services;
@@ -16,7 +17,7 @@ public partial class FileEditor
     private KeptEditDto? kept;
     private KeptStep keptStep;
     private bool unsaved;   // the last Save pressed here did not reach the NAS, or the document was opened from a kept copy
-    private string? openFile;
+    private string? openFile, openKey;   // openKey: the document key, the same for the whole editing session, also after a Save
     private IDisposable? keptSub, saveSub;
     private readonly CancellationTokenSource keptStop = new();
 
@@ -28,8 +29,19 @@ public partial class FileEditor
         var file = $"{ServerParam}\n{PathParam}\n{ModeParam}";
         if (file == openFile) return;
         openFile = file;
-        (kept, keptStep, unsaved) = (null, KeptStep.None, false);
+        (kept, keptStep, unsaved, openKey) = (null, KeptStep.None, false, null);
     }
+
+    /// A config was handed to the editor. After a day it gets a new one, which can be for another document at the same path.
+    private void DocumentOpened(JsonElement config)
+    {
+        var key = config.TryGetProperty("document", out var d) && d.TryGetProperty("key", out var k) ? k.GetString() : null;
+        if (key != openKey && keptStep == KeptStep.None) (kept, unsaved) = (null, false);
+        openKey = key;
+        if (config.TryGetProperty("hasUnsavedEdits", out var u) && u.ValueKind == JsonValueKind.True) unsaved = true;
+    }
+
+    private bool IsThisDocument(string? key) => key is not null && key == openKey;
 
     private void WatchKeptEdits()
     {
@@ -40,7 +52,7 @@ public partial class FileEditor
 
     internal void OnDocumentSave(DocumentSaveDto save)
     {
-        if (ViewOnly || !IsThisFile(save.Server, save.Path)) return;
+        if (ViewOnly || !IsThisDocument(save.Key)) return;
         unsaved = !save.Saved;
         // The copy may still be listed until the document is closed, but everything typed here is on the NAS now.
         if (save.Saved && keptStep == KeptStep.None) kept = null;
@@ -61,16 +73,13 @@ public partial class FileEditor
         if (Auth.ConnectionState != DirectoryConnectionState.Live || ViewOnly || kept is not null || isConnecting) return;
         _ = InvokeAsync(async () =>
         {
-            if ((await KeptEditCopies.ListAsync(Auth)).Find(k => k.State == "editing" && IsThisFile(k)) is { } item) await OnKeptEdit(item);
+            if ((await KeptEditCopies.ListAsync(Auth)).Find(k => k.State == "editing" && IsThisDocument(k.Key)) is { } item) await OnKeptEdit(item);
         });
     }
 
-    private bool IsThisFile(KeptEditDto item) => IsThisFile(item.Server, $"{item.Folder.TrimEnd('/')}/{item.FileName}");
-    private bool IsThisFile(string server, string path) => server.Equals(ServerParam?.Trim(), StringComparison.OrdinalIgnoreCase) && path == PathParam?.Trim();
-
     internal async Task OnKeptEdit(KeptEditDto item)
     {
-        if (kept is null ? ViewOnly || item.State != "editing" || !IsThisFile(item) : item.Id != kept.Id) return;
+        if (kept is null ? ViewOnly || item.State != "editing" || !IsThisDocument(item.Key) : item.Id != kept.Id) return;
         if (keptStep == KeptStep.None)
         {
             // Saved after all: the user signed in with the first account again. "available" while the editor is open here means

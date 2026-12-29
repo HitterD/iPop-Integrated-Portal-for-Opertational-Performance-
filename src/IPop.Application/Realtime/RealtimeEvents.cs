@@ -26,7 +26,7 @@ public static class RealtimeEvents
     public const string MeetingChanged = "meetingChanged";             // (meetingId) — to organizer + attendees
     public const string FilesChanged = "filesChanged";                 // (scope) — to users who can see that scope
     public const string EditsKept = "editsKept";                       // (KeptEditDto) — to the editors: a save did not reach the NAS
-    public const string DocumentSave = "documentSave";                 // ({ server, path, saved }) — to who pressed Save in ONLYOFFICE: did it reach the NAS
+    public const string DocumentSave = "documentSave";                 // ({ key, saved }) — to who pressed Save in ONLYOFFICE: did that document (key, not path) reach the NAS
     public const string NotificationsChanged = "notificationsChanged"; // () — to the user: read/cleared in another tab
     public const string ChatRoomsChanged = "chatRoomsChanged";         // () — to the user: per-user mute/archive/pin state: re-read the list
     public const string ChatRoomRead = "chatRoomRead";                 // (roomId, readAt) — to the user: they read this room up to readAt
