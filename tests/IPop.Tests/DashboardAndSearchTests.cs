@@ -703,8 +703,8 @@ public class DashboardAndSearchTests
         await t.Db.SaveChangesAsync();
 
         var counter = new CommandCounter();
-        var options = new DbContextOptionsBuilder<IPop.Infrastructure.Persistence.IPopDbContext>()
-            .UseSqlite(t.Db.Database.GetDbConnection()).AddInterceptors(counter).Options;
+        var options = new DbContextOptionsBuilder<IPop.Infrastructure.Persistence.IPopDbContext>(t.Options)
+            .AddInterceptors(counter).Options;
         IPop.Application.Dashboard.DashboardDto dto;
         await using (var db = new IPop.Infrastructure.Persistence.IPopDbContext(options))
             dto = (await new IPop.Infrastructure.Dashboard.DashboardService(db, permissions: new FeedPermissions()).GetAsync(me.Id))!;
@@ -715,7 +715,8 @@ public class DashboardAndSearchTests
         Assert.Equal(3, dto.Attention.Count(a => a.Kind == "missed-call"));   // newest three calls, each listed once
         var missedReads = counter.Texts.Where(q => q.Contains("FROM \"CallHistories\"")).ToList();
         Assert.NotEmpty(missedReads);
-        Assert.All(missedReads, q => Assert.True(q.Contains("COUNT") || q.Contains("LIMIT"),
+        // SQLite writes COUNT(*), Postgres count(*).
+        Assert.All(missedReads, q => Assert.True(q.Contains("COUNT(*)", StringComparison.OrdinalIgnoreCase) || q.Contains("LIMIT"),
             "Unbounded CallHistories read:\n" + q));
     }
 
@@ -725,8 +726,8 @@ public class DashboardAndSearchTests
         using var t = new TestDb();
         var me = t.AddAdmin("QC_ME"); // admins also read the shared system status
         var counter = new CommandCounter();
-        var options = new DbContextOptionsBuilder<IPop.Infrastructure.Persistence.IPopDbContext>()
-            .UseSqlite(t.Db.Database.GetDbConnection()).AddInterceptors(counter).Options;
+        var options = new DbContextOptionsBuilder<IPop.Infrastructure.Persistence.IPopDbContext>(t.Options)
+            .AddInterceptors(counter).Options;
         var cache = new IPop.Infrastructure.Dashboard.DashboardSharedCache();
 
         await using (var db = new IPop.Infrastructure.Persistence.IPopDbContext(options))
@@ -739,7 +740,9 @@ public class DashboardAndSearchTests
         // Roles, department and project memberships used to be read twice per Dashboard (once more by the calendar's news part).
         Assert.Single(first, q => q.Contains("\"UserRoles\"") && q.Contains("\"Name\"") && !q.Contains("EXISTS"));
         // The standalone membership read; the projects/milestones queries also name the table in subqueries.
-        Assert.Single(first, q => q.TrimStart().StartsWith("SELECT \"p\".\"ProjectId\"") && q.Replace("\r\n", "\n").Contains("FROM \"ProjectMembers\" AS \"p\"\nWHERE"));
+        // Compared without identifier quotes: Postgres leaves the alias bare, SQLite quotes it.
+        Assert.Single(first.Select(q => q.Replace("\"", "").Replace("\r\n", "\n")),
+            q => q.TrimStart().StartsWith("SELECT p.ProjectId") && q.Contains("FROM ProjectMembers AS p\nWHERE"));
         Assert.Single(first, q => q.Contains("FROM \"MailRecipients\""));
         Assert.Contains(first, q => q.Contains("\"EmailOutbox\""));
         Assert.DoesNotContain(counter.Texts, q => q.Contains("\"EmailOutbox\"") || q.Contains("\"HrisSyncRuns\""));
