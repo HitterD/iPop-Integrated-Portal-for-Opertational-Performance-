@@ -15,6 +15,7 @@ public sealed class RingFeed(IPopClient api) : IAsyncDisposable
     private readonly long generation = api.Generation;
     private HubConnection? hub;
     private bool stopped;
+    private int failures, retrying;
     private bool Current => !stopped && generation == api.Generation && api.IsSignedIn;
 
     public event Action<MeetingRing>? Ringing;
@@ -40,6 +41,7 @@ public sealed class RingFeed(IPopClient api) : IAsyncDisposable
                 // What started between the first read and the connection.
                 rings = await ReadAsync() ?? rings;
             }
+            failures = 0;
             if (showing is { } id && rings.All(r => r.RingId != id)) Gone?.Invoke(id);
             // The newest first: only one card rings.
             foreach (var ring in rings.OrderByDescending(r => r.StartedAt)) Ringing?.Invoke(ring);
@@ -58,11 +60,15 @@ public sealed class RingFeed(IPopClient api) : IAsyncDisposable
                 await DropAsync();
                 return null;
             }
-            return res.IsSuccessStatusCode ? await res.Content.ReadFromJsonAsync<List<MeetingRing>>(IPopClient.Json) : null;
+            if (res.IsSuccessStatusCode) return await res.Content.ReadFromJsonAsync<List<MeetingRing>>(IPopClient.Json);
+            Log.Warn("ring", "rings not read: " + (int)res.StatusCode);
+            RetryLater();
+            return null;
         }
         catch (Exception ex) when (ex is HttpRequestException or OperationCanceledException or JsonException or InvalidOperationException)
         {
             Log.Warn("ring", "rings not read: " + ex.GetType().Name);
+            RetryLater();
             return null;
         }
     }
@@ -100,8 +106,23 @@ public sealed class RingFeed(IPopClient api) : IAsyncDisposable
         {
             Log.Warn("ring", "not connected: " + ex.GetType().Name);
             await next.DisposeAsync();
+            RetryLater();
             return false;
         }
+    }
+
+    /// Without the hub nothing else tries again before the notification hub reconnects, so this does: 2, 7, 12 … 30 s.
+    /// With the hub on, its own reconnect reads the rings again.
+    private void RetryLater()
+    {
+        if (!Current || hub is not null || Interlocked.Exchange(ref retrying, 1) == 1) return;
+        var wait = ReconnectDelay.Retry(failures++, Random.Shared);
+        _ = Task.Run(async () =>
+        {
+            await Task.Delay(wait);
+            Interlocked.Exchange(ref retrying, 0);
+            if (hub is null) await RefreshAsync();
+        });
     }
 
     private async Task DropAsync()

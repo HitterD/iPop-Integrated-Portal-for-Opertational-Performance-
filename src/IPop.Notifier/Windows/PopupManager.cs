@@ -79,6 +79,7 @@ public sealed partial class PopupManager(IPopClient api, SettingsService setting
             if (s.Popups != "on" || Held(newest, s)) { foreach (var n in group) Hold(n); continue; }
             var title = count > 1 ? $"{count} unread · " + newest.Title : newest.Title;
             Remember(Toasts.ShowNotice(newest with { Title = title }, api.Server), group);
+            if (count == 1) RememberInvite(newest);
         }
         // Emergencies first, so nothing that waits can stand in front of them.
         foreach (var n in fresh.Where(n => n.NeedsAction).OrderByDescending(n => PopupPolicy.Emergency(n.EventType)))
