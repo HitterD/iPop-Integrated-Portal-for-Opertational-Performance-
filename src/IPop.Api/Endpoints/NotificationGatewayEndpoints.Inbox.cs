@@ -195,8 +195,8 @@ public static partial class NotificationGatewayEndpoints
                 r.EventType,
                 NotificationCategory.Of(r.EventType, r.TargetUrl),
                 NotificationTags.NamesOf(r.TagMask), r.Level, r.TargetKey,
-                r.Needs, Utc(r.NeedsUntil), Utc(r.NeedsResolvedAt), Utc(r.DoneAt), NotificationEffects.SoundOf(r.TagMask, r.Level), r.QuietReason,
-                RoomType: RoomOf(r.TargetUrl) is { } room ? roomTypes.GetValueOrDefault(room) : null);
+                r.Needs, Utc(r.NeedsUntil), Utc(r.NeedsResolvedAt), Utc(r.DoneAt), NotificationEffects.SoundOf(r.TagMask, r.Level), NotificationQuiet.ForClients(r.QuietReason),
+                RoomType: RoomOf(r.TargetUrl) is { } room ? roomTypes.GetValueOrDefault(room) : null, PushHeld: NotificationQuiet.PushHeld(r.QuietReason));
         }).ToList();
     }
 
