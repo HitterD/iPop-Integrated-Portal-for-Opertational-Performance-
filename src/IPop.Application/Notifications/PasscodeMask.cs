@@ -13,6 +13,11 @@ public static partial class PasscodeMask
     // WebAssembly runtime optimised them (a list of notifications took 12 s to appear). Keep new patterns this way.
     private const RegexOptions Built = RegexOptions.Compiled;
 
+    /// Invites, reminders and "New passcode" go only to people iPop lets in by name, so their passcode line becomes
+    /// "no passcode needed". The same words written by a person (a Zoom passcode in an agenda) are only hidden.
+    private static bool IsOwnNotice(string text) => text.StartsWith("Meeting \"", StringComparison.Ordinal)
+        || text.Contains(" invited you to \"", StringComparison.Ordinal) || text.Contains(" changed the passcode of \"", StringComparison.Ordinal);
+
     /// The line our own meeting notices end with (MeetingEndpoints.RoomPasswordLine).
     private static Regex? noticeLine;
     private static Regex NoticeLine() => noticeLine ??= new(@"(?<=^|[.!?]\s)Passcode: [0-9]{3} [0-9]{3}\s*$", RegexOptions.CultureInvariant | Built);
@@ -46,7 +51,8 @@ public static partial class PasscodeMask
 
     public static string Body(string? text)
     {
-        var t = NoticeLine().Replace(UrlValue().Replace(MeetingLinkMask.Hide(text), "hidden"), "Open iPop to see the passcode.");
+        var t = UrlValue().Replace(MeetingLinkMask.Hide(text), "hidden");
+        if (IsOwnNotice(t)) t = NoticeLine().Replace(t, "No passcode needed to join.");
         return TypedValues(WrittenCut().Replace(Written().Replace(t, "$1 hidden"), "$1 hidden"), wholeText: true);
     }
 
