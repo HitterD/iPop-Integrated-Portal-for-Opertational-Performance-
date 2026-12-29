@@ -159,6 +159,7 @@ public static class OnlyOfficeEndpoints
                     foreach (var id in candidates) svc.ExpectAccount(id, server, account);
                 var closed = payload.Status == 2;
                 var editors = KeptEdits.EditorsOf(signed.Value);
+                if (OnlyOfficeJwt.FullCallback(signed.Value, bodyToken, jwtSecret, DateTimeOffset.UtcNow) is { } full) editors.UnionWith(KeptEdits.EditorsOf(full));
                 var refusals = new Dictionary<Guid, NasFailure?>();
                 var saver = await PickSaverAsync(svc, candidates, server, cleanPath, logger, ct, (id, failure) => refusals[id] = failure);
                 if (saver is null)

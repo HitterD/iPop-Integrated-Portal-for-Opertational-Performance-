@@ -1,6 +1,7 @@
 using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using IPop.Api.Endpoints;
 using IPop.Application.Realtime;
 using IPop.Core.Entities;
@@ -96,6 +97,38 @@ public class KeptEditTests
         Assert.Equal(HttpStatusCode.NotFound, (await o.Http.GetAsync($"{Url}/{item.Id}")).StatusCode);
         Assert.Equal((HttpStatusCode.NotFound, "not_found"), await DownloadCodeAsync(o, item.Id));
         Assert.DoesNotContain(o.Pushes.Sent, p => p.Event == RealtimeEvents.EditsKept && p.Nik != "99701");
+    }
+
+    /// A long session: the header would be too long, so the Document Server signs it with an empty history and only the token in
+    /// the body names everyone. The body counts only when it is signed and about the same callback.
+    [Theory]
+    [InlineData("signed", true)]
+    [InlineData("not signed", false)]
+    [InlineData("other secret", false)]
+    [InlineData("other document", false)]
+    [InlineData("other status", false)]
+    public async Task Everyone_who_typed_is_known_from_the_signed_body_when_the_header_is_shortened(string body, bool known)
+    {
+        await using var o = await Office.StartAsync();
+        await o.S.SignIn("old");
+        var doc = await o.OpenAsync(HomeDoc);
+        await o.S.SignIn("new");
+        var (key, life) = (Office.Key(doc), TimeSpan.FromMinutes(5));
+        JsonObject Callback(string k, int status, params Guid[] typed) => new()
+        {
+            ["status"] = status, ["key"] = k, ["url"] = "http://docs/cache/files/data/output.docx", ["users"] = new JsonArray(o.Colleague.ToString()),
+            ["history"] = typed.Length == 0 ? new JsonObject() : new JsonObject { ["changes"] =
+                new JsonArray(typed.Select(t => (JsonNode)new JsonObject { ["user"] = new JsonObject { ["id"] = t.ToString() } }).ToArray()) },
+        };
+        var full = Callback(body == "other document" ? "another-key" : key, body == "other status" ? 6 : 2, o.S.Me, o.Colleague);
+        var token = OnlyOfficeJwt.Sign(full, body == "other secret" ? "another-secret-another-secret-another" : Secret, DateTimeOffset.UtcNow, life);
+        if (body != "not signed") full["token"] = token;
+        using var req = new HttpRequestMessage(HttpMethod.Post, Office.CallbackUrl(doc)) { Content = JsonContent.Create(full) };
+        req.Headers.Authorization = new("Bearer", OnlyOfficeJwt.Sign(new JsonObject { ["payload"] = Callback(key, 2) }, Secret, DateTimeOffset.UtcNow, life));
+
+        Assert.Equal(HttpStatusCode.OK, (await o.Http.SendAsync(req)).StatusCode);
+
+        foreach (var editor in new[] { o.S.Me, o.Colleague }) Assert.Equal(known ? 1 : 0, (await ListAsync(o, editor)).Count);
     }
 
     /// Someone else opens the document from the copy, may press Save, and closes it: that does not make the edits theirs.

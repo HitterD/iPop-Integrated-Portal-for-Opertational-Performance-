@@ -89,6 +89,15 @@ public static class OnlyOfficeJwt
         return Validate(bodyToken, secret, now, requireExp: true) is { } b ? CallbackShaped(b) : null;
     }
 
+    /// <summary>
+    /// The signed copy of the same callback in the body, or null. When the header would become too long the docserver signs a
+    /// shortened callback for it, with an empty change history; the complete one is then only in the body's "token".
+    /// </summary>
+    public static JsonElement? FullCallback(JsonElement verified, string? bodyToken, string secret, DateTimeOffset now)
+        => Validate(bodyToken, secret, now, requireExp: true) is { } claims && CallbackShaped(claims) is { } full
+           && full.GetProperty("key").GetString() == verified.GetProperty("key").GetString()
+           && full.GetProperty("status").GetRawText() == verified.GetProperty("status").GetRawText() ? full : null;
+
     private static JsonElement? CallbackShaped(JsonElement e)
         => e.TryGetProperty("key", out var k) && k.ValueKind == JsonValueKind.String
            && e.TryGetProperty("status", out var st) && st.ValueKind == JsonValueKind.Number ? e : null;
