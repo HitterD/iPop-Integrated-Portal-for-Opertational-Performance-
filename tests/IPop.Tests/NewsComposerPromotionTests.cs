@@ -105,6 +105,10 @@ public class NewsComposerPromotionTests
 
         Assert.False(result.Success);
         Assert.Equal("body_required", result.Error);
+
+        // An emptied editor still sends markup.
+        await svc.SaveDraftAsync(hr.Id, draft.Draft.Id, new SaveNewsDraftRequest(1, new NewsDraftSnapshotDto(Type: "news", Title: "Only title", Body: "<p><br></p>", BodyFormat: "html")), default);
+        Assert.Equal("body_required", (await svc.PromoteDraftAsync(hr.Id, draft.Draft.Id, new PromoteNewsDraftRequest(2), default)).Error);
         Assert.False(await t.Verify().NewsPosts.AnyAsync());
     }
 

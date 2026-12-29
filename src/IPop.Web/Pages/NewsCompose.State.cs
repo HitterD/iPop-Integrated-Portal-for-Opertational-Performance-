@@ -32,6 +32,8 @@ public partial class NewsCompose
 
     private string title = "";
     private string body = "";
+    /// The stored text of a plain-text post, until the author edits it: saved back as it is, not as html.
+    private string? plainBody;
     private string formType = "news";
     private bool formRequiresAck;
     private DateTime? formAckDueAt;
@@ -79,6 +81,9 @@ public partial class NewsCompose
 
     /// All form editing is frozen while a conflict is unresolved or a publish is in flight.
     private bool Locked => conflict || PublishBusy;
+
+    /// Nothing may be published before the post arrived and the editor really shows it.
+    private bool BodyReady => !loading && loadError is null && draftId is not null && rte?.Holds(body) == true;
 
     // ── Media ────────────────────────────────────────────────────────────────────
     private readonly Dictionary<Guid, string> mediaUrls = [];

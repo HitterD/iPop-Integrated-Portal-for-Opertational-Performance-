@@ -450,11 +450,12 @@ public sealed partial class NewsComposerService(IPopDbContext db, INewsService n
             .Where(t => t.NewsPostId == post.Id)
             .Select(t => new NewsTargetInput(t.Kind, t.Value)).ToListAsync(ct));
 
+        var order = 0;
         foreach (var a in await db.NewsAttachments.AsNoTracking()
                      .Where(a => a.NewsPostId == post.Id && a.Attachment.DeletedAt == null)
                      .OrderBy(a => a.SortOrder).Select(a => a.AttachmentId).ToListAsync(ct))
             db.NewsComposerDraftAttachments.Add(new NewsComposerDraftAttachment
-            { DraftId = draft.Id, AttachmentId = a, SortOrder = 0 });
+            { DraftId = draft.Id, AttachmentId = a, SortOrder = order++ });
 
         foreach (var m in await db.NewsPostMedia.AsNoTracking()
                      .Where(m => m.NewsPostId == post.Id)
