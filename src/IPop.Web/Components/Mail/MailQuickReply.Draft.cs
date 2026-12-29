@@ -3,14 +3,13 @@ using IPop.Web.Services;
 namespace IPop.Web.Components.Mail;
 
 /// The inline composer's draft (like Gmail): what is typed is kept for this account in the browser, per conversation, and
-/// comes back when the mail is opened again; sending (or emptying the box) removes it. Files that were already uploaded
-/// ride along while this page stays open (an upload not sent within 7 days is cleaned up by the server).
+/// comes back when the mail is opened again; sending (or emptying the box) removes it. Its files ride along while this
+/// page stays open (MailQuickReply.Uploads.cs).
 public partial class MailQuickReply
 {
     private const int MaxDraftChars = 20_000;
     private string? draftKey;
     private Guid pickedId;   // the message the pane is on: the box answers it unless a ↩ names another
-    private readonly Dictionary<string, List<MailAttachment>> attDrafts = [];
     private CancellationTokenSource? saveTimer;
 
     private static string KeyFor(MailDetail d) => $"mail.quickreply.{(d.ThreadRootId ?? d.Id):N}";
@@ -30,20 +29,14 @@ public partial class MailQuickReply
             return;
         }
         // Another conversation: the box leaves with its text safely stored, and that conversation's own draft returns.
-        if (draftKey is not null)
-        {
-            var files = up.Attached;
-            if (files.Count > 0) attDrafts[draftKey] = files.ToList(); else attDrafts.Remove(draftKey);
-            await FlushDraftAsync();
-        }
+        if (draftKey is not null) await FlushDraftAsync();
         open = false; emoji = false; target = null; text = "";
-        up.Clear();
         fwdFiles = [];
         ResetRecipients();
         mode = MailReplyMode.Reply;
         draftKey = key;
         pickedId = Detail.Id;
-        if (attDrafts.TryGetValue(key, out var kept)) up.AddAttached(kept);
+        UseUploads(key);
         var saved = await Auth.GetUserSettingAsync(key);
         if (draftKey != key) return;   // yet another mail was opened while the store was read
         if (!string.IsNullOrEmpty(saved) && text.Length == 0) text = saved;
@@ -82,13 +75,15 @@ public partial class MailQuickReply
         if (draftKey is { } key) await StoreAsync(key, text);
     }
 
-    private Task ForgetDraftAsync()
+    private void ForgetDraft(string? key)
     {
-        saveTimer?.Cancel();
-        saveTimer = null;
-        if (draftKey is not { } key) return Task.CompletedTask;
-        attDrafts.Remove(key);
+        if (key is null) return;
+        if (key == draftKey)
+        {
+            saveTimer?.Cancel();
+            saveTimer = null;
+        }
+        ForgetUploads(key);
         _ = Serial(() => Auth.RemoveUserSettingAsync(key));   // not awaited: the reply must not wait on the browser store
-        return Task.CompletedTask;
     }
 }

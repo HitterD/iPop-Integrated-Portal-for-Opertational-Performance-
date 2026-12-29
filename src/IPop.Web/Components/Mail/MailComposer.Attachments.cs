@@ -5,10 +5,8 @@ namespace IPop.Web.Components.Mail;
 /// The full editor's attachment chips: per-file upload rows, reordering, removal.
 public partial class MailComposer
 {
-    private readonly MailUploadList uploadList = new();
-
     /// Files still uploading or that failed (an attached file is in composerAtts and shown from there).
-    private IReadOnlyList<MailUploadItem> InFlightFiles => uploadList.Items.Where(i => i.State != MailUploadState.Done).ToList();
+    private IReadOnlyList<MailUploadItem> InFlightFiles => Uploads.List.Items.Where(i => i.State != MailUploadState.Done).ToList();
 
     private void OnUploadListChanged() => _ = InvokeAsync(StateHasChanged);
 

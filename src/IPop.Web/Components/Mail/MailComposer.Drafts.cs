@@ -26,6 +26,7 @@ public partial class MailComposer
 
     private async Task DiscardDraft()
     {
+        EndUploads(discard: true); // before the first await: a file arriving now would save the draft again
         CancelAutosave();
         dirtySince = null;
         _ = ClearUnloadStashAsync();

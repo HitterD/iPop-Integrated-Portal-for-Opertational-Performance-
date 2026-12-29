@@ -26,8 +26,8 @@
                 <button type="button" aria-label="Cancel" @onclick="Close">Cancel</button>
                 <span class="m-mail-compose-ttl"><b>@(IsForward ? "Forward" : inReplyToId.HasValue ? "Reply" : "New mail")</b><MailDraftPill Saving="draftSaving" SavedAt="draftSavedAt" Failed="draftFailed" /></span>
                 <span class="m-mail-compose-act">
-                    <button type="button" aria-label="Schedule send" disabled="@(sending || uploading)" @onclick="OpenCustomSchedule"><i data-lucide="calendar-clock"></i></button>
-                    <button type="button" aria-label="Send" disabled="@(sending || uploading)" @onclick="SendNow"><i data-lucide="send"></i></button>
+                    <button type="button" aria-label="Schedule send" disabled="@(sending || Uploading)" @onclick="OpenCustomSchedule"><i data-lucide="calendar-clock"></i></button>
+                    <button type="button" aria-label="Send" disabled="@(sending || Uploading)" @onclick="SendNow"><i data-lucide="send"></i></button>
                 </span>
             </nav>
         }
@@ -226,7 +226,7 @@
 
             @if (Phone.IsPhone) { @AttachArea }
 
-            <MailRteEditor @ref="rteRef" Value="@body" ValueChanged="OnBodyChanged" OnSubmit="SendNow" OnNotice="OnEditorNotice"
+            <MailRteEditor @key="session" @ref="rteRef" Value="@body" ValueChanged="OnBodyChanged" OnSubmit="SendNow" OnNotice="OnEditorNotice"
                            Placeholder="Write your message…">
                 <TrailingTools>
                     @if (Phone.IsPhone)
@@ -238,7 +238,7 @@
         </div>
 
         @if (!Phone.IsPhone) { @AttachArea }
-        <MailComposeFooter @ref="footerRef" Sending="sending" Uploading="uploading" IsMass="IsMassMail" OnSend="SendNow" OnPreset="ScheduleSendPreset" OnPickTime="OpenCustomSchedule"
+        <MailComposeFooter @ref="footerRef" Sending="sending" Uploading="Uploading" IsMass="IsMassMail" OnSend="SendNow" OnPreset="ScheduleSendPreset" OnPickTime="OpenCustomSchedule"
                            OnAttachLocal="TriggerLocalUpload" OnAttachNas="OpenSynologyPicker" OnSignature="InsertSignature" OnDiscard="DiscardDraft" />
     </div>
 }
@@ -299,9 +299,10 @@
 <AddressBookDialog @ref="addressBook" />
 
 @* One picker per message (@key): a file picked for this mail must never turn up in the next one. *@
-<SynologyFilePickerDialog @key="session" IsOpen="@showSynologyPicker"
+<SynologyFilePickerDialog @key="Uploads" IsOpen="@showSynologyPicker"
                           IsOpenChanged="v => showSynologyPicker = v"
-                          OnFilesSelected="OnSynologyFilesSelected" />
+                          OnBusyChanged="OnNasBusy"
+                          OnFilesSelected="AttachUploaded" />
 
 @code {
     public enum ComposerDockState { Docked, Minimized, Maximized }
@@ -323,8 +324,8 @@
     private RenderFragment AttachArea => @<MailAttachArea IsPhone="Phone.IsPhone" OnLocal="TriggerLocalUpload" OnNas="OpenSynologyPicker" OnPhotos="TriggerPhotoUpload" OnCamera="TriggerCameraUpload"
                                                           OnLocalChanged="OnLocalFileSelected" OnPhotoChanged="OnPhotoSelected" OnCameraChanged="OnCameraSelected">
         <MailAttachmentChips Files="composerAtts" Forwarded="forwardAtts" InFlight="InFlightFiles" JustAdded="justAdded" AllowMove="true"
-                             OnRemoveFile="RemoveAtt" OnRemoveForwarded="RemoveForwarded" OnRemoveItem="uploadList.Remove"
-                             OnRemoveFailed="uploadList.RemoveFailed" OnMove="MoveAtt" />
+                             OnRemoveFile="RemoveAtt" OnRemoveForwarded="RemoveForwarded" OnRemoveItem="Uploads.List.Remove"
+                             OnRemoveFailed="Uploads.List.RemoveFailed" OnMove="MoveAtt" />
     </MailAttachArea>;
 
     private string subject = "";
@@ -356,14 +357,12 @@
     private bool IsForward => forwardOfId.HasValue;
 
     private bool sending;
-    private bool uploading;
     private bool draftSaving;
     private DateTime? draftSavedAt;
     /// The last autosave did not go through: the pill says "Not saved" instead of showing an old time.
     private bool draftFailed;
     private string? headPop;
     private bool showCustomScheduleModal;
-    private bool showSynologyPicker;
     private DateTime customScheduleTime = DateTime.Now.AddHours(2);
     private CancellationTokenSource? autosaveCts;
 
@@ -425,6 +424,7 @@
     private void ResetState()
     {
         // One composer at a time: whatever was unsaved goes to Drafts before it is replaced.
+        EndUploads();
         if (IsOpen && dirtySince is not null) _ = SaveDraftCoreAsync();
         CancelAutosave();
         session++;
@@ -610,6 +610,7 @@
     /// Closing keeps the message: anything unsaved goes to Drafts (Discard is the bin button).
     public void Close()
     {
+        EndUploads();
         if (dirtySince is not null) _ = SaveDraftCoreAsync();
         CancelAutosave();
         IsOpen = false;
@@ -956,7 +957,6 @@
         Phone.Changed += OnPhoneChanged;
         SubscribeTags();
         Nav.LocationChanged += OnLocationChanged;
-        uploadList.Changed += OnUploadListChanged;
         if (!Auth.IsAuthenticated) return;
         await LoadTemplatesAsync();
         await LoadLabelsAsync();
@@ -1228,7 +1228,7 @@
         if (sending) return;
         // Ctrl+Enter bypasses the disabled button: a send now would go out without the file
         // still uploading (it then landed on a closed composer and was orphaned).
-        if (uploading)
+        if (Uploading)
         {
             Toasts.Show("Wait for the upload to finish, then send.", ToastKind.Warning);
             return;
@@ -1384,89 +1384,11 @@
         }
     }
 
-    private async Task TriggerLocalUpload()
-    {
-        await JS.InvokeVoidAsync("ipop.triggerFileInput", ".outlook-composer .mc-file-input");
-    }
-
-    private Task TriggerPhotoUpload() => JS.InvokeVoidAsync("ipop.triggerFileInput", ".outlook-composer .m-mail-photo-input").AsTask();
-    private Task TriggerCameraUpload() => JS.InvokeVoidAsync("ipop.triggerFileInput", ".outlook-composer .m-mail-camera-input").AsTask();
-
-    private void OpenSynologyPicker()
-    {
-        showSynologyPicker = true;
-    }
-
-    // The browser uploads the picked files itself (MailUploadBridge): up to 500 MB each, with progress.
-    private MailUploadBridge? uploadBridge;
-    private string uploadPercent = "";
-
-    private Task OnLocalFileSelected(InputFileChangeEventArgs e) => UploadPickedAsync(".outlook-composer .mc-file-input");
-    private Task OnPhotoSelected(InputFileChangeEventArgs e) => UploadPickedAsync(".outlook-composer .m-mail-photo-input");
-    private Task OnCameraSelected(InputFileChangeEventArgs e) => UploadPickedAsync(".outlook-composer .m-mail-camera-input");
-
-    private async Task UploadPickedAsync(string inputSelector)
-    {
-        if (uploading) { Toasts.Show("Wait for the current upload to finish.", ToastKind.Info); return; }
-        uploading = true;
-        uploadPercent = "";
-        StateHasChanged();
-        try
-        {
-            uploadBridge ??= new MailUploadBridge(Auth, Http, JS) { Track = uploadList };
-            uploadList.Clear();
-            var r = await uploadBridge.UploadInputAsync(inputSelector, (sent, total) =>
-            {
-                var p = MailUploadBridge.Percent(sent, total);
-                if (p == uploadPercent) return;
-                uploadPercent = p;
-                _ = InvokeAsync(StateHasChanged);
-            });
-            if (r.Files.Length > 0)
-            {
-                composerAtts.AddRange(r.Files);
-                MarkJustAdded(r.Files);
-                OnContentChanged();
-            }
-            if (r.Errors.Length > 0)
-                Toasts.Show(string.Join(" ", r.Errors), r.Files.Length > 0 ? ToastKind.Warning : ToastKind.Error);
-        }
-        catch (Exception ex)
-        {
-            Console.Error.WriteLine($"mail upload failed: {ex}");
-            Toasts.Show(MailUploadBridge.UploadFailedMessage, ToastKind.Error);
-        }
-        finally
-        {
-            uploading = false;
-            uploadPercent = "";
-            StateHasChanged();
-        }
-    }
-
-    // #13: a freshly uploaded chip pops its icon once; the mark clears after the animation.
-    private readonly HashSet<Guid> justAdded = [];
-    private void MarkJustAdded(IEnumerable<MailAttachment> added)
-    {
-        var ids = added.Select(a => a.Id).ToList();
-        foreach (var id in ids) justAdded.Add(id);
-        _ = Task.Delay(700).ContinueWith(_ => InvokeAsync(() => { foreach (var id in ids) justAdded.Remove(id); StateHasChanged(); }));
-    }
-
-    private void OnSynologyFilesSelected(List<MailAttachment> files)
-    {
-        composerAtts.AddRange(files);
-        MarkJustAdded(files);
-        OnContentChanged();
-        StateHasChanged();
-    }
-
     private void OnPhoneChanged() => _ = InvokeAsync(StateHasChanged);
 
     public void Dispose()
     {
-        uploadBridge?.Dispose();
-        uploadList.Changed -= OnUploadListChanged;
+        EndUploads();
         Phone.Changed -= OnPhoneChanged;
         Nav.LocationChanged -= OnLocationChanged;
         UnsubscribeTags();
