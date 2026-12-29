@@ -19,7 +19,7 @@ public class NewsEditLoadTests
     private static readonly Guid PostId = Guid.NewGuid();
 
     [Fact]
-    public void Stored_body_is_loaded_into_the_editor_the_script_registered()
+    public async Task Stored_body_is_loaded_into_the_editor_the_script_registered()
     {
         using var ctx = Context(new(Type: "news", Title: "Move", Body: "<p>Old text</p>", BodyFormat: "html"));
         var setHtml = Ready(ctx, complete: true);
@@ -30,7 +30,8 @@ public class NewsEditLoadTests
         var call = Assert.Single(setHtml.Invocations);
         Assert.Equal(7, call.Arguments[0]);
         Assert.Equal("<p>Old text</p>", call.Arguments[1]);
-        cut.Find(".nce-btn[aria-label^=Bold]").Click();
+        // Awaited: Update turns on while the renderer may still be busy, and Click() would only queue the event.
+        await cut.Find(".nce-btn[aria-label^=Bold]").ClickAsync(new());
         Assert.Equal(7, ctx.JSInterop.Invocations["ipop.newsEditor.exec"].Single().Arguments[0]);
     }
 
