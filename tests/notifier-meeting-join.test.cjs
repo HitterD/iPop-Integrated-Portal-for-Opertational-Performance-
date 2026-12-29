@@ -48,3 +48,20 @@ assert.match(ui("popup-full.js"), /esc\(shownLink\(s\.link\)\)/, "the meeting vi
   assert.doesNotMatch(branch, /view\.(title|body|who|chips|src)\b/);
   console.log("notifier-meeting-join: ok");
 })().catch(e => { console.error(e); process.exit(1); });
+
+// Per-meeting join link (meeting invite contract, part 1): a room meeting with a known id opens that meeting.
+(async () => {
+  const MID = "33333333-3333-3333-3333-333333333333", EID = "44444444-4444-4444-4444-444444444444";
+  const data = { [`api/meetings/${MID}`]: { id: MID, roomKey: "robusta" }, [`api/calendar/events/${EID}`]: { meetingId: MID, roomKey: "robusta" } };
+  const api = async (method, p) => data[p] ? { ok: true, json: data[p] } : { ok: false, json: null };
+  const opened = async to => { const log = []; await L.joinNow({ ...to, openIPop: p => log.push(p), post: m => log.push(m.url), markRead: async () => {}, finish() {} })(); return log[0]; };
+  const own = `/calls?tab=scheduled&meeting=${MID}&join=1`;
+  for (const url of [`/calls?tab=scheduled&meeting=${MID}`, own, `/calendar?event=${EID}`])
+    assert.equal(await opened(await L.meetingOf(api, url)), own, url);
+  // The reminder's link still joins that meeting when its details can't be read; never a room called "1".
+  delete data[`api/meetings/${MID}`];
+  assert.equal(await opened(await L.meetingOf(api, own)), own);
+  // No meeting id: the old room link.
+  assert.equal(await opened(await L.meetingOf(api, "/calls?tab=rooms&join=robusta")), "/calls?tab=rooms&join=robusta");
+  console.log("notifier-meeting-join (per meeting): ok");
+})().catch(e => { console.error(e); process.exit(1); });

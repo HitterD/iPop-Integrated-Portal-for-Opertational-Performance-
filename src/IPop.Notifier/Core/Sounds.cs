@@ -28,6 +28,26 @@ public static class Sounds
     /// A notification's sound; twice for a "long" one (URGENT mail).
     public static void Play(Notice n, NotifierSettings s) => Play(For(n), s, n.Long ? 2 : 1);
 
+    /// A ringtone: repeats until disposed. null = sounds off.
+    public static IDisposable? Loop(string name, NotifierSettings s)
+    {
+        if (!s.Sound || s.Volume <= 0) return null;
+        try
+        {
+            var player = new MediaPlayer
+            {
+                Source = MediaSource.CreateFromUri(new Uri(Path.Combine(AppInfo.AssetsDir, name + ".mp3"))),
+                Volume = s.Volume / 100.0,
+                AudioCategory = MediaPlayerAudioCategory.Alerts,
+                IsLoopingEnabled = true,
+            };
+            player.Play();
+            if (Environment.GetEnvironmentVariable("IPOP_NOTIFIER_QA_DIR") is { Length: > 0 }) Log.Info("sound", "loop " + name);
+            return player;
+        }
+        catch (Exception ex) { Log.Warn("sound", $"not played: {ex.GetType().Name}"); return null; }
+    }
+
     public static void Play(string? name, NotifierSettings s, int times = 1)
     {
         if (name is null || !s.Sound || s.Volume <= 0) return;

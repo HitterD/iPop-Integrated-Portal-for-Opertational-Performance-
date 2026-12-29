@@ -45,10 +45,15 @@
       ev = await one(`api/calendar/events/${eventId}`);
       if (ev?.meetingId) mt = await one(`api/meetings/${ev.meetingId}`);
     }
-    return { mt, ev, key: (u.match(/join=([A-Za-z0-9_-]+)/) || [])[1] || mt?.roomKey || ev?.roomKey, link: mt?.link || ev?.link };
+    // "…meeting={id}&join=1" is the per-meeting join link (reminders): its "1" is not a room key.
+    const perMeeting = !!meetingId && /[?&]join=1(?![A-Za-z0-9_-])/.test(u);
+    const urlKey = perMeeting ? undefined : (u.match(/[?&]join=([A-Za-z0-9_-]+)/) || [])[1];
+    return { mt, ev, key: urlKey || mt?.roomKey || ev?.roomKey || (perMeeting ? meetingId : undefined), link: mt?.link || ev?.link,
+      id: mt?.id || ev?.meetingId || meetingId };
   }
-  const joinNow = ({ key, link, openIPop, post, markRead, finish }) => async () => {
-    if (key) openIPop(`/calls?tab=rooms&join=${key}`); else post({ type: 'openUrl', url: link });
+  const joinNow = ({ key, link, id, openIPop, post, markRead, finish }) => async () => {
+    // A room meeting with a known id opens that meeting itself, not whoever holds the room now.
+    if (key) openIPop(id ? `/calls?tab=scheduled&meeting=${id}&join=1` : `/calls?tab=rooms&join=${key}`); else post({ type: 'openUrl', url: link });
     await markRead(); finish('Joining…', 'join');
   };
 
@@ -201,7 +206,7 @@
     }
 
     async function calendar() {
-      const { mt, ev, key, link } = await meetingOf(api, N.targetUrl);
+      const { mt, ev, key, link, id: meetingId } = await meetingOf(api, N.targetUrl);
       const src = mt || ev;
       if (src) {
         view.title = src.title;
@@ -219,7 +224,7 @@
       const invited = mt && mt.myResponse !== undefined && mt.myResponse !== 'organizer'
         && (mt.attendees || []).some(a => window.who.isMe(a.userId, a.nik, me)) && !window.who.isMe(mt.organizerId, mt.organizerNik, me);
       if (src) view.src = { kind: 'meeting', mt, ev, key, link, canJoin: !!canJoin, invited };
-      const join = joinNow({ key, link, openIPop, post, markRead, finish });
+      const join = joinNow({ key, link, id: meetingId, openIPop, post, markRead, finish });
       view.fa = { join };
       view.tools = [
         ...(canJoin ? [{ label: IC('video') + 'Join now', cls: 'p', run: join }] : []),

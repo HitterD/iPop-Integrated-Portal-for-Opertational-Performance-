@@ -198,7 +198,7 @@ public sealed class Feed(IPopClient api, LocalState state) : IAsyncDisposable
         try { File.AppendAllText(Path.Combine(SessionStore.Folder, "qa-events.log"), $"{DateTime.Now:HH:mm:ss} {line}{Environment.NewLine}"); } catch { }
     }
 
-    private sealed class ForeverRetry : IRetryPolicy
+    internal sealed class ForeverRetry : IRetryPolicy
     {
         public TimeSpan? NextRetryDelay(RetryContext ctx) => ReconnectDelay.Retry(ctx.PreviousRetryCount, Random.Shared);
     }

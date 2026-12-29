@@ -1,0 +1,22 @@
+/* The web's dark incoming-call card (css/v6/call-screen.css, .callx-incoming.vx-ring) with fixed colours. */
+body{background:#101b15;color:#fff}
+#root{height:100%}
+.ring{height:100%;display:flex;flex-direction:column;justify-content:space-between;gap:14px;padding:18px}
+.main{display:flex;align-items:center;gap:16px;min-width:0}
+.who{width:64px;height:64px;border-radius:30%;display:grid;place-items:center;flex:none;font-size:22px;font-weight:700;box-shadow:0 0 0 3px #101b15,0 0 0 5px #4cd787;animation:pulse 1.4s ease-out infinite}
+.txt{flex:1;min-width:0;display:flex;flex-direction:column;gap:3px}
+.txt b,.txt span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.txt b{font-size:18px;letter-spacing:-.01em}
+.txt span{font-size:13.5px;color:rgba(255,255,255,.75)}
+.txt .state{display:flex;align-items:center;gap:7px}
+.state svg.lucide{width:15px;height:15px;color:#4cd787}
+.x{align-self:flex-start;width:28px;height:28px;border-radius:8px;display:grid;place-items:center;color:rgba(255,255,255,.7);flex:none}
+.x:hover{background:rgba(255,255,255,.14);color:#fff}
+.acts{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.acts button{height:46px;border-radius:999px;font-size:15px;font-weight:600;display:flex;align-items:center;justify-content:center;gap:8px;color:#fff}
+.decline{background:#dc2626}.decline:hover{background:#c11f1f}
+.join{background:#228055}.join:hover{background:#1c6b47}
+.ring button:focus-visible{outline:3px solid #fff;outline-offset:2px}
+.ring button:disabled{opacity:.6}
+@keyframes pulse{50%{box-shadow:0 0 0 3px #101b15,0 0 0 8px rgba(76,215,135,.35)}}
+.reduce-motion .who{animation:none}

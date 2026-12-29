@@ -68,6 +68,7 @@ public sealed partial class PopupManager(IPopClient api, SettingsService setting
         // Quiet ones are not marked as shown: a conversation's row comes back under the same id with a newer message.
         var fresh = items.Where(n => !n.NoCatchUp && !WasShown(n) && !backlog.Any(b => b.Id == n.Id && b.At >= n.At))
             .Select(n => Classify(n).Shielded(state.HideContent != false)).ToList(); // unknown = show no content
+        foreach (var n in fresh.Where(n => Absorb?.Invoke(n) == true).ToList()) { MarkShown(n); fresh.Remove(n); }
         foreach (var n in fresh.Where(n => n.Tier == NotifierSettings.Info)) MarkShown(n);
         foreach (var group in fresh.Where(n => n.Tier == NotifierSettings.Msg).GroupBy(n => IsConversation(n) ? "c" + (n.TargetUrl ?? n.Id.ToString()) : "m" + n.Module))
         {
@@ -214,6 +215,7 @@ public sealed partial class PopupManager(IPopClient api, SettingsService setting
             return;
         }
         state.Shown.Add(n.Id);
+        if (Absorb?.Invoke(n) == true) { state.Save(); CountChanged?.Invoke(); return; }
 
         var s = settings.Effective(DateTime.UtcNow);
         n = n.Classified(s, leaders).Shielded(state.HideContent == true);
@@ -230,7 +232,7 @@ public sealed partial class PopupManager(IPopClient api, SettingsService setting
             if (!s.HideMessageToasts)
             {
                 if (popupsOff || held) Hold(n);
-                else { Remember(Toasts.ShowNotice(n, api.Server), [n]); Sounds.Play(n, s); }
+                else { Remember(Toasts.ShowNotice(n, api.Server), [n]); RememberInvite(n); Sounds.Play(n, s); }
             }
             state.Save();
             CountChanged?.Invoke();
