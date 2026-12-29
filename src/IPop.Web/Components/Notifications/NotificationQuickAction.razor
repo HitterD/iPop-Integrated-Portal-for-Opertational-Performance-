@@ -32,11 +32,23 @@
             <p class="notifs-hint nf-error" role="alert"><i data-lucide="circle-alert"></i>@error</p>
         }
 
-        @if (CanAnswer)
+        var join = Join;
+        @if (CanAnswer || join is not null)
         {
             <div class="notifs-acts">
-                <button type="button" class="nf-primary" data-a="accept" @onclick='() => Answer("accept")'><i data-lucide="check"></i><span>Accept</span></button>
-                <button type="button" class="nf-soft" data-a="decline" @onclick='() => Answer("decline")'><i data-lucide="x"></i><span>Decline</span></button>
+                @if (CanAnswer)
+                {
+                    <button type="button" class="nf-primary" data-a="accept" @onclick='() => Answer("accept")'><i data-lucide="check"></i><span>Accept</span></button>
+                    <button type="button" class="nf-soft" data-a="decline" @onclick='() => Answer("decline")'><i data-lucide="x"></i><span>Decline</span></button>
+                }
+                @if (join is { Open: true })
+                {
+                    <a class="@(CanAnswer ? "nf-soft" : "nf-primary")" data-a="join" href="@join.Href"><i data-lucide="@join.Icon"></i><span>@join.Label</span></a>
+                }
+                else if (join is not null)
+                {
+                    <button type="button" class="nf-soft" data-a="join" disabled><i data-lucide="@join.Icon"></i><span>@join.Label</span></button>
+                }
             </div>
         }
         else if (MemoWaits)

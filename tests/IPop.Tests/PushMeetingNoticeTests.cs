@@ -95,11 +95,11 @@ public class PushMeetingNoticeTests
 
     [Theory]
     [InlineData("meeting.invited", "Meeting invite: Sync", "Sari invited you to \"Sync\" on 22 Dec, 10:00. Passcode: 483 920",
-        "Sari invited you to \"Sync\" on 22 Dec, 10:00. Open iPop to see the passcode.", "/calls?tab=scheduled&meeting=1")]
+        "Sari invited you to \"Sync\" on 22 Dec, 10:00. No passcode needed to join.", "/calls?tab=scheduled&meeting=1")]
     [InlineData("meeting.reminder", "Meeting Reminder: Sync", "Meeting \"Sync\" starts at 22 Dec 2026 10:00. Passcode: 483 920",
-        "Meeting \"Sync\" starts at 22 Dec 2026 10:00. Open iPop to see the passcode.", "/calls?tab=rooms&join=kalosi")]
+        "Meeting \"Sync\" starts at 22 Dec 2026 10:00. No passcode needed to join.", "/calls?tab=rooms&join=kalosi")]
     [InlineData("meeting.updated", "New passcode: Sync", "Sari changed the passcode of \"Sync\". The old link no longer works. Passcode: 483 920",
-        "Sari changed the passcode of \"Sync\". The old link no longer works. Open iPop to see the passcode.", "/calls?tab=scheduled&meeting=1")]
+        "Sari changed the passcode of \"Sync\". The old link no longer works. No passcode needed to join.", "/calls?tab=scheduled&meeting=1")]
     public async Task Invitees_see_the_passcode_in_iPop_but_no_push_carries_it(string type, string title, string stored, string pushed, string url)
     {
         using var t = new TestDb();
@@ -144,6 +144,8 @@ public class PushMeetingNoticeTests
 
     [Theory]
     [InlineData("passcode 483920", "passcode hidden")]
+    [InlineData("Line capacity for January. Passcode: 483 920", "Line capacity for January. Passcode hidden")]   // a person's own, not our notice
+    [InlineData("Sari invited you to \"Sync\" on 22 Dec, 10:00. No passcode needed to join.", "Sari invited you to \"Sync\" on 22 Dec, 10:00. No passcode needed to join.")]   // masked twice: server, then page
     [InlineData("The passcode is 483-920.", "The passcode hidden.")]
     [InlineData("Sync — Join us. Passcode: 48...", "Sync — Join us. Passcode hidden...")]   // cut by the caller
     [InlineData("Passcode: 483 9", "Passcode hidden")]
