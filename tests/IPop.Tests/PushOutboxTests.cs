@@ -282,10 +282,10 @@ public class PushOutboxTests
 
         await Api(t, service).ProcessAsync(Now, default);
 
-        Assert.Equal(["call", "call"], service.Sent.Select(s => s.Payload.Kind));   // the old one waits with the failed ring
+        Assert.Equal(["call", "call", "notif"], service.Sent.Select(s => s.Payload.Kind));
         Assert.Equal(S.Accepted, RowOf(t, second).Status);
         Assert.Equal(S.Expired, RowOf(t, first).Status);   // asked to wait longer than a ring lasts
-        Assert.Equal((S.Queued, 0), (RowOf(t, old).Status, RowOf(t, old).Attempts));
+        Assert.Equal(S.Retrying, RowOf(t, old).Status);
     }
 
     [Fact]

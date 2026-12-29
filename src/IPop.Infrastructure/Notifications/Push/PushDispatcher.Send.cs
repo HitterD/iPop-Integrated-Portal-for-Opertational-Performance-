@@ -86,7 +86,7 @@ public sealed partial class PushDispatcher
                         // The next ones wait with it: they would meet the same trouble, and an older toast must not come after a newer one.
                         gone = outcome.Result == PushSendResult.Gone;
                         failed = outcome.Result == PushSendResult.Transient;
-                        if (failed) notBefore = at + WaitAfter(p.Row.Attempts + 1, outcome);
+                        notBefore = failed ? at + WaitAfter(p.Row.Attempts + 1, outcome) : null;
                     }
                     answers.Writer.TryWrite(new(p, outcome, at));
                 }
