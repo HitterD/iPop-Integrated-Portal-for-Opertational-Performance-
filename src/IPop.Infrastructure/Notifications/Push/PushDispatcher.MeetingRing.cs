@@ -23,6 +23,8 @@ public sealed partial class PushDispatcher
 
     /// The invitation published with a ring: saved this close to it.
     private static readonly TimeSpan SameInvitation = TimeSpan.FromSeconds(30);
+    /// This soon after the ring it is surely the ring's own invitation, also when the ring was answered before it was saved.
+    private static readonly TimeSpan OwnInvitation = TimeSpan.FromSeconds(3);
 
     /// The ring started or ended. Stages the push in the caller's unit of work, together with the ring row;
     /// call <see cref="PushQueue.Notify"/> after the save. An expired ring needs no call: its toast goes away by itself.
@@ -109,12 +111,15 @@ public sealed partial class PushDispatcher
 
     // ── The invitation published together with a ring ─────────────────────────
 
-    /// The ring made with this invitation, per person. Empty for every other notification.
+    /// The ring made with this invitation, per person. Empty for every other notification. A ring that was over before the
+    /// invitation was made belongs to an earlier one: the person said no (or was taken off) and is asked again.
     private async Task<IReadOnlyList<MeetingRing>> RingsWithAsync(PushJob job, string? eventType, string? url, IReadOnlyCollection<Guid> users, CancellationToken ct)
     {
         if (meetingRings is null || eventType != InvitedEvent || users.Count == 0 || NotificationTargetKey.Of(url) is not { } key
             || !key.StartsWith("meeting:", StringComparison.Ordinal)) return [];
-        return [.. (await meetingRings.NewestAsync(Guid.Parse(key.AsSpan(8)), users, ct)).Where(r => (r.StartedAt - job.CreatedAt).Duration() <= SameInvitation)];
+        return [.. (await meetingRings.NewestAsync(Guid.Parse(key.AsSpan(8)), users, ct)).Where(r =>
+            (r.StartedAt - job.CreatedAt).Duration() <= SameInvitation
+            && (r.EndedAt is not { } ended || ended >= job.CreatedAt || job.CreatedAt - r.StartedAt <= OwnInvitation))];
     }
 
     /// Until when a browser's invitation toast waits: the ring's toast is on that screen now.
