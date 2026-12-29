@@ -56,7 +56,7 @@
   /* Pages whose left edge is not --bg: the open-page tab, its curves and the panel's corner take that
      tone (--tab-bg). Keyed on the page's own root, so it changes in the same frame as the page.
      The page backgrounds themselves stay as they are. */
-  .shell:has(.main-panel .tk-page), .shell:has(.main-panel .hubx .hb2-focusview) { --tab-bg: var(--surface); }
+  .shell:has(.main-panel .tk-page) { --tab-bg: var(--surface); }
   .shell:has(.main-panel .tk-formwrap), .shell:has(.main-panel .notes-page),
   .shell:has(.main-panel .hubx), .shell:has(.main-panel .pv2-ws) { --tab-bg: var(--surface-2); }
   /* Projects has its own warm light palette (projects-v2.css), not visible from the shell. */
