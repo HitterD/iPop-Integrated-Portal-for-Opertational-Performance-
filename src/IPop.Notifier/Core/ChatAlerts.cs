@@ -23,6 +23,10 @@ public static class ChatAlerts
         else MarkRoom(chats, targetUrl, at);
     }
 
+    /// The open pop-up that already shows this missed message's chat, so it does not get a second one. null = open its own.
+    public static T? OpenPopupOf<T>(IEnumerable<T> open, Func<T, (string Module, string? TargetUrl)> of, string? eventType, string? targetUrl) where T : class =>
+        eventType == "chat.message" && targetUrl is not null ? open.FirstOrDefault(w => of(w) == ("chat", targetUrl)) : null;
+
     /// Only forward: an older message never makes a newer one new again.
     public static void MarkRoom(Dictionary<string, DateTime> chats, string? targetUrl, DateTime at)
     {

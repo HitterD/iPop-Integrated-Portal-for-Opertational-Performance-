@@ -101,13 +101,15 @@ public sealed partial class PopupManager(IPopClient api, SettingsService setting
     /// A missed message of a chat that is already on screen refreshes that window, like a live one (<see cref="ShowWindow"/>).
     private bool RefreshOpenChat(Notice n, NotifierSettings s)
     {
-        if (n.EventType != "chat.message" || (s.Popups != "on" && !n.BreaksPause(s.UrgentBreaksThrough))
-            || open.FirstOrDefault(w => !w.IsDisposed && w.Notice.Module == "chat" && w.Notice.TargetUrl == n.TargetUrl) is not { } same) return false;
+        if ((s.Popups != "on" && !n.BreaksPause(s.UrgentBreaksThrough)) || OpenPopupOf(n) is not { } same) return false;
         MarkShown(n);
         same.Update(n);
         if (Held(n, s)) Hold(n); else Sounds.Play(n, s);
         return true;
     }
+
+    private NoticeWindow? OpenPopupOf(Notice n) =>
+        ChatAlerts.OpenPopupOf(open.Where(w => !w.IsDisposed), w => (w.Notice.Module, w.Notice.TargetUrl), n.EventType, n.TargetUrl);
 
     private void Remember((string Tag, string Group) toast, IEnumerable<Notice> items) => ToastRecord.Remember(state.Toasts,
         new ToastRecord { Tag = toast.Tag, Group = toast.Group, Ids = [.. items.Select(n => n.Id)], At = items.Min(n => n.At) });
@@ -139,6 +141,18 @@ public sealed partial class PopupManager(IPopClient api, SettingsService setting
             Hold(item);
             backlogTotal--;
             changed = true;
+        }
+        if (next is { } missed && OpenPopupOf(missed) is { } same)
+        {
+            // A newer message of this chat came live while this one waited: its pop-up lists both.
+            MarkShown(missed);
+            state.Held.Remove(same.Notice.Id);
+            if (same.WindowState == FormWindowState.Minimized) same.WindowState = FormWindowState.Normal; // it waited too
+            backlogTotal--;
+            if (backlog.Count == 0) { backlogTotal = 0; backlogShown = 0; }
+            state.Save();
+            NextBacklog();
+            return;
         }
         if (next is { } n)
         {

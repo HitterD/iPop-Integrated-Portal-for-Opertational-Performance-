@@ -62,6 +62,21 @@ public class NotifierChatAlertsTests
     }
 
     [Fact]
+    public void A_waiting_message_uses_the_open_popup_of_its_chat()
+    {
+        var other = Tuple.Create("chat", "/chat/" + Guid.NewGuid());
+        var same = Tuple.Create("chat", url);
+        Tuple<string, string>? Find(string type, string? target, params Tuple<string, string>[] open) =>
+            ChatAlerts.OpenPopupOf(open, w => (w.Item1, w.Item2), type, target);
+
+        Assert.Same(same, Find("chat.message", url, other, same));
+        Assert.Null(Find("chat.message", url, other));                      // another chat: its own pop-up
+        Assert.Null(Find("chat.message", url));                             // closed meanwhile
+        Assert.Null(Find("chat.emergency", url, same));                     // an emergency always gets its own
+        Assert.Null(Find("mail.new", null, Tuple.Create("mail", "/mail")));
+    }
+
+    [Fact]
     public void The_memory_keeps_the_newest_rooms()
     {
         for (var i = 0; i < 600; i++) ChatAlerts.MarkRoom(chats, "/chat/" + Guid.NewGuid(), T.AddMinutes(i));
