@@ -22,7 +22,11 @@ public static class MeetingRemovals
     public static async Task StageAsync(IPopDbContext db, Meeting m, IReadOnlyCollection<Guid> removed, IReadOnlyCollection<Guid> added, CancellationToken ct)
     {
         if (added.Count > 0)
+        {
             db.MeetingRemovedAttendees.RemoveRange(await db.MeetingRemovedAttendees.Where(x => x.MeetingId == m.Id && added.Contains(x.UserId)).ToListAsync(ct));
+            // Invited directly now: the place they had through the chat group must not come back over it.
+            db.MeetingWithdrawnAttendees.RemoveRange(await db.MeetingWithdrawnAttendees.Where(x => x.MeetingId == m.Id && added.Contains(x.UserId)).ToListAsync(ct));
+        }
         if (removed.Count == 0) return;
         await Meetings.CalendarNotifications.StageRemovedAsync(db, m.Id, removed, ct);
         if (m.RoomPassword is null) return;

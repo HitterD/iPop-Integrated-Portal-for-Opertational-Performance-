@@ -188,6 +188,7 @@ public class IPopDbContext(DbContextOptions<IPopDbContext> options) : DbContext(
     public DbSet<MeetingRecordingViewer> MeetingRecordingViewers => Set<MeetingRecordingViewer>();
     public DbSet<MeetingRoomGuest> MeetingRoomGuests => Set<MeetingRoomGuest>();
     public DbSet<MeetingRemovedAttendee> MeetingRemovedAttendees => Set<MeetingRemovedAttendee>();
+    public DbSet<MeetingWithdrawnAttendee> MeetingWithdrawnAttendees => Set<MeetingWithdrawnAttendee>();
     public DbSet<MeetingRoomOwnership> MeetingRoomOwnerships => Set<MeetingRoomOwnership>();
     public DbSet<MeetingChatMessage> MeetingChatMessages => Set<MeetingChatMessage>();
     public DbSet<Attachment> Attachments => Set<Attachment>();
@@ -231,6 +232,7 @@ public class IPopDbContext(DbContextOptions<IPopDbContext> options) : DbContext(
         b.ApplyConfiguration(new AppReleasePilotConfiguration());
         ExternalCalendarModelConfiguration.Apply(b); // connected calendars + ICS feed (#110)
         CalendarEventTypeModelConfiguration.Apply(b); // Admin → Event types (#206)
+        GroupEventModelConfiguration.Apply(b);
         b.Entity<HallRoom>(e =>
         {
             e.HasIndex(x => x.Key).IsUnique();

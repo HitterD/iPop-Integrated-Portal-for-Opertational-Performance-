@@ -46,6 +46,8 @@ public static partial class MeetingEndpoints
             m.MeetingCode = IPop.Application.Hall.MeetingCodes.New();
     }
 
+    public record RoomPasswordDto(string Password);
+
     /// Change passcode (Meeting rooms 10): the invitees' iPop invitation is updated with the new passcode (people already
     /// inside stay connected; the old link stops working). Delegates are not told: the passcode is for the invitees.
     public static async Task PublishPasscodeChangedAsync(IPopDbContext db, INotificationGatewayService? notifs, ILogger? log, Guid meetingId,
@@ -127,6 +129,20 @@ public static partial class MeetingEndpoints
         {
             var niks = await NiksAsync(db, userIds, ct);
             if (niks.Count > 0) await realtime.ToUsersAsync(niks, RealtimeEvents.CalendarChanged, ct: ct);
+        }
+        catch { /* realtime is a hint */ }
+    }
+
+    /// Someone is out of a chat group or back in it: their coming group events went or came (GroupEventAccess), with the
+    /// notifications. No meeting is named: lists reload, an open detail of another meeting stays.
+    public static async Task NotifyGroupEventsAsync(IPopDbContext db, IRealtime realtime, Guid userId, CancellationToken ct)
+    {
+        try
+        {
+            var niks = await NiksAsync(db, [userId], ct);
+            await realtime.ToUsersAsync(niks, RealtimeEvents.MeetingChanged, Guid.Empty, ct);
+            await realtime.ToUsersAsync(niks, RealtimeEvents.CalendarChanged, ct: ct);
+            await realtime.ToUsersAsync(niks, RealtimeEvents.NotificationsChanged, ct: ct);
         }
         catch { /* realtime is a hint */ }
     }

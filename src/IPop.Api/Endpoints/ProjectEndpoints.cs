@@ -316,6 +316,7 @@ public static class ProjectEndpoints
             var addedId = req.UserId != Guid.Empty ? req.UserId
                 : await db.Users.AsNoTracking().Where(u => u.Nik == (req.Nik ?? "").Trim()).Select(u => u.Id).FirstOrDefaultAsync(ct);
             await SyncProjectRoomLiveAsync(db, chat, id, added: addedId, removed: null);
+            await MeetingEndpoints.NotifyGroupEventsAsync(db, realtime, addedId, ct);
             return Results.Ok(result);
         }).RequirePermission("projects.write");
 
@@ -360,6 +361,7 @@ public static class ProjectEndpoints
             await Audit(http, db, "projects.member.remove", $"{id}:{userId}", ct);
             await PushProjectChangedAsync(db, realtime, id, also: userId);
             await SyncProjectRoomLiveAsync(db, chat, id, added: null, removed: userId);
+            await MeetingEndpoints.NotifyGroupEventsAsync(db, realtime, userId, ct);
             return Results.Ok(result);
         }).RequirePermission("projects.write");
 

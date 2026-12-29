@@ -93,7 +93,7 @@ public static partial class ChatEndpoints
         g.MapDelete("/rooms/{roomId:guid}/leave", async (Guid roomId,
             HttpContext http, IChatService svc, IChatNotifier notifier, IPopDbContext db,
             IHubContext<IPop.Api.Notes.NotesHub> notesHub, IPop.Application.Notes.INoteService noteSvc,
-            IPermissionEvaluator perms, CancellationToken ct) =>
+            IPermissionEvaluator perms, IPop.Application.Realtime.IRealtime realtime, CancellationToken ct) =>
         {
             var userId = await GetUserIdAsync(http, db);
             if (userId is null) return Results.Unauthorized();
@@ -109,6 +109,7 @@ public static partial class ChatEndpoints
                 roomId, "left", leaver?.Name ?? "Unknown", leaver?.Name ?? "Unknown", userId.Value), ct);
             // Every tab of the leaver, not only the one that clicked Leave, stops getting the room's events.
             await notifier.NotifyRemovedAsync(userId.Value, roomId, ct);
+            await MeetingEndpoints.NotifyGroupEventsAsync(db, realtime, userId.Value, ct);
             var sharedNotePage = await db.NoteShares.AsNoTracking().Where(s => s.RoomId == roomId).Select(s => (Guid?)s.PageId).FirstOrDefaultAsync(ct);
             if (sharedNotePage is { } notePageId)
                 await IPop.Api.Notes.NotesHub.EvictAllPodsAsync(notesHub, noteSvc, notePageId, ct, perms);
@@ -899,7 +900,7 @@ public static partial class ChatEndpoints
 
         // POST /api/chat/rooms/{roomId}/members — { userId }
         g.MapPost("/rooms/{roomId:guid}/members", async (Guid roomId, AddMemberRequest req,
-            HttpContext http, IChatService svc, IChatNotifier notifier, IPopDbContext db, CancellationToken ct) =>
+            HttpContext http, IChatService svc, IChatNotifier notifier, IPopDbContext db, IPop.Application.Realtime.IRealtime realtime, CancellationToken ct) =>
         {
             var userId = await GetUserIdAsync(http, db);
             if (userId is null) return Results.Unauthorized();
@@ -923,6 +924,7 @@ public static partial class ChatEndpoints
             await notifier.NotifyMemberChangeAsync(roomId, new MemberChangeDto(
                 roomId, "added", actor?.Name ?? "Unknown", target?.Name ?? "Unknown", req.UserId), ct);
             await notifier.NotifyAddedAsync([req.UserId], roomId, ct);
+            await MeetingEndpoints.NotifyGroupEventsAsync(db, realtime, req.UserId, ct);
 
             return Results.Ok(result);
         }).RequirePermission("chat.send");
@@ -931,7 +933,7 @@ public static partial class ChatEndpoints
         g.MapDelete("/rooms/{roomId:guid}/members/{memberId:guid}", async (Guid roomId, Guid memberId,
             HttpContext http, IChatService svc, IChatNotifier notifier, IPopDbContext db,
             IHubContext<IPop.Api.Notes.NotesHub> notesHub, IPop.Application.Notes.INoteService noteSvc,
-            IPermissionEvaluator perms, CancellationToken ct) =>
+            IPermissionEvaluator perms, IPop.Application.Realtime.IRealtime realtime, CancellationToken ct) =>
         {
             var userId = await GetUserIdAsync(http, db);
             if (userId is null) return Results.Unauthorized();
@@ -953,6 +955,7 @@ public static partial class ChatEndpoints
             await notifier.NotifyMemberChangeAsync(roomId, new MemberChangeDto(
                 roomId, "removed", actor?.Name ?? "Unknown", target?.Name ?? "Unknown", memberId), ct);
             await notifier.NotifyRemovedAsync(memberId, roomId, ct);
+            await MeetingEndpoints.NotifyGroupEventsAsync(db, realtime, memberId, ct);
             var sharedNotePage = await db.NoteShares.AsNoTracking().Where(s => s.RoomId == roomId).Select(s => (Guid?)s.PageId).FirstOrDefaultAsync(ct);
             if (sharedNotePage is { } notePageId)
                 await IPop.Api.Notes.NotesHub.EvictAllPodsAsync(notesHub, noteSvc, notePageId, ct, perms);
