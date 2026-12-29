@@ -84,6 +84,8 @@ public sealed class MeetingChatImageTests : IDisposable
         return ms.ToArray();
     }
 
+    private CancellationToken request;
+
     private async Task<(IResult Result, MeetingChatMessageDto? Message)> Send(User u, string? text, Guid? id = null, params (string Name, byte[] Bytes)[] pics)
     {
         var http = Http(u);
@@ -94,7 +96,7 @@ public sealed class MeetingChatImageTests : IDisposable
         http.Request.ContentType = body.Headers.ContentType!.ToString();
         http.Request.Body = new MemoryStream(await body.ReadAsByteArrayAsync());
         using var db = t.Verify();
-        var r = await MeetingChatEndpoints.SendAsync("kalosi", http, db, Chat(db), files, new Env(_root), Cfg, null, default);
+        var r = await MeetingChatEndpoints.SendAsync("kalosi", http, db, Chat(db), files, new Env(_root), Cfg, null, request);
         return (r, (r as IValueHttpResult)?.Value as MeetingChatMessageDto);
     }
 
@@ -290,6 +292,84 @@ public sealed class MeetingChatImageTests : IDisposable
         nas.OnUpload = () => nas.FailUpload = nas.Uploaded.Count >= before + 2;
         Assert.Equal("storage_unavailable", Code((await Send(org, "y", null, ("a.png", Picture("png")), ("b.png", Picture("png")))).Result));
         Assert.All(nas.Uploaded.Skip(before), p => Assert.Contains(p, nas.Deleted));
+        await CleanUp();
         Assert.Empty(t.Verify().MeetingChatImages);
+        Assert.Empty(t.Verify().MeetingChatMessages.Where(m => m.Text == "y"));
+    }
+
+    [Fact]
+    public async Task Cancelling_while_a_picture_goes_to_the_file_server_leaves_no_file_behind()
+    {
+        var nas = new Nas(); files = nas;
+        using var stop = new CancellationTokenSource();
+        request = stop.Token;
+        nas.OnUpload = () => { if (nas.Uploaded.Count == 2) { stop.Cancel(); throw new OperationCanceledException(stop.Token); } };   // the second picture
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => Send(org, "x", null, ("a.png", Picture("png")), ("b.png", Picture("png"))));
+        Assert.All(nas.Uploaded, p => Assert.Contains(p, nas.Deleted));
+        Assert.Equal(4, nas.Deleted.Count);   // the one that was cut off as well
+        // It may still have arrived after that: the clean-up looks once more.
+        var again = Assert.Single(t.Verify().MeetingChatImages);
+        Assert.Equal(Guid.Empty, again.MessageId);
+        await CleanUp();
+        Assert.Equal(2, nas.Deleted.Count(p => p == again.StoragePath));
+        Assert.Empty(t.Verify().MeetingChatImages);
+        Assert.Empty(t.Verify().MeetingChatMessages);
+    }
+
+    [Fact]
+    public async Task What_cannot_be_taken_back_at_once_is_taken_back_later()
+    {
+        var nas = new Nas { FailDelete = _ => true }; files = nas;
+        nas.OnUpload = () => nas.FailUpload = nas.Uploaded.Count >= 2;
+        Assert.Equal("storage_unavailable", Code((await Send(org, "y", null, ("a.png", Picture("png")), ("b.png", Picture("png")))).Result));
+        Assert.Equal(2, t.Verify().MeetingChatImages.Count());
+        nas.FailDelete = null;
+        await CleanUp();
+        Assert.Empty(t.Verify().MeetingChatImages);
+        Assert.All(nas.Uploaded, p => Assert.Contains(p, nas.Deleted));
+    }
+
+    [Fact]
+    public async Task Files_that_never_go_do_not_keep_the_others_waiting()
+    {
+        var nas = new Nas { FailDelete = p => p.Contains("stuck") }; files = nas;
+        // By id: one stuck, one good, then seven stuck and three good.
+        string[] names = ["stuck1", "good1", "stuck2", "stuck3", "stuck4", "stuck5", "stuck6", "stuck7", "stuck8", "good2", "good3", "good4"];
+        using (var db = t.Verify())
+        {
+            for (var i = 0; i < names.Length; i++)
+                db.MeetingChatImages.Add(new MeetingChatImage { Id = new Guid(i + 1, 0, 0, new byte[8]), MessageId = Guid.NewGuid(), MeetingId = meetingId, FileName = names[i], MimeType = "image/png", StorageServer = "ict", StoragePath = "/c/" + names[i] });
+            db.SaveChanges();
+        }
+        var place = new MeetingChatCleanup.Position();
+        Task Pass() => MeetingChatCleanup.RunOnceAsync(t.Verify(), files, null, _root, DateTime.UtcNow, null, default, place);
+        await Pass();
+        Assert.Equal(["/c/good1"], nas.Deleted);              // one failure is passed over; five in a row stop the pass
+        await Pass();
+        Assert.Equal(["/c/good1", "/c/good2", "/c/good3", "/c/good4"], nas.Deleted);   // it goes on behind them
+        nas.FailDelete = null;
+        await Pass();
+        Assert.Empty(t.Verify().MeetingChatImages);           // and starts over from the first
+    }
+
+    [Fact]
+    public async Task The_others_get_the_message_even_when_the_senders_request_ends()
+    {
+        using var stop = new CancellationTokenSource();
+        request = stop.Token;
+        await Send(org, "x", null, ("a.png", Picture("png")));
+        Assert.False(lk.DataToken.CanBeCanceled);
+    }
+
+    [Fact]
+    public async Task Someone_who_only_has_the_recording_learns_how_many_pictures_but_not_which()
+    {
+        await Send(org, null, null, ("a.png", Picture("png")), ("b.png", Picture("png")));
+        var rec = new MeetingRecording { Id = Guid.NewGuid(), RoomKey = "kalosi", Title = "r", EgressId = "E", StartedById = org.Id, MeetingId = meetingId, StartedAt = DateTime.UtcNow, Status = MeetingRecordingStatus.Ready };
+        using (var db = t.Verify()) { db.MeetingRecordings.Add(rec); db.MeetingChatMessages.Single().RecordingId = rec.Id; db.SaveChanges(); }
+        using var v = t.Verify();
+        var line = Assert.Single((await Chat(v).RecordingChatAsync(outsider.Id, admin: true, rec.Id, default))!);
+        Assert.Equal((true, 2), (line.TextIsNote, line.ImageCount));
+        Assert.Null(line.Images);
     }
 }

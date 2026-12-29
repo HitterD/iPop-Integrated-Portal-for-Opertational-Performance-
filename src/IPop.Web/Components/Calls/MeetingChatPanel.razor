@@ -19,7 +19,7 @@
                           CanDeleteAll="Rooms.IsOrganizer" IsPhone="Phone.IsPhone" OnOpen="OnOpenImage" OnDelete="OnDelete"
                           OnRetry="Rooms.RetryChatAsync" OnDrop="Rooms.DropChat" />
     </div>
-    <div class="mr-composer mc">
+    <div class="mr-composer mc-composer">
         @if (Rooms.ChatRefusals.Count > 0)
         {
             <div class="mc-err" role="alert">

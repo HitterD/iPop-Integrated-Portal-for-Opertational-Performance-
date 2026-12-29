@@ -244,6 +244,36 @@ public class MeetingRoomsTabV2Tests
         Assert.Null(b.QuerySelector("button.mrt-del"));
     }
 
+    [Theory]
+    [InlineData(true, "Open the chat in the meeting’s details to see them.")]
+    [InlineData(false, "Only people in the meeting can open them.")]
+    public void Player_says_pictures_were_sent_and_deleting_keeps_the_chat(bool mayOpen, string hint)
+    {
+        var rec = Rec("Production", canDelete: true, chat: 3);
+        var images = mayOpen ? $$""","images":[{"id":"{{Guid.NewGuid()}}"},{"id":"{{Guid.NewGuid()}}"}]""" : "";
+        var api = new Api { RoomList = Rooms(), Recordings = [rec] };
+        api.Chat[rec.Id] = "[" + string.Join(",",
+            $$"""{"id":"{{Guid.NewGuid()}}","userId":"{{Organizer}}","name":"Budi","text":"Sent 2 pictures. Reload iPop to see them.","sentAt":"2026-12-30T03:00:00Z","kind":"text","offsetSeconds":3,"textIsNote":true,"imageCount":2{{images}}}""",
+            $$"""{"id":"{{Guid.NewGuid()}}","userId":"{{Organizer}}","name":"Budi","text":"Look here","sentAt":"2026-12-30T03:01:00Z","kind":"text","offsetSeconds":4,"imageCount":1}""",
+            $$"""{"id":"{{Guid.NewGuid()}}","userId":"{{Organizer}}","name":"Budi","text":"Message deleted","sentAt":"2026-12-30T03:02:00Z","kind":"text","offsetSeconds":5,"textIsNote":true,"deleted":true}""") + "]";
+        using var ctx = Context(api);
+        var cut = ctx.Render<MeetingRecordings>(p => p.Add(c => c.PollInterval, TimeSpan.FromHours(1)));
+        cut.WaitForAssertion(() => cut.Find("button.mrt-play"));
+        cut.Find("button.mrt-play").Click();
+        cut.WaitForAssertion(() => Assert.Equal(3, cut.FindAll(".mrt-m").Count));
+        var lines = cut.FindAll(".mrt-m").Select(l => l.TextContent).ToList();
+        Assert.DoesNotContain("Reload", cut.Markup);
+        Assert.Contains("Sent 2 pictures" + hint, lines[0]);
+        Assert.Contains("Look here", lines[1]);
+        Assert.Contains("Sent a picture", lines[1]);
+        Assert.Contains("Message deleted", lines[2]);
+
+        cut.Find(".mrt-player .mrt-del").Click();
+        var ask = cut.Find(".mrt-alert").TextContent;
+        Assert.DoesNotContain("and its chat", ask);
+        Assert.Contains("The chat stays in the meeting’s details until 30 days after the meeting.", ask);
+    }
+
     [Fact]
     public void Delete_asks_first_then_deletes_for_everyone_and_removes_the_row()
     {
@@ -255,7 +285,7 @@ public class MeetingRoomsTabV2Tests
 
         cut.Find(".mrt-rec button.mrt-del").Click();
         Assert.Equal("Delete this recording?", cut.Find(".mrt-alert h3").TextContent);
-        Assert.Contains("“Robusta · ad-hoc” and its chat will be removed for all 5 people who were in the meeting.", cut.Find(".mrt-alert").TextContent);
+        Assert.Contains("“Robusta · ad-hoc” will be removed for all 5 people who were in the meeting.", cut.Find(".mrt-alert").TextContent);
         var buttons = cut.FindAll(".mrt-alert-actions button");
         Assert.Equal(["Cancel", "Delete for everyone"], buttons.Select(b => b.TextContent.Trim()).ToArray());
         Assert.Contains("mrt-danger", buttons[1].ClassName);

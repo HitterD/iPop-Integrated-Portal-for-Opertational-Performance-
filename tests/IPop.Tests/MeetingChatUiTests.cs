@@ -191,9 +191,9 @@ public class MeetingChatUiTests
         var back = false;
         var history = ctx.Render<MeetingChatHistory>(p => p.Add(c => c.MeetingId, meeting).Add(c => c.Title, "Weekly").Add(c => c.OnBack, () => back = true));
         history.WaitForAssertion(() => Assert.Contains("hi", history.Find(".mr-m").TextContent));
-        Assert.Contains("Kept until 28 January 2027", history.Find(".mh-foot").TextContent);
+        Assert.Contains("Kept until 28 January 2027", history.Find(".mc-hist-foot").TextContent);
         Assert.Empty(history.FindAll(".mc-x, .mr-composer"));
-        history.Find(".mh-top button").Click();
+        history.Find(".mc-hist-top button").Click();
         Assert.True(back);
     }
 }

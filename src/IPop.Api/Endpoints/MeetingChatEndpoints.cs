@@ -100,6 +100,8 @@ public static class MeetingChatEndpoints
 
         var folder = $"/{(cfg["Synology:ChatFolder"] ?? "/home/chat").Trim().Trim('/')}/meetings/{meetingId}";
         var stored = new List<MeetingChatStoredImage>();
+        var tried = new List<(Guid Id, string Path, string Thumbnail)>();   // written down before the upload: it can stop halfway
+        var local = !files.HasServiceAccount;
         var saved = false;
         try
         {
@@ -107,6 +109,8 @@ public static class MeetingChatEndpoints
             {
                 var id = Guid.NewGuid();
                 var unique = $"{id:N}{Path.GetExtension(p.Name)}";
+                var place = local ? $"chat-files/{meetingId:N}" : folder;   // as StoreAttachmentBytesAsync does
+                tried.Add((id, $"{place}/{unique}", $"{place}/{id:N}.thumb.jpg"));
                 var s = await ChatEndpoints.StoreAttachmentBytesAsync(http, files, env, meetingId, folder, unique, id, p.File, $"{id:N}.thumb.jpg", p.Thumb, isImage: true, ct);
                 if (s.Error is not null) return s.Error;
                 stored.Add(new(id, p.Name, p.File.Length, p.Mime, s.Server, s.StoredPath, s.ThumbnailPath, p.Width, p.Height));
@@ -120,23 +124,34 @@ public static class MeetingChatEndpoints
         }
         finally
         {
-            if (!saved) await DiscardAsync(http, db, files, cache, env, stored);
+            if (!saved) await DiscardAsync(http, db, files, cache, env, meetingId, local ? "local" : files.ServiceServer!, tried, [.. stored.Select(x => x.Id)]);
         }
     }
 
-    /// Cancelled, refused or failed: nothing was sent, so nothing stays in storage.
+    /// Cancelled, refused or failed: nothing was sent, so nothing stays in storage, the picture whose upload was cut off included.
+    /// What cannot be removed now is written down as a picture without a message: the clean-up tries until it is gone.
     private static async Task DiscardAsync(HttpContext http, IPopDbContext db, IFileAccessService files, ChatFileCache? cache, IWebHostEnvironment env,
-        List<MeetingChatStoredImage> stored)
+        Guid meetingId, string server, List<(Guid Id, string Path, string Thumbnail)> tried, HashSet<Guid> complete)
     {
         var log = http.RequestServices?.GetService<ILoggerFactory>()?.CreateLogger("MeetingChat");
+        db.ChangeTracker.Clear();   // a message that failed to save must not be saved with the rows below
         using var wait = new CancellationTokenSource(TimeSpan.FromSeconds(20));
-        foreach (var i in stored)
+        foreach (var i in tried)
         {
             try
             {
                 // The answer to a commit can be lost: never remove the file of a picture that was saved after all.
-                if (await db.MeetingChatImages.AsNoTracking().AnyAsync(x => x.Id == i.Id, wait.Token)) continue;
-                await MeetingChatCleanup.DeleteFilesAsync(i.Id, i.Server, i.Path, i.ThumbnailPath, files, cache, env.ContentRootPath, log, wait.Token);
+                if (await db.MeetingChatImages.AsNoTracking().AnyAsync(x => x.Id == i.Id)) continue;
+                var gone = false;
+                try { gone = await MeetingChatCleanup.DeleteFilesAsync(i.Id, server, i.Path, i.Thumbnail, files, cache, env.ContentRootPath, log, wait.Token); }
+                catch (OperationCanceledException) { }
+                if (gone && complete.Contains(i.Id)) continue;   // an upload cut off just now can still finish on the file server: look again later
+                db.MeetingChatImages.Add(new MeetingChatImage
+                {
+                    Id = i.Id, MessageId = Guid.Empty, MeetingId = meetingId, FileName = "unsent", MimeType = "", StorageServer = server,
+                    StoragePath = i.Path, ThumbnailPath = i.Thumbnail, CreatedAt = DateTime.UtcNow,
+                });
+                await db.SaveChangesAsync();
             }
             catch (Exception e) { log?.LogWarning("Meeting chat: unsent picture {ImageId} left in storage ({Error})", i.Id, e.GetType().Name); }
         }

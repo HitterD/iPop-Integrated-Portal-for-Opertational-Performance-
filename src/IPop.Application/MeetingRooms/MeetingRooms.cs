@@ -116,8 +116,9 @@ public interface IMeetingRecordingService
 /// <paramref name="OffsetSeconds"/>: second of the server recording it was sent during (null without one).
 /// Pages loaded before pictures existed drop a line with an empty <paramref name="Text"/> or an unknown kind, so Text always
 /// says something: <paramref name="TextIsNote"/> marks a sentence written for them, which newer pages do not show.
+/// ImageCount is also set when the reader may not open the pictures (Images null): someone who only has the recording.
 public record MeetingChatMessageDto(Guid Id, Guid UserId, string Name, string Text, DateTime SentAt, string Kind, int? OffsetSeconds,
-    bool TextIsNote = false, bool Deleted = false, IReadOnlyList<MeetingChatImageDto>? Images = null);
+    bool TextIsNote = false, bool Deleted = false, IReadOnlyList<MeetingChatImageDto>? Images = null, int ImageCount = 0);
 /// Its files: /api/meeting-rooms/chat/images/{Id} and …/{Id}/thumbnail.
 public record MeetingChatImageDto(Guid Id, string Name, long Size, string Mime, int Width, int Height);
 public record MeetingChatResult(MeetingChatMessageDto? Message, string? Error);

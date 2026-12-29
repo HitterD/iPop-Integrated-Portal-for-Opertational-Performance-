@@ -8,23 +8,23 @@
 @inject ToastService Toasts
 @inject IServiceProvider Services
 
-<article class="mk-detail mh" aria-label="Meeting chat">
-    <div class="mh-top">
+<article class="mk-detail mc-hist" aria-label="Meeting chat">
+    <div class="mc-hist-top">
         <button type="button" title="Back" aria-label="Back to meeting details" @onclick="OnBack"><i data-lucide="chevron-left"></i></button>
         <div><b>Meeting chat</b><span>@Title, @StartAt.ToLocalTime().ToString("dddd d MMMM", En)</span></div>
     </div>
     @if (failed)
     {
-        <div class="mh-note" role="alert">The chat could not be loaded. <button type="button" @onclick="LoadAsync">Try again</button></div>
+        <div class="mc-hist-note" role="alert">The chat could not be loaded. <button type="button" @onclick="LoadAsync">Try again</button></div>
     }
-    else if (history is null) { <div class="mh-note" role="status">Loading…</div> }
+    else if (history is null) { <div class="mc-hist-note" role="status">Loading…</div> }
     else
     {
         <div class="mr-msgs">
             <MeetingChatLines Lines="lines" Version="version" MyId="@(Auth.Me?.UserId ?? Guid.Empty)" CanDeleteAll="history.CanDeleteAll" IsPhone="Phone.IsPhone"
                               OnOpen="id => imageId = id" OnDelete="DeleteAsync" />
         </div>
-        <div class="mh-foot">Kept until @history.KeptUntil.ToLocalTime().ToString("d MMMM yyyy", En). Only people who were invited or took part can see it.</div>
+        <div class="mc-hist-foot">Kept until @history.KeptUntil.ToLocalTime().ToString("d MMMM yyyy", En). Only people who were invited or took part can see it.</div>
     }
 </article>
 @if (imageId is { } open && MeetingChatViewer.MediaOf(lines) is var media && media.FirstOrDefault(i => i.Attachment.Id == open) is { } current)

@@ -79,7 +79,7 @@ public sealed partial class MeetingChatService(IPopDbContext db, ILiveKitRoomAdm
             return await SentAsync(userId, meetingId, id.Value, ct) is { } first ? new(first, null) : new(null, "duplicate_id");
         }
         var dto = Dto(row, name, rows);
-        await RelayAsync(liveKit, media.Room(key, meetingId), dto, log, ct);
+        await RelayAsync(liveKit, media.Room(key, meetingId), dto, log);
         return new(dto, null);
     }
 
@@ -130,7 +130,7 @@ public sealed partial class MeetingChatService(IPopDbContext db, ILiveKitRoomAdm
             };
             db.MeetingChatMessages.Add(row);
             await db.SaveChangesAsync(ct);
-            await RelayAsync(liveKit, (mediaRooms ?? MeetingRoomMedia.Default).Room(recording.RoomKey, meetingId), Dto(row, "", []), log, ct);
+            await RelayAsync(liveKit, (mediaRooms ?? MeetingRoomMedia.Default).Room(recording.RoomKey, meetingId), Dto(row, "", []), log);
         }
         catch (Exception e) when (!ct.IsCancellationRequested)
         {
@@ -153,10 +153,11 @@ public sealed partial class MeetingChatService(IPopDbContext db, ILiveKitRoomAdm
         return full.Length <= MaxPayload ? full : With([.. images.Select(x => x with { Name = "" })]);
     }
 
-    private static async Task RelayAsync(ILiveKitRoomAdmin liveKit, string key, MeetingChatMessageDto dto, ILogger? log, CancellationToken ct)
+    private static async Task RelayAsync(ILiveKitRoomAdmin liveKit, string key, MeetingChatMessageDto dto, ILogger? log)
     {
+        // Saved is sent: the others get it also when the sender's request ended in between, so no request token here.
         // The message is stored; the sender renders it from the response and the others reload history on (re)join.
-        try { await liveKit.SendDataAsync(key, Payload(dto), MeetingChat.Topic, ct); }
+        try { await liveKit.SendDataAsync(key, Payload(dto), MeetingChat.Topic, CancellationToken.None); }
         catch (Exception e) { log?.LogWarning(e, "Meeting room {Room}: chat relay failed", key); }
     }
 
@@ -187,9 +188,8 @@ public sealed partial class MeetingChatService(IPopDbContext db, ILiveKitRoomAdm
             return new(m.Id, m.UserId, name, MeetingChat.DeletedText, m.SentAt, m.Kind, m.OffsetSeconds, TextIsNote: true, Deleted: true);
         var list = images.OrderBy(i => i.Position).Select(i => new MeetingChatImageDto(i.Id, i.FileName, i.FileSize, i.MimeType, i.Width, i.Height)).ToList();
         var note = m.Text.Length == 0 && list.Count > 0;
-        // Without access to the pictures the note stays readable, so the line is not empty.
         return new(m.Id, m.UserId, name, note ? MeetingChat.ImagesNote(list.Count) : m.Text, m.SentAt, m.Kind, m.OffsetSeconds,
-            TextIsNote: note && showImages, Images: showImages && list.Count > 0 ? list : null);
+            TextIsNote: note, Images: showImages && list.Count > 0 ? list : null, ImageCount: list.Count);
     }
 
     private static int Offset(DateTime at, DateTime startedAt) => Math.Max(0, (int)(at - startedAt).TotalSeconds);

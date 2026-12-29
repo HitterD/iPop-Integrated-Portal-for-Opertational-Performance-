@@ -73,11 +73,13 @@ public class MeetingRoomServiceTests
             return Task.FromResult(true);
         }
         public List<(string Room, byte[] Payload, string Topic)> DataSent { get; } = [];
+        public CancellationToken DataToken { get; private set; }
         public bool SendDataThrows { get; set; }
         public Task SendDataAsync(string room, byte[] payload, string topic, CancellationToken ct)
         {
             if (SendDataThrows) throw new HttpRequestException("send data failed");
             DataSent.Add((room, payload, topic));
+            DataToken = ct;
             return Task.CompletedTask;
         }
         public void Fill(string key, int count, string? plus = null)
