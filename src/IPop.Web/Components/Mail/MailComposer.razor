@@ -298,7 +298,8 @@
 
 <AddressBookDialog @ref="addressBook" />
 
-<SynologyFilePickerDialog IsOpen="@showSynologyPicker"
+@* One picker per message (@key): a file picked for this mail must never turn up in the next one. *@
+<SynologyFilePickerDialog @key="session" IsOpen="@showSynologyPicker"
                           IsOpenChanged="v => showSynologyPicker = v"
                           OnFilesSelected="OnSynologyFilesSelected" />
 
