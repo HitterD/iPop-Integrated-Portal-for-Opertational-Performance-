@@ -151,7 +151,8 @@
         MicCheck? r = null;
         await Quietly(async () => r = await JS.InvokeAsync<MicCheck>("ipopAudio.startMicTest", asked));
         micStarting = false;
-        if (disposed) { await Quietly(() => JS.InvokeVoidAsync("ipopAudio.stopMicTest").AsTask()); return; }
+        // The page went away or the meeting took over while it opened: nobody would close it.
+        if (disposed || run != micRun) { await Quietly(() => JS.InvokeVoidAsync("ipopAudio.stopMicTest").AsTask()); return; }
         MicOn = r?.Ok == true;
         if (asked != micId) { await StartMicAsync(); return; }   // another one was chosen while this one opened
         if (!MicOn) { micProblem = r?.Why ?? "error"; return; }
@@ -193,7 +194,7 @@
     {
         micId = id ?? "";
         await Quietly(async () => await JS.InvokeAsync<bool>("ipopCallDevices.setInput", string.IsNullOrEmpty(micId) ? null : micId));
-        if (MicOn) await StartMicAsync();
+        if (MicOn && !micStarting) await StartMicAsync();   // one at a time: the start that is running sees the last choice
     }
 
     private async Task OnSpeakerAsync(string? id)

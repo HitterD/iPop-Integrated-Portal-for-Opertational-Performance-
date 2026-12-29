@@ -169,6 +169,8 @@
     {
         if (link is null || (passcode is null && MeetingId is null) || joining) return;
         joining = true; joinError = null;
+        // Asked while the preview still runs: whoever stays keeps it.
+        if (!await Rooms.AgreeToLeaveAsync(link.RoomKey)) { joining = false; return; }
         var (micOn, camOn, camId) = (prep?.MicOn ?? false, prep?.CameraOn ?? false, prep?.CameraId);
         if (prep is not null) await prep.ReleaseAsync();
         var (error, _) = MeetingId is { } meeting ? await Rooms.JoinMeetingAsync(link.RoomKey, meeting) : await Rooms.JoinByLinkAsync(link.RoomKey, Code, passcode!);

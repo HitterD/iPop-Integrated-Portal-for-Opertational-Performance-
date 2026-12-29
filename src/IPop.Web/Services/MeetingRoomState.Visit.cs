@@ -14,6 +14,18 @@ public sealed partial class MeetingRoomState
     /// Set by the overlay: asks before the meeting in this room is left for another one. Null (tests) = no question.
     public Func<string, Task<bool>>? ConfirmLeave { get; set; }
 
+    private string? leaveAgreed;   // the room the user agreed to leave this one for
+
+    /// May joining <paramref name="key"/> end the meeting I am in? Asks once: a page that has something to give up first (the prep
+    /// screen's preview) calls it before the join, which then does not ask again.
+    public async Task<bool> AgreeToLeaveAsync(string key)
+    {
+        if (Room is not { } here || here.Key == key || ConfirmLeave is not { } ask) return true;
+        var yes = await ask(here.Name);
+        leaveAgreed = yes ? key : null;
+        return yes;
+    }
+
     /// The connection dropped and LiveKit is getting it back.
     public bool Reconnecting => Room is not null && ConnectionState == "reconnecting";
 
@@ -37,6 +49,8 @@ public sealed partial class MeetingRoomState
     public async Task<Visit?> LostVisitAsync()
     {
         if (Room is not null) return null;
+        // Only a real reload: a duplicated tab carries the same note while the first tab is still in the meeting.
+        if (!await Quietly(() => js.InvokeAsync<bool>("ipopRooms.reloaded").AsTask())) return null;
         var saved = await Quietly(() => js.InvokeAsync<string?>("sessionStorage.getItem", VisitKey).AsTask());
         if (string.IsNullOrEmpty(saved)) return null;
         await ForgetVisitAsync();

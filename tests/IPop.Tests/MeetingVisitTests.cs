@@ -35,11 +35,12 @@ public class MeetingVisitTests
 
     private sealed record Kit(BunitContext Ctx, MeetingRoomState Rooms, ToastService Toasts, ConfirmService Confirm, Api Api) : IDisposable { public void Dispose() => Ctx.Dispose(); }
 
-    private static Kit Make(string? saved = null)
+    private static Kit Make(string? saved = null, bool reloaded = true)
     {
         var ctx = new BunitContext();
         ctx.JSInterop.Mode = JSRuntimeMode.Loose;
         ctx.JSInterop.Setup<string?>("sessionStorage.getItem", _ => true).SetResult(saved);
+        ctx.JSInterop.Setup<bool>("ipopRooms.reloaded").SetResult(reloaded);
         ctx.JSInterop.Setup<bool>("ipopRooms.join", _ => true).SetResult(true);
         var api = new Api();
         var http = new HttpClient(api) { BaseAddress = new Uri("http://localhost/") };
@@ -78,6 +79,42 @@ public class MeetingVisitTests
         using var k = Make(saved == "saved" ? Saved : saved);
         k.Api.State = state;
         Assert.Null(await k.Rooms.LostVisitAsync());
+    }
+
+    [Fact]
+    public async Task A_duplicated_tab_offers_nothing_so_the_first_one_stays_in()
+    {
+        using var k = Make(Saved, reloaded: false);
+        Assert.Null(await k.Rooms.LostVisitAsync());
+        Assert.Empty(k.Api.Paths);
+    }
+
+    [Fact]
+    public async Task A_page_that_asked_already_joins_without_asking_twice_and_the_next_room_asks_again()
+    {
+        using var k = Make();
+        var asked = 0;
+        k.Rooms.ConfirmLeave = _ => { asked++; return Task.FromResult(true); };
+        k.Rooms.SetForTest(Room("kalosi", "Kalosi"));
+        Assert.True(await k.Rooms.AgreeToLeaveAsync("toraja"));
+        Assert.Null((await k.Rooms.JoinAsync("toraja")).Error);
+        Assert.Equal(1, asked);
+        Assert.True(await k.Rooms.AgreeToLeaveAsync("robusta"));
+        Assert.Equal(2, asked);
+    }
+
+    [Fact]
+    public async Task Agreeing_to_one_room_never_counts_for_another()
+    {
+        using var k = Make();
+        var asked = 0;
+        k.Rooms.ConfirmLeave = _ => Task.FromResult(++asked == 1);   // yes to Toraja, no to the next
+        k.Rooms.SetForTest(Room("kalosi", "Kalosi"));
+        Assert.True(await k.Rooms.AgreeToLeaveAsync("toraja"));
+        Assert.Equal("stay", (await k.Rooms.JoinAsync("robusta")).Error);
+        Assert.Equal(2, asked);
+        Assert.Equal("kalosi", k.Rooms.Room?.Key);
+        Assert.Equal("stay", (await k.Rooms.JoinAsync("toraja")).Error);   // and the first yes is used up
     }
 
     [Fact]

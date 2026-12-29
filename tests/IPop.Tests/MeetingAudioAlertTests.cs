@@ -171,17 +171,58 @@ public class MeetingAudioAlertTests
         cut.WaitForAssertion(() => Assert.Contains("couldn't play", cut.Markup));
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Prep_microphones_changed_quickly_leave_one_open_the_last_and_none_after_leaving(bool leave)
+    {
+        var (ctx, _, _) = Context();
+        using var _c = ctx;
+        var js = new PrepJs(ctx.JSInterop.JSRuntime) { Devices = """{"inputs":[{"id":"","label":"Default - A"},{"id":"b","label":"B"},{"id":"c","label":"C"}],"outputs":[],"inputId":"","outputId":""}""" };
+        ctx.Services.AddSingleton<IJSRuntime>(js);
+        var cut = ctx.Render<MeetingPrepDevices>();
+        cut.FindAll(".ml-round")[0].Click();
+        cut.WaitForAssertion(() => Assert.True(cut.Instance.MicOn));
+
+        js.Hold = new();                                             // the next ones open slowly
+        var select = cut.FindComponents<IPop.Web.Components.AppSelect>()[0].Instance;
+        var first = cut.InvokeAsync(() => select.ValueChanged.InvokeAsync("b"));
+        var second = cut.InvokeAsync(() => select.ValueChanged.InvokeAsync("c"));
+        Assert.Equal(["", "b"], js.Asked);                          // not two at once
+        if (leave) await cut.InvokeAsync(() => cut.Instance.ReleaseAsync());
+        js.Hold.SetResult();
+        await Task.WhenAll(first, second);
+
+        Assert.Equal(leave ? ["", "b"] : ["", "b", "c"], js.Asked);
+        Assert.Equal(!leave, js.Open);
+    }
+
     /// Answers the prep screen's private records from JSON; everything else goes to bUnit.
     private sealed class PrepJs(IJSRuntime inner) : IJSRuntime
     {
         public string Mic = """{"ok":true}""", Tone = """{"ok":true}""";
         public double Level;
+        public string? Devices;
+        public TaskCompletionSource? Hold;
+        /// The microphones asked for, and whether one is open (a new test closes the one before it, like webrtc-audio.js).
+        public List<string> Asked { get; } = [];
+        public bool Open { get; private set; }
+        private async ValueTask<T> StartAsync<T>(string id)
+        {
+            Asked.Add(id);
+            if (Hold is { } hold) await hold.Task;
+            Open = true;
+            return System.Text.Json.JsonSerializer.Deserialize<T>(Mic, Web)!;
+        }
+        private ValueTask<T> Stop<T>() { Open = false; return default; }
         private static readonly System.Text.Json.JsonSerializerOptions Web = new(System.Text.Json.JsonSerializerDefaults.Web);
 
         public ValueTask<T> InvokeAsync<T>(string id, object?[]? args) => InvokeAsync<T>(id, default, args);
         public ValueTask<T> InvokeAsync<T>(string id, CancellationToken ct, object?[]? args) => id switch
         {
-            "ipopAudio.startMicTest" => new(System.Text.Json.JsonSerializer.Deserialize<T>(Mic, Web)!),
+            "ipopAudio.startMicTest" => StartAsync<T>((string)args![0]!),
+            "ipopAudio.stopMicTest" => Stop<T>(),
+            "ipopCallDevices.describe" when Devices is not null => new(System.Text.Json.JsonSerializer.Deserialize<T>(Devices, Web)!),
             "ipopAudio.playTestTone" => new(System.Text.Json.JsonSerializer.Deserialize<T>(Tone, Web)!),
             "ipopAudio.getLevels" => new(System.Text.Json.JsonSerializer.Deserialize<T>($$"""{"test":{{Level.ToString(System.Globalization.CultureInfo.InvariantCulture)}}}""", Web)!),
             _ => inner.InvokeAsync<T>(id, ct, args),

@@ -82,6 +82,8 @@ public sealed partial class MeetingRoomState : IAsyncDisposable
     /// <paramref name="post"/> asks the API for the room token (room key + passcode, or a meeting link).
     private async Task<(string? Error, IReadOnlyList<string> Suggestions)> JoinCoreAsync(string key, Func<Task<HttpResponseMessage>> post)
     {
+        var agreed = leaveAgreed == key;
+        leaveAgreed = null;   // good for this join only, however it ends
         if (Room?.Key == key) { Minimized = false; Raise(); return (null, []); }
         if (calls.HasLiveCall) return ("in_call", []);
         if (joining) return ("busy", []);
@@ -89,7 +91,8 @@ public sealed partial class MeetingRoomState : IAsyncDisposable
         try
         {
             // Another room's link or button never ends the meeting I am in without asking.
-            if (Room is { } here && ConfirmLeave is { } ask && !await ask(here.Name)) return ("stay", []);
+            if (!agreed && !await AgreeToLeaveAsync(key)) return ("stay", []);
+            leaveAgreed = null;
             if (Room is not null) await LeaveAsync();
             MeetingRoomJoinDto? dto;
             try

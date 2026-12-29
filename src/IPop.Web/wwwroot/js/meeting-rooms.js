@@ -775,5 +775,8 @@
     if (el && el.value !== value) el.value = value;
   }
 
-  window.ipopRooms = { join, leave, floatTrack, setMic, setCamera, listCameras, flipCamera, listCameraDevices, setCameraDevice, previewCamera, setSound, resetSound, dismissMuted, resumeSound, dismissMicProblem, setShare, startPcRecording, stopPcRecording, setRecordingAttr, tileLayout, reveal, download, seek, focus, setValue };
+  /// This page came from a reload (not a duplicated tab, a link or Back).
+  const reloaded = () => performance.getEntriesByType('navigation')[0]?.type === 'reload';
+
+  window.ipopRooms = { reloaded, join, leave, floatTrack, setMic, setCamera, listCameras, flipCamera, listCameraDevices, setCameraDevice, previewCamera, setSound, resetSound, dismissMuted, resumeSound, dismissMicProblem, setShare, startPcRecording, stopPcRecording, setRecordingAttr, tileLayout, reveal, download, seek, focus, setValue };
 })();
