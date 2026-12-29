@@ -10,7 +10,7 @@
             <div class="lb-av" style="@AvatarPhotos.Style(ctx.SenderId)">@AvatarPhotos.Initials(ctx.SenderName)</div>
             <div class="lb-meta">
                 <div class="lb-name">@PersonName.Display(ctx.SenderName)</div>
-                <div class="lb-time">@FormatWhen(ctx.MessageCreatedAt)@(TotalCount > 1 ? $" · {Index + 1} dari {TotalCount}" : "")</div>
+                <div class="lb-time">@(Compact ? ShortWhen(ctx.MessageCreatedAt) + (TotalCount > 1 ? $", {Index + 1} of {TotalCount}" : "") : FormatWhen(ctx.MessageCreatedAt) + (TotalCount > 1 ? $" · {Index + 1} dari {TotalCount}" : ""))</div>
             </div>
         </div>
     }
@@ -73,30 +73,33 @@
             var dimTip = NaturalWidth > 0 && NaturalHeight > 0 ? $" {NaturalWidth} × {NaturalHeight} px" : "";
             <span class="lb-zoom-grp">
                 <button type="button" title="Zoom out (−)" aria-label="Zoom out" @onclick="() => OnZoom.InvokeAsync(-1)"><i data-lucide="zoom-out"></i></button>
-                <button type="button" class="av-zoomlbl" title="@($"{pct:0}% dari ukuran asli{dimTip}. Klik: pas layar (0)")" @onclick="() => OnZoomReset.InvokeAsync()">
+                <button type="button" class="av-zoomlbl" title="@(Compact ? $"{pct:0}% of the original size{dimTip}. Click to fit (0)" : $"{pct:0}% dari ukuran asli{dimTip}. Klik: pas layar (0)")" @onclick="() => OnZoomReset.InvokeAsync()">
                     @($"{pct:0}%")
-                    @if (!IsZoomed) { <small>pas layar</small> }
+                    @if (!IsZoomed && !Compact) { <small>pas layar</small> }
                 </button>
                 <button type="button" title="Zoom in (+)" aria-label="Zoom in" @onclick="() => OnZoom.InvokeAsync(1)"><i data-lucide="zoom-in"></i></button>
+                @if (!Compact)
+                {
                 <button type="button" class="lb-actual @(IsActualSize ? "active" : "")"
                         title="@(IsActualSize ? "Kembali pas layar (0)" : "Ukuran asli 1:1 (1)")"
                         aria-label="@(IsActualSize ? "Pas layar" : "Ukuran asli")"
                         @onclick="() => OnZoomActual.InvokeAsync()">
                     <i data-lucide="scan"></i><span>@(IsActualSize ? "Pas layar" : "Ukuran asli")</span>
                 </button>
+                }
             </span>
         }
         @if (Kind == AttachmentKind.Pdf)
         {
             <button type="button" title="Print" aria-label="Print" @onclick="() => OnPrint.InvokeAsync()"><i data-lucide="printer"></i></button>
         }
-        @if (BlobUrl is not null && Kind is AttachmentKind.Pdf or AttachmentKind.Image)
+        @if (!Compact && (BlobUrl is not null && Kind is AttachmentKind.Pdf or AttachmentKind.Image))
         {
             <button type="button" title="Open in new tab" aria-label="Open in new tab" @onclick="() => OnOpenTab.InvokeAsync()"><i data-lucide="external-link"></i></button>
         }
-        <button type="button" title="Unduh (Download)" aria-label="Download" @onclick="() => OnDownload.InvokeAsync()"><i data-lucide="download"></i></button>
+        <button type="button" title="@(Compact ? "Download" : "Unduh (Download)")" aria-label="Download" @onclick="() => OnDownload.InvokeAsync()"><i data-lucide="download"></i></button>
         <span class="lb-sep"></span>
-        <button type="button" class="av-close" title="Tutup (Esc)" aria-label="Close" @onclick="() => OnClose.InvokeAsync()"><i data-lucide="x"></i></button>
+        <button type="button" class="av-close" title="@(Compact ? "Close (Esc)" : "Tutup (Esc)")" aria-label="Close" @onclick="() => OnClose.InvokeAsync()"><i data-lucide="x"></i></button>
 
         @if (reactOpen && MediaContext is { } rctx)
         {
@@ -117,6 +120,8 @@
     [Parameter, EditorRequired] public AttachmentDto Attachment { get; set; } = default!;
     [Parameter] public RoomMediaItemDto? MediaContext { get; set; }
     [Parameter] public AttachmentKind Kind { get; set; }
+    /// Only zoom, download and close, in English (a meeting's chat).
+    [Parameter] public bool Compact { get; set; }
     [Parameter] public string? BlobUrl { get; set; }
     [Parameter] public int Index { get; set; }
     [Parameter] public int TotalCount { get; set; }
@@ -152,6 +157,12 @@
     {
         reactOpen = false;
         await OnReact.InvokeAsync((messageId, emoji));
+    }
+
+    private static string ShortWhen(DateTime utc)
+    {
+        var local = utc.ToLocalTime();
+        return local.ToString(local.Date == DateTime.Now.Date ? "HH:mm" : "d MMM HH:mm", System.Globalization.CultureInfo.InvariantCulture);
     }
 
     private static string FormatWhen(DateTime utc)

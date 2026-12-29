@@ -1,0 +1,156 @@
+@* The chat of the meeting the user is in: messages, and the composer with pictures (button, paste, drag and drop).
+   The draft and what is being sent live in MeetingRoomState, so closing the panel keeps them. *@
+@implements IAsyncDisposable
+@inject MeetingRoomState Rooms
+@inject PhoneState Phone
+@inject IJSRuntime JS
+
+<aside class="mr-chat" aria-label="Meeting chat" @ref="rootRef">
+    <h4>
+        <button type="button" class="mr-chat-back" aria-label="Close chat" @onclick="OnClose"><i data-lucide="chevron-left"></i></button>
+        <span class="mr-chat-t">Meeting chat</span>
+    </h4>
+    <div class="mr-msgs" @ref="msgsRef" role="log" aria-live="polite">
+        @if (Rooms.Chat.Count == 0 && Rooms.ChatOutbox.Count == 0)
+        {
+            <div class="mc-empty"><i data-lucide="message-circle" aria-hidden="true"></i><b>No messages yet</b>Messages and images are seen by everyone in the meeting and kept for 30 days in its details.</div>
+        }
+        <MeetingChatLines @ref="lines" Lines="Rooms.Chat" Sending="Rooms.ChatOutbox" Version="Rooms.ChatVersion" MyId="Rooms.MyId" MyName="@MyName" NewFrom="Rooms.ChatNewFrom"
+                          CanDeleteAll="Rooms.IsOrganizer" IsPhone="Phone.IsPhone" OnOpen="OnOpenImage" OnDelete="OnDelete"
+                          OnRetry="Rooms.RetryChatAsync" OnDrop="Rooms.DropChat" />
+    </div>
+    <div class="mr-composer mc">
+        @if (Rooms.ChatRefusals.Count > 0)
+        {
+            <div class="mc-err" role="alert">
+                <i data-lucide="circle-alert" aria-hidden="true"></i>
+                <div>@foreach (var r in Rooms.ChatRefusals) { <span><b>@r.Name</b> @r.Reason</span> }</div>
+                <button type="button" title="Dismiss" aria-label="Dismiss" @onclick="() => Rooms.ChatRefusals = []"><i data-lucide="x"></i></button>
+            </div>
+        }
+        @if (Rooms.ChatPicks.Count > 0)
+        {
+            <div class="mc-tray">
+                @foreach (var p in Rooms.ChatPicks)
+                {
+                    <div class="mc-th" @key="p.Id">
+                        <img src="@p.Url" alt="@p.Name" title="@p.Name">
+                        <button type="button" class="rm" title="Remove" aria-label="Remove @p.Name" @onclick="() => Rooms.RemovePick(p)"><i data-lucide="x"></i></button>
+                    </div>
+                }
+            </div>
+        }
+        <div class="mc-row">
+            <div class="mr-in-wrap">
+                <textarea class="mr-in" rows="1" placeholder="Message everyone…" aria-label="Message everyone" maxlength="@MeetingRoomState.ChatMaxLength"
+                          enterkeyhint="@(Phone.IsPhone ? "enter" : "send")" autocomplete="off" spellcheck="true" @bind="Rooms.ChatDraft" @bind:event="oninput"></textarea>
+                <input type="file" multiple hidden accept="image/jpeg,image/png,image/webp,image/gif" tabindex="-1" aria-hidden="true" />
+                <button type="button" class="mr-emoji-btn mc-pick" title="Add images" aria-label="Add images" disabled="@(Rooms.ChatPicks.Count >= IPop.Application.MeetingRooms.MeetingChat.MaxImages)" @onclick="PickAsync"><i data-lucide="image"></i></button>
+                <button type="button" class="mr-emoji-btn" aria-label="Emoji" title="Emoji" data-emoji-toggle @onclick="() => emojiOpen = !emojiOpen"><i data-lucide="smile"></i></button>
+            </div>
+            <button type="button" class="mr-send" aria-label="Send" title="Send" disabled="@(sending || !CanSend)" @onclick="SendAsync"><i data-lucide="arrow-up"></i></button>
+        </div>
+        @if (Rooms.ChatDraft.Length >= MeetingRoomState.ChatMaxLength - 200)
+        {
+            <span class="mr-count @(Rooms.ChatDraft.Length >= MeetingRoomState.ChatMaxLength ? "full" : "")" aria-live="polite">@Rooms.ChatDraft.Length / @MeetingRoomState.ChatMaxLength</span>
+        }
+        @if (emojiOpen)
+        {
+            <div class="mr-emoji-pop"><EmojiPicker OnPick="PickEmoji" OnClose="() => emojiOpen = false" OnDismiss="() => emojiOpen = false" /></div>
+        }
+    </div>
+    <div class="mc-drop" aria-hidden="true"><i data-lucide="image-plus"></i><b>Drop to add images</b><span>JPG, PNG, WebP or GIF, up to 10 MB each</span></div>
+</aside>
+
+@code {
+    [Parameter] public EventCallback OnClose { get; set; }
+    [Parameter] public EventCallback<Guid> OnOpenImage { get; set; }
+    [Parameter] public EventCallback<MeetingRoomState.ChatLine> OnDelete { get; set; }
+    /// Says why a message was not sent (text, icon).
+    [Parameter] public EventCallback<string> OnRefused { get; set; }
+
+    private ElementReference rootRef, msgsRef;
+    private MeetingChatLines? lines;
+    private DotNetObjectReference<MeetingChatPanel>? self;
+    private bool sending, emojiOpen;
+    private int followed = -1, grownFor;
+
+    internal int SegmentRuns => lines?.SegmentRuns ?? 0;
+    private string MyName => Rooms.People.FirstOrDefault(p => p.IsLocal)?.Name ?? "";
+    private bool CanSend => Rooms.ChatPicks.Count > 0 || !string.IsNullOrWhiteSpace(Rooms.ChatDraft);
+
+    // Its parameters never change, so the overlay's renders do not reach it.
+    protected override void OnInitialized() => Rooms.Changed += OnChanged;
+    private void OnChanged() => _ = InvokeAsync(StateHasChanged);
+
+    [JSInvokable] public int ChatPickCount() => Rooms.ChatPicks.Count;
+
+    [JSInvokable]
+    public void OnChatPicked(MeetingRoomState.ChatPick[] picked, MeetingRoomState.ChatRefusal[] refused)
+    {
+        Rooms.ChatPicks.AddRange(picked);
+        Rooms.ChatRefusals = refused;
+        StateHasChanged();
+    }
+
+    /// Enter on a computer. The text comes along: the last keystroke may not have reached the binding yet.
+    [JSInvokable]
+    public Task OnChatEnter(string text) { Rooms.ChatDraft = text; return SendAsync(); }
+
+    private Task PickAsync() => CallAsync("ipopMeetingChat.pick", rootRef);
+
+    private void PickEmoji(string emoji)
+    {
+        if (Rooms.ChatDraft.Length + emoji.Length <= MeetingRoomState.ChatMaxLength) Rooms.ChatDraft += emoji;
+        emojiOpen = false;
+    }
+
+    private async Task SendAsync()
+    {
+        if (sending || !CanSend) return;
+        if (Rooms.ChatPicks.Count > 0) { _ = Rooms.SendPicksAsync(); StateHasChanged(); return; }
+        sending = true;
+        var text = Rooms.ChatDraft;
+        try
+        {
+            var err = await Rooms.SendChatAsync(text);
+            if (err is null) { if (Rooms.ChatDraft == text) Rooms.ChatDraft = ""; Rooms.ChatRefusals = []; return; }
+            await OnRefused.InvokeAsync(err switch
+            {
+                "rate_limited" => "Slow down — you're sending messages too fast.",
+                "too_long" => $"Messages can be at most {MeetingRoomState.ChatMaxLength} characters.",
+                "no_booking" => "This booking has ended, so the chat is closed.",
+                "not_in_room" or "forbidden" => "You can't send messages in this room right now.",
+                "empty" => "Type a message first.",
+                _ => "Could not send the message. Try again.",
+            });
+        }
+        finally { sending = false; StateHasChanged(); }
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (firstRender) await CallAsync("ipopMeetingChat.bind", rootRef, self = DotNetObjectReference.Create(this), Phone.IsPhone);
+        if (grownFor != Rooms.ChatDraft.Length) { grownFor = Rooms.ChatDraft.Length; await CallAsync("ipopMeetingChat.grow", rootRef); }
+        // New lines: follow the bottom unless the reader scrolled up (ipop.scrollBottom soft mode). Progress is no new line.
+        var count = Rooms.Chat.Count + Rooms.ChatOutbox.Count;
+        if (count == followed) return;
+        var mine = Rooms.ChatOutbox.Count > 0;
+        var first = followed < 0;
+        followed = count;
+        if (count > 0) await CallAsync("ipop.scrollBottom", msgsRef, !first && !mine);
+    }
+
+    private async Task CallAsync(string name, params object?[] args)
+    {
+        try { await JS.InvokeVoidAsync(name, args); }
+        catch (Exception e) when (e is JSException or InvalidOperationException or TaskCanceledException or JSDisconnectedException) { }
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        Rooms.Changed -= OnChanged;
+        await CallAsync("ipopMeetingChat.unbind");
+        self?.Dispose();
+    }
+}

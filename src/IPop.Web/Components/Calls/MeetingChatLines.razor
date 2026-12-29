@@ -1,0 +1,186 @@
+@* The messages of a meeting's chat: the in-room panel and the history in the meeting's details show the same list.
+   Renders only when Version (or what is asked here) changes: the meeting around it renders every second. *@
+@using IPop.Application.Chat
+@using IPop.Web.Components.Chat
+@implements IDisposable
+@inject IJSRuntime JS
+@inject IServiceProvider Services
+
+<div class="mc-lines" @ref="rootRef">
+    @{ MeetingRoomState.ChatLine? before = null; }
+    @foreach (var line in Lines)
+    {
+        if (line.Id == NewFrom) { <div class="mc-new" role="separator" @key="@("new")">New messages</div> }
+        if (line.Kind == "system")
+        {
+            <div class="mr-sysm" @key="line.Id">@line.Text</div>
+            before = null;
+            continue;
+        }
+        var mine = line.UserId == MyId;
+        var run = line.Id != NewFrom && before is not null && Continues(before.UserId, before.SentAt, line.UserId, line.SentAt);
+        before = line;
+        var canDelete = !line.Deleted && OnDelete.HasDelegate && (mine || CanDeleteAll);
+        <div class="mr-m @(mine ? "mine" : "") @(run ? "run" : "")" @key="line.Id" data-mc-hold="@(canDelete && IsPhone ? line.Id : null)">
+            @if (!run) { <span class="mr-mono mr-m-av" style="background:@MeetingRoomOverlay.Tint(line.UserId)" aria-hidden="true">@MeetingRoomOverlay.Initials(line.Name)</span> }
+            <div class="mr-bub">
+                @if (!run) { <span class="mr-nm">@(mine ? "You" : line.Name)<time datetime="@line.SentAt.ToString("o")">@Local(line.SentAt)</time></span> }
+                <div class="mc-hold">
+                    @if (line.Deleted) { <p class="mc-gone"><i data-lucide="ban" aria-hidden="true"></i>Message deleted</p> }
+                    else if (line.Attachments.Count > 0)
+                    {
+                        <div class="mc-media @(line.Body.Length > 0 ? "cap" : "")" style="--r:@Ratio(line.Attachments[0].Width, line.Attachments[0].Height)">
+                            <MediaAttachmentGrid Items="line.Attachments" OnOpen="a => OnOpen.InvokeAsync(a.Id)" />
+                            @if (line.Body.Length > 0) { @Text(line) }
+                        </div>
+                    }
+                    else { @Text(line) }
+                    @if (canDelete && !IsPhone)
+                    {
+                        <button type="button" class="mc-x" title="Delete" aria-label="Delete message" @onclick="() => OnDelete.InvokeAsync(line)"><i data-lucide="trash-2"></i></button>
+                    }
+                    @if (menuFor == line.Id && canDelete)
+                    {
+                        <div class="mc-menu-scrim" @onclick="CloseMenu"></div>
+                        <div class="mc-menu" role="menu">
+                            @if (line.Body.Length > 0) { <button type="button" role="menuitem" @onclick="() => CopyAsync(line)">Copy text<i data-lucide="copy"></i></button> }
+                            else { <button type="button" role="menuitem" @onclick="() => SaveAsync(line)">@(line.Attachments.Count > 1 ? "Save images" : "Save image")<i data-lucide="download"></i></button> }
+                            <button type="button" class="del" role="menuitem" @onclick="() => DeleteFromMenuAsync(line)">Delete message<i data-lucide="trash-2"></i></button>
+                        </div>
+                    }
+                </div>
+            </div>
+        </div>
+    }
+    @foreach (var s in Sending ?? [])
+    {
+        var run = before is not null && Continues(before.UserId, before.SentAt, MyId, s.At);
+        before = new(s.Id, MyId, MyName, s.Text, s.At, "text");
+        <div class="mr-m mine @(run ? "run" : "")" @key="s.Id">
+            @if (!run) { <span class="mr-mono mr-m-av" style="background:@MeetingRoomOverlay.Tint(MyId)" aria-hidden="true">@MeetingRoomOverlay.Initials(MyName)</span> }
+            <div class="mr-bub">
+                @if (!run) { <span class="mr-nm">You<time>@Local(s.At)</time></span> }
+                <div class="mc-hold">
+                    <div class="mc-media @(s.Text.Length > 0 ? "cap" : "") @(s.Failed ? "bad" : "up")" style="--r:@Ratio(s.Images[0].Width, s.Images[0].Height)">
+                        <div class="att-grid g-@Math.Min(4, s.Images.Count)">
+                            @for (var i = 0; i < Math.Min(4, s.Images.Count); i++)
+                            {
+                                <span class="media-tile img-tile"><img src="@s.Images[i].Url" alt="@s.Images[i].Name">@if (i == 3 && s.Images.Count > 4) { <span class="more-overlay">+@(s.Images.Count - 4)</span> }</span>
+                            }
+                        </div>
+                        @if (!s.Failed)
+                        {
+                            <div class="mc-prog" role="progressbar" aria-label="Sending" aria-valuemin="0" aria-valuemax="100" aria-valuenow="@s.Percent">
+                                <svg viewBox="0 0 46 46" aria-hidden="true"><circle cx="23" cy="23" r="21" /><circle cx="23" cy="23" r="21" stroke-dasharray="@Arc(s.Percent)" /></svg>
+                                <button type="button" title="Cancel" aria-label="Cancel sending" @onclick="() => OnDrop.InvokeAsync(s.Id)"><i data-lucide="x"></i></button>
+                            </div>
+                        }
+                        @if (s.Text.Length > 0) { <p>@s.Text</p> }
+                    </div>
+                </div>
+                @if (s.Failed)
+                {
+                    <div class="mc-st bad" role="alert">
+                        <span class="why"><i data-lucide="circle-alert" aria-hidden="true"></i>Not sent@(s.Reason is null ? "" : $". {s.Reason}")</span>
+                        <button type="button" class="q" @onclick="() => OnDrop.InvokeAsync(s.Id)">Remove</button>
+                        <button type="button" @onclick="() => OnRetry.InvokeAsync(s.Id)">Try again</button>
+                    </div>
+                }
+                else { <div class="mc-st" role="status">@(s.Images.Count > 1 ? $"Sending {s.Images.Count} images…" : "Sending image…")</div> }
+            </div>
+        </div>
+    }
+</div>
+
+@code {
+    [Parameter, EditorRequired] public IReadOnlyList<MeetingRoomState.ChatLine> Lines { get; set; } = [];
+    [Parameter] public IReadOnlyList<MeetingRoomState.ChatSending>? Sending { get; set; }
+    /// Goes up when Lines or Sending changed.
+    [Parameter, EditorRequired] public int Version { get; set; }
+    [Parameter] public Guid MyId { get; set; }
+    [Parameter] public string MyName { get; set; } = "";
+    [Parameter] public Guid? NewFrom { get; set; }
+    [Parameter] public bool CanDeleteAll { get; set; }
+    [Parameter] public bool IsPhone { get; set; }
+    [Parameter] public EventCallback<Guid> OnOpen { get; set; }
+    [Parameter] public EventCallback<MeetingRoomState.ChatLine> OnDelete { get; set; }
+    [Parameter] public EventCallback<Guid> OnRetry { get; set; }
+    [Parameter] public EventCallback<Guid> OnDrop { get; set; }
+
+    /// One picture and name for messages in a row (the Chat module's gap).
+    internal static readonly TimeSpan RunGap = TimeSpan.FromMinutes(10);
+    private static bool Continues(Guid a, DateTime at, Guid b, DateTime then) => a == b && then - at < RunGap;
+
+    /// Link runs per message id, split once (up to 500 lines). Message ids never repeat.
+    private readonly Dictionary<Guid, IReadOnlyList<MeetingRoomOverlay.Segment>> segments = [];
+    /// How many times a message was split (tests: re-renders must not add to it).
+    internal int SegmentRuns { get; private set; }
+
+    private IReadOnlyList<MeetingRoomOverlay.Segment> SegmentsOf(MeetingRoomState.ChatLine line)
+    {
+        if (segments.TryGetValue(line.Id, out var cached)) return cached;
+        SegmentRuns++;
+        return segments[line.Id] = MeetingRoomOverlay.Segments(line.Body);
+    }
+
+    private RenderFragment Text(MeetingRoomState.ChatLine line) => @<p>@foreach (var seg in SegmentsOf(line))
+           {
+               if (seg.Href is { } href) { <a href="@href" target="_blank" rel="noopener noreferrer">@seg.Text</a> }
+               else { @seg.Text }
+           }</p>;
+
+    private static string Local(DateTime utc) => utc.ToLocalTime().ToString("HH:mm");
+    private static string Ratio(int? width, int? height) =>
+        (width is > 0 && height is > 0 ? Math.Clamp((double)width.Value / height.Value, .8, 2) : 1.6).ToString("0.###", System.Globalization.CultureInfo.InvariantCulture);
+    private static string Arc(int percent) =>
+        FormattableString.Invariant($"{2 * Math.PI * 21 * Math.Max(3, percent) / 100:0.#} {2 * Math.PI * 21:0.#}");
+
+    private (int, Guid?, bool, bool, Guid) shown = (-1, null, false, false, default);
+    private bool render = true;
+    private ElementReference rootRef;
+    private DotNetObjectReference<MeetingChatLines>? self;
+    private Guid? menuFor;
+
+    protected override void OnParametersSet()
+    {
+        var now = (Version, NewFrom, CanDeleteAll, IsPhone, MyId);
+        render |= now != shown;
+        shown = now;
+    }
+
+    protected override bool ShouldRender() { var r = render; render = false; return r; }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        try
+        {
+            await JS.InvokeVoidAsync("ipop.icons");
+            if (IsPhone && OnDelete.HasDelegate && self is null) await JS.InvokeVoidAsync("ipopMeetingChat.hold", rootRef, self = DotNetObjectReference.Create(this));
+        }
+        catch (Exception e) when (e is JSException or InvalidOperationException or TaskCanceledException or JSDisconnectedException) { }
+    }
+
+    private void Refresh() { render = true; StateHasChanged(); }
+
+    /// Long press on a message this person may delete (js/meeting-chat.js).
+    [JSInvokable] public void OnHold(string id) { if (Guid.TryParse(id, out var line)) { menuFor = line; Refresh(); } }
+    private void CloseMenu() { menuFor = null; Refresh(); }
+
+    private async Task DeleteFromMenuAsync(MeetingRoomState.ChatLine line) { CloseMenu(); await OnDelete.InvokeAsync(line); }
+
+    private async Task CopyAsync(MeetingRoomState.ChatLine line)
+    {
+        CloseMenu();
+        try { await JS.InvokeAsync<bool>("ipopLinks.copy", line.Body); }
+        catch (Exception e) when (e is JSException or InvalidOperationException or TaskCanceledException or JSDisconnectedException) { }
+    }
+
+    private async Task SaveAsync(MeetingRoomState.ChatLine line)
+    {
+        CloseMenu();
+        if (Services.GetService<ChatAttachments>() is not { } files) return;
+        foreach (var a in line.Attachments) await files.DownloadAsync(a);
+    }
+
+    public void Dispose() => self?.Dispose();
+}

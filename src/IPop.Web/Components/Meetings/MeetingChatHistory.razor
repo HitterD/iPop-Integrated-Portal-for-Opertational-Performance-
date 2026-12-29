@@ -1,0 +1,78 @@
+@* The chat of a meeting, opened from its details: read, open pictures, and delete by the same rules as in the meeting. *@
+@using IPop.Application.Chat
+@using IPop.Application.MeetingRooms
+@using IPop.Web.Components.Calls
+@inject AuthState Auth
+@inject PhoneState Phone
+@inject ConfirmService Confirm
+@inject ToastService Toasts
+@inject IServiceProvider Services
+
+<article class="mk-detail mh" aria-label="Meeting chat">
+    <div class="mh-top">
+        <button type="button" title="Back" aria-label="Back to meeting details" @onclick="OnBack"><i data-lucide="chevron-left"></i></button>
+        <div><b>Meeting chat</b><span>@Title, @StartAt.ToLocalTime().ToString("dddd d MMMM", En)</span></div>
+    </div>
+    @if (failed)
+    {
+        <div class="mh-note" role="alert">The chat could not be loaded. <button type="button" @onclick="LoadAsync">Try again</button></div>
+    }
+    else if (history is null) { <div class="mh-note" role="status">Loading…</div> }
+    else
+    {
+        <div class="mr-msgs">
+            <MeetingChatLines Lines="lines" Version="version" MyId="@(Auth.Me?.UserId ?? Guid.Empty)" CanDeleteAll="history.CanDeleteAll" IsPhone="Phone.IsPhone"
+                              OnOpen="id => imageId = id" OnDelete="DeleteAsync" />
+        </div>
+        <div class="mh-foot">Kept until @history.KeptUntil.ToLocalTime().ToString("d MMMM yyyy", En). Only people who were invited or took part can see it.</div>
+    }
+</article>
+@if (imageId is { } open && MeetingChatViewer.MediaOf(lines) is var media && media.FirstOrDefault(i => i.Attachment.Id == open) is { } current)
+{
+    <AttachmentViewer Attachment="current.Attachment" Siblings="[.. media.Select(i => i.Attachment)]" MediaItems="media" Compact="true"
+                      OnNavigate="a => imageId = a.Id" OnClose="CloseImage" />
+    @if (Phone.IsPhone) { <IPop.Web.Components.Phone.OverlayHook OnClose="CloseImage" /> }
+}
+
+@code {
+    [Parameter, EditorRequired] public Guid MeetingId { get; set; }
+    [Parameter] public string Title { get; set; } = "";
+    [Parameter] public DateTime StartAt { get; set; }
+    [Parameter] public EventCallback OnBack { get; set; }
+
+    private static readonly System.Globalization.CultureInfo En = System.Globalization.CultureInfo.InvariantCulture;
+    private sealed record History(List<MeetingRoomState.ChatLine> Messages, DateTime KeptUntil, bool CanDeleteAll);
+    private History? history;
+    private List<MeetingRoomState.ChatLine> lines = [];
+    private bool failed;
+    private int version;
+    private Guid? imageId;
+
+    private void CloseImage() => imageId = null;
+    protected override Task OnInitializedAsync() => LoadAsync();
+
+    private async Task LoadAsync()
+    {
+        failed = false;
+        try { history = (await Auth.GetResultAsync<History>($"/api/meeting-rooms/meetings/{MeetingId}/chat")).Value; }
+        catch (Exception e) when (e is HttpRequestException or TaskCanceledException or System.Text.Json.JsonException) { }
+        failed = history is null;
+        lines = history?.Messages ?? [];
+        if (lines.Any(l => l.Images is not null))
+            Services.GetService<ChatAttachments>()?.UseMeetingStore(lines.SelectMany(l => l.Images ?? []).Select(i => i.Id));
+        version++;
+    }
+
+    private async Task DeleteAsync(MeetingRoomState.ChatLine line)
+    {
+        if (!await MeetingRoomOverlay.AskDeleteAsync(Confirm, line, line.UserId == Auth.Me?.UserId)) return;
+        bool ok;
+        try { ok = (await Auth.SendAsync(HttpMethod.Delete, $"/api/meeting-rooms/chat/messages/{line.Id}")).IsSuccessStatusCode; }
+        catch (Exception e) when (e is HttpRequestException or TaskCanceledException) { ok = false; }
+        if (!ok) { Toasts.Show("The message couldn't be deleted. Try again.", ToastKind.Error); return; }
+        foreach (var i in line.Images ?? []) Services.GetService<ChatAttachments>()?.Forget(i.Id);
+        var at = lines.FindIndex(l => l.Id == line.Id);
+        if (at >= 0) lines[at] = line with { Deleted = true, Images = null };
+        version++;
+    }
+}

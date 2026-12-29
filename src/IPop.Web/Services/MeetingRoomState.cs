@@ -15,9 +15,9 @@ public sealed partial class MeetingRoomState : IAsyncDisposable
     private readonly ToastService? toasts;
     private bool leaving;
 
-    public MeetingRoomState(AuthState auth, IJSRuntime js, CallState calls, ToastService? toasts = null)
+    public MeetingRoomState(AuthState auth, IJSRuntime js, CallState calls, ToastService? toasts = null, ChatAttachments? attachments = null)
     {
-        this.auth = auth; this.js = js; this.calls = calls; this.toasts = toasts;
+        this.auth = auth; this.js = js; this.calls = calls; this.toasts = toasts; Attachments = attachments;
         // A 1:1/group call or scheduled meeting is about to use the microphone: one at a time, so leave the room.
         calls.MediaStarting += OnCallMediaStartingAsync;
         calls.InMeetingRoom = () => Room is not null;
@@ -204,7 +204,7 @@ public sealed partial class MeetingRoomState : IAsyncDisposable
     {
         Room = null; People = []; MicOn = CamOn = Sharing = RecordingPc = false; RecordingServer = null;
         Minimized = false; MeetingTitle = null; ConnectionState = "";
-        chat.Clear(); chatIds.Clear(); Unread = 0; ChatOpen = false;
+        ClearChat();
         Booking = null; leavingWarnedFor = null; CameraCount = 0; RoomPassword = null; passwordFor = null; MeetingCode = null;
         MicProblem = null; SoundBlocked = false;
     }
@@ -283,6 +283,7 @@ public sealed partial class MeetingRoomState : IAsyncDisposable
     {
         var was = ConnectionState;
         ConnectionState = state;
+        if (state == "connected" && was == "reconnecting") _ = LoadChatAsync(missed: true);
         if (state == "disconnected" && Room is { } room)
         {
             // Dropped by the network or the server (not our Leave, not a join that never connected): say so.
@@ -367,98 +368,6 @@ public sealed partial class MeetingRoomState : IAsyncDisposable
         if (code == "muted_by_server") MicOn = false;
         Notice?.Invoke(code, name);
         Raise();
-    }
-
-    // ---------------------------------------------------------------- in-meeting chat (v2 §3)
-
-    /// One chat line. Kind "system" = joined/left/recording lines (UserId empty). Text and Name are plain text: the
-    /// overlay renders them as Razor text, never as markup.
-    public record ChatLine(Guid Id, Guid UserId, string Name, string Text, DateTime SentAt, string Kind);
-
-    public const int ChatMaxLength = 2000;
-    private static readonly JsonSerializerOptions ChatJson = new(JsonSerializerDefaults.Web);
-    private readonly List<ChatLine> chat = [];
-    private readonly HashSet<Guid> chatIds = [];
-
-    /// Oldest → newest, one entry per message id (history, own POST answer and the room relay all merge here).
-    public IReadOnlyList<ChatLine> Chat => chat;
-    /// Messages from others that arrived while the chat panel was closed (or the room minimized).
-    public int Unread { get; private set; }
-    public bool ChatOpen { get; private set; }
-
-    /// The user's own id: the LiveKit identity is the iPop user id.
-    public Guid MyId => Room is { } r && Guid.TryParse(r.Identity, out var id) ? id : Guid.Empty;
-
-    public void SetChatOpen(bool open)
-    {
-        ChatOpen = open;
-        if (open && !Minimized) Unread = 0;
-        Raise();
-    }
-
-    /// Loads the booking's chat history (on join). History is not "unread": it was there before you came in.
-    public async Task LoadChatAsync()
-    {
-        if (Room is not { } room) return;
-        try
-        {
-            var res = await auth.SendAsync(HttpMethod.Get, $"/api/meeting-rooms/{room.Key}/chat");
-            if (!res.IsSuccessStatusCode) return;
-            var lines = await res.Content.ReadFromJsonAsync<List<ChatLine>>(ChatJson);
-            if (Room?.Key != room.Key || lines is null) return;
-            foreach (var line in lines) Merge(line, countUnread: false);
-            Raise();
-        }
-        catch (Exception e) when (e is HttpRequestException or JsonException or TaskCanceledException or NotSupportedException) { }
-    }
-
-    /// null = sent; else "empty" | "too_long" | "rate_limited" | "not_in_room" | "no_booking" | "forbidden" | "failed".
-    public async Task<string?> SendChatAsync(string text)
-    {
-        if (Room is not { } room) return "not_in_room";
-        text = text.Trim();
-        if (text.Length == 0) return "empty";
-        if (text.Length > ChatMaxLength) return "too_long";
-        try
-        {
-            var res = await auth.SendAsync(HttpMethod.Post, $"/api/meeting-rooms/{room.Key}/chat", new { text });
-            if (res.IsSuccessStatusCode)
-            {
-                var line = await res.Content.ReadFromJsonAsync<ChatLine>(ChatJson);
-                if (line is not null && Room?.Key == room.Key && Valid(line)) { Merge(line, countUnread: false); Raise(); }
-                return null;
-            }
-            if (res.StatusCode == System.Net.HttpStatusCode.TooManyRequests) return "rate_limited";
-            return await ReadCodeAsync(res) ?? "failed";
-        }
-        catch (Exception e) when (e is HttpRequestException or JsonException or TaskCanceledException or NotSupportedException) { return "failed"; }
-    }
-
-    /// A chat line relayed by the API through LiveKit (topic ipop.chat; js/meeting-rooms.js validated its shape).
-    [JSInvokable]
-    public void OnRoomChat(string json)
-    {
-        ChatLine? line;
-        try { line = JsonSerializer.Deserialize<ChatLine>(json, ChatJson); }
-        catch (Exception e) when (e is JsonException or NotSupportedException) { return; }
-        if (line is null || Room is null || !Valid(line)) return;
-        if (Merge(line, countUnread: true)) Raise();
-    }
-
-    private static bool Valid(ChatLine l) =>
-        l.Id != Guid.Empty && l.Text is { Length: > 0 and <= ChatMaxLength } && l.Name is not null && l.Kind is "text" or "system";
-
-    /// False when the id is already there (a relay of a line we already have).
-    private bool Merge(ChatLine line, bool countUnread)
-    {
-        if (!chatIds.Add(line.Id)) return false;
-        var sentAt = line.SentAt.Kind == DateTimeKind.Unspecified ? DateTime.SpecifyKind(line.SentAt, DateTimeKind.Utc) : line.SentAt.ToUniversalTime();
-        line = line with { SentAt = sentAt };
-        var at = chat.Count;
-        while (at > 0 && chat[at - 1].SentAt > sentAt) at--;
-        chat.Insert(at, line);
-        if (countUnread && line.Kind == "text" && line.UserId != MyId && (!ChatOpen || Minimized)) Unread++;
-        return true;
     }
 
     // ---------------------------------------------------------------- booking (v2 §1.5)

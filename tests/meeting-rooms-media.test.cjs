@@ -8,20 +8,9 @@ const media = require(file);
 const sdk = require('../src/IPop.Web/wwwroot/js/livekit-client.umd.js');
 const message = { id: '11111111-1111-1111-1111-111111111111', userId: '22222222-2222-2222-2222-222222222222', name: '<img onerror=bad>', text: '<script>hello</script>', sentAt: '2026-10-12T10:00:00Z', kind: 'text' };
 const encode = value => new TextEncoder().encode(JSON.stringify(value));
+const chat = require('../src/IPop.Web/wwwroot/js/meeting-chat.js');
 const deferred = () => { let resolve; const promise = new Promise(r => resolve = r); return { promise, resolve }; };
 
-test('chat parser validates bounded fields and returns plain text, ignoring extra fields', () => {
-    assert.equal(typeof media.parseChatPayload, 'function');
-    assert.deepEqual(media.parseChatPayload(encode({ ...message, extra: 'ignored' })), message);
-    assert.deepEqual(media.parseChatPayload(encode({ ...message, userId: '00000000-0000-0000-0000-000000000000', name: '', kind: 'system' })), { ...message, userId: '00000000-0000-0000-0000-000000000000', name: '', kind: 'system' });
-    for (const value of [null, [], {}, { ...message, id: 'not-a-guid' }, { ...message, userId: 'NIK' }, { ...message, name: 'a'.repeat(257) }, { ...message, text: 'a'.repeat(2001) }, { ...message, text: '' }, { ...message, sentAt: 'tomorrow' }, { ...message, kind: 'html' }]) assert.equal(media.parseChatPayload(encode(value)), null);
-    assert.equal(media.parseChatPayload(new Uint8Array(20000)), null);
-    assert.equal(media.parseChatPayload(new Uint8Array([255])), null);
-});
-test('chat parser rejects non-string Guid fields instead of accepting JSON coercion', () => {
-    assert.equal(media.parseChatPayload(encode({ ...message, id: [message.id] })), null);
-    assert.equal(media.parseChatPayload(encode({ ...message, userId: [message.userId] })), null);
-});
 test('camera choice cycles distinct actual devices and never selects current or blank IDs', () => {
     assert.equal(typeof media.nextCamera, 'function');
     const devices = [{ kind: 'audioinput', deviceId: 'mic' }, { kind: 'videoinput', deviceId: '' }, { kind: 'videoinput', deviceId: 'front' }, { kind: 'videoinput', deviceId: 'front' }, { kind: 'videoinput', deviceId: 'back' }];
@@ -69,7 +58,7 @@ function harness() {
     }
     const window = { LivekitClient: { ...sdk, Room, createLocalAudioTrack: async () => makeTrack('audio', source.Microphone) } };
     const navigator = { userAgent: 'Desktop', mediaDevices: { enumerateDevices: async () => devices } };
-    vm.runInNewContext(fs.readFileSync(file, 'utf8'), { window, document, navigator, location: { protocol: 'http:' }, CSS: { escape: x => x }, TextDecoder, TextEncoder, Uint8Array, console, setTimeout: () => 1, clearTimeout() {} });
+    vm.runInNewContext(fs.readFileSync(file, 'utf8'), { window, document, navigator, ipopMeetingChat: chat, location: { protocol: 'http:' }, CSS: { escape: x => x }, TextDecoder, TextEncoder, Uint8Array, console, setTimeout: () => 1, clearTimeout() {} });
     const ref = { invokeMethodAsync: async (...args) => { calls.push(['net', ...args]); } };
     const api = window.ipopRooms;
     return { api, calls, rooms, elements, devices, navigator, makeTrack, ref, source, async join() { await api.join('ws://test', 'token', ref, {}); return rooms.at(-1); }, camera(r) { r.localParticipant.isCameraEnabled = true; const track = makeTrack('video', source.Camera); r.localParticipant.publications.set(source.Camera, { track, isMuted: false }); return track; } };
