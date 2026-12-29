@@ -489,7 +489,10 @@
             return;
         }
         using var ms = new MemoryStream();
-        await f.OpenReadStream(MaxImageBytes).CopyToAsync(ms);
+        // The composer makes a new editor per message: a picture read too late has no message left to go into.
+        try { await f.OpenReadStream(MaxImageBytes).CopyToAsync(ms); }
+        catch (Exception) when (disposed) { return; }
+        if (disposed) return;
         var mime = string.IsNullOrEmpty(f.ContentType) ? "image/png" : f.ContentType;
         await InsertImage($"data:{mime};base64,{Convert.ToBase64String(ms.ToArray())}");
     }
@@ -536,8 +539,11 @@
         catch (InvalidOperationException) { return lastSyncedValue; }
     }
 
+    private bool disposed;
+
     public async ValueTask DisposeAsync()
     {
+        disposed = true;
         try { await JS.InvokeVoidAsync("ipop.rte.destroy", id); } catch (JSDisconnectedException) { } catch (ObjectDisposedException) { }
         selfRef?.Dispose();
     }

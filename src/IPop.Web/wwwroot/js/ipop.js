@@ -1181,6 +1181,7 @@ window.ipop = {
       } finally { clearTimeout(timer); }
     };
     for (let attempt = 0; attempt < 10 && now() < deadline; attempt++) {
+      if (options.stopped && options.stopped()) throw new Error("Upload cancelled.");
       let result = null;
       try { result = await request("POST"); } catch { /* bodyless request only: safe to retry */ }
       if (result?.response.ok) {
@@ -1214,7 +1215,7 @@ window.ipop = {
   // to /api/mail/attachments/upload, one XHR per file, so a 500 MB file is streamed from disk
   // instead of being copied through Blazor's memory. `bridge` (MailUploadBridge) hands out the
   // token (refreshed only during reservation) and receives byte progress. Returns { files, errors }.
-  async mailUploadInput(el, url, bridge, maxFiles, maxBytes) {
+  async mailUploadInput(el, url, bridge, maxFiles, maxBytes, id) {
     if (typeof el === "string") el = document.querySelector(el);
     const input = !el ? null : el.tagName === "INPUT" ? el : el.querySelector('input[type="file"]');
     const all = input && input.files ? Array.from(input.files) : [];
@@ -1236,20 +1237,14 @@ window.ipop = {
     for (const r of plan) if (r.error) errors.push(`${r.name}: ${r.error}`);
     const say = (method, ...args) => { try { const p = bridge.invokeMethodAsync(method, ...args); if (p && p.catch) p.catch(() => { }); } catch { /* page gone */ } };
     if (plan.length) say("Queue", plan);
-    const total = picked.reduce((s, p) => s + p.file.size, 0);
-    let done = 0, last = 0;
-    const report = (loaded, force) => {
-      const now = performance.now();
-      if (!force && now - last < 150) return;
-      last = now;
-      bridge.invokeMethodAsync("Progress", done + loaded, total).catch(() => { });
-    };
+    const job = { input, xhr: null, cancelled: false };
+    if (id) ipop._mailUploads.set(id, job);
     const send = (file, token, reservation, index) => new Promise(resolve => {
       const xhr = new XMLHttpRequest();
       xhr.open("POST", url);
       if (token) xhr.setRequestHeader("Authorization", "Bearer " + token);
       xhr.setRequestHeader("X-Upload-Reservation", reservation);
-      xhr.upload.onprogress = e => { report(e.loaded, false); say("FileProgress", index, e.loaded); };
+      xhr.upload.onprogress = e => say("FileProgress", index, e.loaded);
       xhr.onload = () => {
         let body = null;
         try { body = JSON.parse(xhr.responseText || "null"); } catch { /* not JSON */ }
@@ -1259,13 +1254,16 @@ window.ipop = {
       xhr.onabort = () => resolve({ status: 0, body: null });
       const form = new FormData();
       form.append("files", file, file.name);
+      job.xhr = xhr;
       xhr.send(form);
     });
     const files = [];
     for (const { file: f, index } of picked) {
+      if (job.cancelled) break;
       let lease, failure = null;
       try {
-        lease = await ipop.reserveUpload(url, bridge);
+        lease = await ipop.reserveUpload(url, bridge, { stopped: () => job.cancelled });
+        if (job.cancelled) break; // the finally below gives the lease back
         // Never retry this POST: a transport failure may hide a successfully stored attachment.
         const res = await send(f, lease.token, lease.reservation, index);
         if (res.status >= 200 && res.status < 300 && Array.isArray(res.body)) { files.push(...res.body); say("FileDone", index, res.body[0] || null, null); }
@@ -1282,11 +1280,23 @@ window.ipop = {
         if (lease) await lease.cancel();
       }
       if (failure) { errors.push(`${f.name}: ${failure}`); say("FileDone", index, null, failure); }
-      done += f.size;
-      report(0, true);
     }
-    try { input.value = ""; } catch { /* re-picking the same file must raise change again */ }
+    if (id) ipop._mailUploads.delete(id);
+    // After a cancel the input already belongs to the next message.
+    if (!job.cancelled) try { input.value = ""; } catch { /* re-picking the same file must raise change again */ }
     return { files, errors };
+  },
+
+  // The message these files were for is gone (closed, sent, discarded, replaced): stop, and leave the input clean.
+  _mailUploads: new Map(),
+  mailCancelUpload(id) {
+    const job = ipop._mailUploads.get(id);
+    if (!job) return;
+    ipop._mailUploads.delete(id);
+    job.cancelled = true;
+    ipop._mailRejected = [];
+    try { job.input.value = ""; } catch { /* the input is gone with its page */ }
+    if (job.xhr) job.xhr.abort();
   },
 
   mailUnbindDropZone(el) {

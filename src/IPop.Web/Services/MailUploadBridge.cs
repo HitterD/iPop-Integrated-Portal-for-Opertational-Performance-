@@ -18,18 +18,24 @@ public sealed class MailUploadBridge(AuthState auth, HttpClient http, IJSRuntime
     public sealed record Result(MailAttachment[] Files, string[] Errors);
 
     private DotNetObjectReference<MailUploadBridge>? self;
-    private Action<long, long>? progress;
+    private readonly string id = Guid.NewGuid().ToString("N");
 
     /// Uploads the files currently selected in the InputFile inside <paramref name="inputOrWrapper"/>
-    /// (an element or a CSS selector). <paramref name="onProgress"/> gets (sent, total) bytes.
-    public async Task<Result> UploadInputAsync(object inputOrWrapper, Action<long, long>? onProgress = null)
+    /// (an element or a CSS selector).
+    public async Task<Result> UploadInputAsync(object inputOrWrapper)
     {
-        progress = onProgress;
         self ??= DotNetObjectReference.Create(this);
         var url = new Uri(http.BaseAddress!, "/api/mail/attachments/upload").ToString();
         var r = await js.InvokeAsync<Result?>("ipop.mailUploadInput", TimeSpan.FromHours(2),
-            inputOrWrapper, url, self, MaxFiles, MaxFileBytes);
+            inputOrWrapper, url, self, MaxFiles, MaxFileBytes, id);
         return r ?? new Result([], [UploadFailedMessage]);
+    }
+
+    /// Stops this bridge's upload in the browser; files that already arrived are kept by the server until its clean-up.
+    public async Task CancelAsync()
+    {
+        try { await js.InvokeVoidAsync("ipop.mailCancelUpload", id); }
+        catch (Exception e) when (e is JSException or JSDisconnectedException or OperationCanceledException or InvalidOperationException) { }
     }
 
     [JSInvokable]
@@ -39,7 +45,7 @@ public sealed class MailUploadBridge(AuthState auth, HttpClient http, IJSRuntime
         return auth.AccessToken;
     }
 
-    /// Per-file rows for the inline composer; null for callers that only want the totals.
+    /// The per-file rows this upload reports into.
     public MailUploadList? Track { get; set; }
 
     [JSInvokable]
@@ -50,12 +56,6 @@ public sealed class MailUploadBridge(AuthState auth, HttpClient http, IJSRuntime
 
     [JSInvokable]
     public void FileDone(int index, MailAttachment? attachment, string? error) => Track?.Done(index, attachment, error);
-
-    [JSInvokable]
-    public void Progress(long sent, long total) => progress?.Invoke(sent, total);
-
-    public static string Percent(long sent, long total) =>
-        total <= 0 ? "" : $"{Math.Clamp(sent * 100 / total, 0, 100)}%";
 
     public void Dispose() => self?.Dispose();
 }

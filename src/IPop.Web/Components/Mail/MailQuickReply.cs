@@ -13,8 +13,7 @@ public partial class MailQuickReply
     private MailDetail? target;
     private string text = "";
     private string? flash;
-    private readonly MailUploadList up = new();
-    private MailUploadBridge? bridge;
+    private string? sendingKey;   // the conversation whose reply is going out
     private List<MailAttachment> fwdFiles = [];
     private ElementReference zoneRef, textRef, fileWrap;
     private CancellationTokenSource? flashTimer;
@@ -24,10 +23,6 @@ public partial class MailQuickReply
     private IReadOnlyList<MailUploadItem> InFlight => up.Items.Where(i => i.State != MailUploadState.Done).ToList();
     private bool CanSend => !string.IsNullOrWhiteSpace(text) || up.Attached.Count > 0 || mode == MailReplyMode.Forward && toRows.Count > 0;
     private string ToLabel(MailDetail d, bool all) => MailAddressing.ReplyToLabel(d, MyId, all);
-
-    protected override void OnInitialized() => up.Changed += OnUploadChanged;
-
-    private void OnUploadChanged() => _ = InvokeAsync(StateHasChanged);
 
     /// Opens the box under the newest message answering `message` (default: the newest) in `wanted` mode. From the pane
     /// toolbar (R / A), a message's ↩ / ⋯, or a file dropped on the pane.
@@ -157,17 +152,15 @@ public partial class MailQuickReply
 
     private async Task OnFiles(InputFileChangeEventArgs e)
     {
-        if (up.Busy) { Toasts.Show("Wait for the current upload to finish.", ToastKind.Info); return; }
-        try
-        {
-            bridge ??= new MailUploadBridge(Auth, Http, JS) { Track = up };
-            await bridge.UploadInputAsync(fileWrap);
-        }
+        if (sending && sendingKey == draftKey) { Toasts.Show("This reply is being sent, so files can't be added to it any more.", ToastKind.Info); return; }
+        var mine = uploads;   // the conversation may change while the files are on their way
+        if (mine.Running) { Toasts.Show("Wait for the current upload to finish.", ToastKind.Info); return; }
+        try { await mine.UploadAsync(fileWrap); }
         catch (Exception ex)
         {
             Console.Error.WriteLine($"mail upload failed: {ex}");
             Toasts.Show(MailUploadBridge.UploadFailedMessage, ToastKind.Error);
-            up.FailUploading("Couldn't be uploaded. Check your connection and try again.");
+            mine.List.FailUploading("Couldn't be uploaded. Check your connection and try again.");
         }
         await FlushDraftAsync();
     }
@@ -199,9 +192,14 @@ public partial class MailQuickReply
         if (up.Busy) { Toasts.Show("Wait for the upload to finish, then send.", ToastKind.Warning); return; }
         if (toRows.Count + ccRows.Count + bccRows.Count == 0) { Flash("Add a recipient first"); return; }
         sending = true;
+        var key = sendingKey = draftKey;
         try
         {
-            if (await Send(Start())) await ClearAsync();
+            if (await Send(Start()))
+            {
+                if (key == draftKey) await ClearAsync();
+                else ForgetDraft(key);   // moved on meanwhile: the box now holds another conversation's reply
+            }
         }
         finally { sending = false; }
         StateHasChanged();
@@ -209,6 +207,8 @@ public partial class MailQuickReply
 
     private async Task OpenFull()
     {
+        // The full editor takes the files that are attached; one still on its way would be lost.
+        if (up.Busy) { Toasts.Show("Wait for the upload to finish, then open the full editor.", ToastKind.Warning); return; }
         var start = Start();
         await ClearAsync();
         await OnOpenFull.InvokeAsync(start);
@@ -218,19 +218,17 @@ public partial class MailQuickReply
     private async Task ClearAsync()
     {
         open = false; emoji = false; target = null; text = "";
-        up.Clear();
         fwdFiles = [];
         ResetRecipients();
         mode = MailReplyMode.Reply;
-        await ForgetDraftAsync();
+        ForgetDraft(draftKey);
         await OnModeChanged.InvokeAsync(null);
     }
 
     public async ValueTask DisposeAsync()
     {
-        up.Changed -= OnUploadChanged;
+        EndAllUploads();
         flashTimer?.Cancel();
-        bridge?.Dispose();
         _ = FlushDraftAsync();
         if (bound) { bound = false; await Unbind(); }
     }

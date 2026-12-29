@@ -162,6 +162,8 @@
     [Parameter] public bool IsOpen { get; set; }
     [Parameter] public EventCallback<bool> IsOpenChanged { get; set; }
     [Parameter] public EventCallback<List<MailAttachment>> OnFilesSelected { get; set; }
+    /// True while picked files are being copied into the message; that goes on when the picker is closed.
+    [Parameter] public EventCallback<bool> OnBusyChanged { get; set; }
 
     private record ServerInfo(string Id, string Label);
     private static readonly ServerInfo[] Servers = [
@@ -176,7 +178,7 @@
     private bool loading;
     private bool downloading;
     private bool wasOpen;
-    private bool disposed; // the composer moved on to another message
+    private bool disposed; // its message was closed, sent or replaced
     private int loadNumber;
     private NasPickerProblem? problem;
     private List<string>? shares;
@@ -276,6 +278,7 @@
 
         downloading = true;
         StateHasChanged();
+        await OnBusyChanged.InvokeAsync(true);
 
         try
         {
@@ -291,7 +294,7 @@
                 else errors.Add(error ?? $"Could not attach {file.Name}.");
             }
             if (uploaded.Count > 0 && disposed)
-                Toasts.Show($"{uploaded.Count} file(s) from iPop Files were not attached: another message was opened.", ToastKind.Warning);
+                Toasts.Show($"{uploaded.Count} file(s) from iPop Files were not attached: their email was closed first.", ToastKind.Warning);
             else if (uploaded.Count > 0)
             {
                 await OnFilesSelected.InvokeAsync(uploaded);
@@ -310,6 +313,7 @@
         {
             downloading = false;
             StateHasChanged();
+            if (!disposed) await OnBusyChanged.InvokeAsync(false);
         }
     }
 
