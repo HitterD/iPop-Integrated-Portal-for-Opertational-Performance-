@@ -285,6 +285,60 @@ public sealed class MeetingInviteRingTests
         Assert.Equal("accept", Rsvp(h.Andi));
     }
 
+    [Theory]
+    [InlineData("declined on the toast", new[] { "meeting-ring", "close" })]
+    [InlineData("cancelled", new[] { "meeting-ring", "close" })]
+    [InlineData("missed", new[] { "meeting-ring", "close", "notif" })]
+    public async Task A_closed_browser_gets_one_ring_toast_and_the_invitation_only_when_it_was_missed(string how, string[] kinds)
+    {
+        await using var h = await Host.StartAsync();
+        h.T.SignIn(h.Budi.Id);
+        h.Edit(db => db.PushSubscriptions.Add(new PushSubscription
+        {
+            Id = Guid.NewGuid(), UserId = h.Budi.Id, Endpoint = $"https://fcm.googleapis.com/fcm/send/{Guid.NewGuid():N}", P256dh = "p", Auth = "a",
+            Label = "Chrome · Windows", CreatedAt = DateTime.UtcNow, LastSeenAt = DateTime.UtcNow,
+        }));
+        var m = h.Book(-5);
+        var push = new WebPush();
+        async Task RunAsync(DateTime at)
+        {
+            for (var i = 0; i < 3; i++)
+                foreach (var lane in Enum.GetValues<PushLane>())
+                {
+                    using var db = h.T.Verify();
+                    await new PushDispatcher(db, push, Dp, NullLogger<PushDispatcher>.Instance, meetingRings: h.Rings(db)).ProcessAsync(lane, at.AddSeconds(i), default);
+                }
+        }
+        await h.OkAsync(h.Org, $"meetings/{m.Id}/invite", new { userIds = new[] { h.Budi.Id } });
+        var now = DateTime.UtcNow.AddSeconds(1);
+        await RunAsync(now);
+        var toast = Assert.Single(push.Sent);
+        Assert.Equal($"/calls?tab=scheduled&meeting={m.Id}&join=1", toast.Url);
+        Assert.DoesNotContain(m.RoomPassword!, JsonSerializer.Serialize(toast));
+
+        if (how == "cancelled") await h.OkAsync(h.Org, $"/api/meetings/{m.Id}/cancel", new { });
+        if (how == "declined on the toast")
+        {
+            var (ring, user) = PushDispatcher.ReadMeetingRingToken(Dp, toast.ActionToken)!.Value;
+            await h.WithSignalAsync(s => s.DeclineAsync(ring, user, default));
+            using var db = h.T.Verify();
+            Assert.Equal("decline", db.MeetingAttendees.Single(a => a.UserId == h.Budi.Id).RsvpStatus);
+        }
+        await RunAsync(how == "missed" ? now.AddSeconds(32) : now.AddSeconds(4));
+        await RunAsync(now.AddSeconds(40));
+        Assert.Equal(kinds.Order(), push.Sent.Where(p => !p.Title.Contains("cancel", StringComparison.OrdinalIgnoreCase)).Select(p => p.Kind).Order());
+    }
+
+    private static readonly Microsoft.AspNetCore.DataProtection.IDataProtectionProvider Dp = new Microsoft.AspNetCore.DataProtection.EphemeralDataProtectionProvider();
+
+    private sealed class WebPush : IWebPushTransport
+    {
+        public List<PushPayload> Sent { get; } = [];
+        public bool IsConfigured => true;
+        public Task<PushSendOutcome> SendAsync(PushSubscription sub, string json, TimeSpan ttl, bool urgent, string? topic, CancellationToken ct)
+        { Sent.Add(JsonSerializer.Deserialize<PushPayload>(json, PushDispatcher.Json)!); return Task.FromResult(PushSendOutcome.Accepted); }
+    }
+
     // ── host ────────────────────────────────────────────────────────────────────
 
     private sealed class Host(WebApplication app, HttpClient client, TestDb t, FakeRoomAdmin liveKit, RecordingHub hub, HashSet<Guid> noCalls) : IAsyncDisposable
@@ -367,6 +421,8 @@ public sealed class MeetingInviteRingTests
             db.MeetingAttendees.RemoveRange(db.MeetingAttendees.Where(a => a.MeetingId == m.Id && a.UserId == u.Id));
             db.MeetingRemovedAttendees.Add(new MeetingRemovedAttendee { MeetingId = m.Id, UserId = u.Id, RemovedAt = DateTime.UtcNow });
         });
+
+        public MeetingRings Rings(IPopDbContext db) => new(db, liveKit, new Permissions(NoCalls), new RoomPeopleCache());
 
         public async Task WithSignalAsync(Func<MeetingRingSignal, Task> act)
         {
