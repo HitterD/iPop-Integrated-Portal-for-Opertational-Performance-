@@ -1,0 +1,29 @@
+/* Edits that did not reach the NAS (approved mockup ipop-files-rejected-save, 2026-12-29): the strip between the iPop bar and
+   ONLYOFFICE, and what the editor page shows after "Close and get my copy". Existing tokens and .ed-* classes. */
+.ed-strip { flex:none; display:flex; align-items:center; gap:12px; padding:9px 12px 9px 16px; background:color-mix(in srgb,#FF9F0A 15%,var(--surface)); border-bottom:1px solid color-mix(in srgb,#FF9F0A 34%,var(--surface)); color:var(--ink); font-size:13px; line-height:1.45; }
+.ed-strip > i { flex:none; display:flex; color:#A85B00; }
+[data-theme="dark"] .ed-strip > i { color:#FFB340; }
+.ed-strip > i .lucide { width:18px; height:18px; }
+.ed-strip p { margin:0; flex:1; min-width:0; }
+.ed-strip b { font-weight:650; }
+.ed-strip .ed-btn { flex:none; white-space:nowrap; height:32px; }
+.ed-strip .ed-btn:focus-visible, .kept .ed-btn:focus-visible { outline:2px solid #2F6FDB; outline-offset:2px; }
+.ed-strip .ed-btn.primary, .kept .ed-btn.primary { background:#2F6FDB; }
+
+.kept .ed-msg > span { color:var(--ink-2); }
+.kept .ed-msg .ed-file2 { overflow-wrap:anywhere; }
+.kept .ed-msg .ed-fail { color:#C4281C; }
+[data-theme="dark"] .kept .ed-msg .ed-fail { color:#FF7A70; }
+
+@keyframes kept-spin { to { transform:rotate(360deg); } }
+.nf-quick .notifs-acts .spin, .toast-action .spin, .kept .ed-btn .spin { animation:kept-spin .9s linear infinite; }
+
+@media (max-width: 767.98px) {
+  .m-files-editor .ed-strip { flex-wrap:wrap; align-items:flex-start; padding:12px 16px; font-size:15px; }
+  .m-files-editor .ed-strip .ed-btn { width:100%; justify-content:center; height:44px; font-size:15px; border-radius:12px; }
+  .m-files-editor .editor-overlay-msg.kept { background:var(--surface); }
+  .m-files-editor .kept .ed-msg strong { font-size:18px; }
+  .m-files-editor .kept .ed-msg > span { font-size:15px; }
+  .m-files-editor .kept .ed-acts { flex-direction:column; width:100%; min-width:260px; }
+  .m-files-editor .kept .ed-btn { height:46px; justify-content:center; font-size:15.5px; border-radius:12px; }
+}

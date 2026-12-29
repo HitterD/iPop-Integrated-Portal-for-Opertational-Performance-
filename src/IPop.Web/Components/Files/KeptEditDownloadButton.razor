@@ -1,0 +1,33 @@
+@* The button of a "files.edits_kept" banner. The banner writes the sentence for each state (OnState: ready, downloading,
+   done, failed) and closes itself on OnDone, 3 seconds after the copy was downloaded. *@
+@inject AuthState Auth
+@inject IJSRuntime JS
+
+<button type="button" class="toast-action" disabled="@(phase is KeptDownload.Downloading or KeptDownload.Done)" @onclick="Download" @onclick:stopPropagation="true">
+    <i data-lucide="@(phase switch { KeptDownload.Downloading => "loader-circle", KeptDownload.Done => "check", KeptDownload.Failed => "rotate-cw", _ => "download" })" class="@(phase == KeptDownload.Downloading ? "spin" : "")" aria-hidden="true"></i>
+    @(phase switch { KeptDownload.Downloading => "Downloading…", KeptDownload.Done => "Downloaded", KeptDownload.Failed => "Try again", _ => "Download" })
+</button>
+
+@code {
+    [Parameter, EditorRequired] public Guid Id { get; set; }
+    [Parameter] public EventCallback OnDone { get; set; }
+    [Parameter] public EventCallback<string> OnState { get; set; }
+
+    internal static TimeSpan CloseAfter { get; set; } = TimeSpan.FromSeconds(3);
+    private string phase = KeptDownload.Ready;
+
+    private async Task Download()
+    {
+        if (phase is KeptDownload.Downloading or KeptDownload.Done) return;
+        await Set(KeptDownload.Downloading);
+        var ok = await KeptEditCopies.DownloadAsync(Auth, JS, Id, "document");
+        await Set(ok ? KeptDownload.Done : KeptDownload.Failed);
+        if (!ok) return;
+        await Task.Delay(CloseAfter);
+        await OnDone.InvokeAsync();
+    }
+
+    private Task Set(string next) { phase = next; return OnState.InvokeAsync(next); }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender) => await JS.InvokeVoidAsync("ipop.icons");
+}

@@ -31,6 +31,8 @@ public class KeptEditAuthor
 {
     public Guid KeptEditId { get; set; }
     public Guid UserId { get; set; }
+    /// When this person last fetched the current copy; a newer copy clears it.
+    public DateTime? DownloadedAt { get; set; }
     public User User { get; set; } = default!;
 }
 

@@ -147,7 +147,7 @@ public class KeptEditTests
 
         Assert.Empty(await ListAsync(o, o.Colleague));
         Assert.Equal((HttpStatusCode.NotFound, "not_found"), await DownloadCodeAsync(o, item.Id));
-        Assert.Empty(o.Pushes.Sent.Where(p => p.Event == RealtimeEvents.EditsKept));
+        Assert.DoesNotContain(o.Pushes.Sent, p => p.Event == RealtimeEvents.EditsKept && (p.Nik != "99701" || ((KeptEditDto)p.Payload!).State != "editing"));
         var mine = Assert.Single(await ListAsync(o, o.S.Me));
         Assert.Equal((item.Id, "available", false), (mine.Id, mine.State, mine.SharedEdit));
         Assert.True(mine.RefusedAt > DateTime.UtcNow.AddMinutes(-5));   // the copy is new, so its 30 days start again
@@ -183,6 +183,50 @@ public class KeptEditTests
 
         Assert.Equal("available", Assert.Single(await ListAsync(o, o.S.Me)).State);
         Assert.Equal(["editing", "available"], o.Pushes.Sent.Where(p => p.Event == RealtimeEvents.EditsKept).Select(p => ((KeptEditDto)p.Payload!).State));
+    }
+
+    /// The page of the last Save has to know, also when the document was opened from a copy or by someone who typed nothing.
+    [Fact]
+    public async Task Whoever_pressed_save_is_told_whether_it_reached_the_nas()
+    {
+        var (o, doc, item) = await RefusedAsync();
+        await using var _ = o;
+        (string, string, object?)[] Told() => o.Pushes.Sent.Select(p => (p.Nik, p.Event, p.Payload is KeptEditDto k ? k.State : p.Payload!.GetType().GetProperty("saved")?.GetValue(p.Payload))).ToArray();
+        o.Pushes.Sent.Clear();
+        Assert.False(await o.SaveAsync(doc, 6, o.Colleague));
+        Assert.Equal([("99701", RealtimeEvents.EditsKept, "editing"), ("99702", RealtimeEvents.DocumentSave, (object?)false)], Told());
+        Assert.Equal("available", (await ListAsync(o, o.S.Me)).Single().State);   // the earlier copy is still there
+
+        o.Pushes.Sent.Clear();
+        await o.S.SignIn("old");
+        Assert.True(await o.SaveAsync(doc, 6, o.S.Me));
+        Assert.Contains(("99701", RealtimeEvents.DocumentSave, (object?)true), Told());
+        Assert.True(await o.SaveAsync(doc, 2, o.S.Me));
+        Assert.Equal("saved", Assert.IsType<KeptEditDto>(o.Pushes.Sent[^1].Payload).State);
+        Assert.Equal(item.Id, ((KeptEditDto)o.Pushes.Sent[^1].Payload!).Id);
+    }
+
+    [Fact]
+    public async Task Downloaded_is_remembered_per_person_until_there_is_a_newer_copy()
+    {
+        await using var o = await Office.StartAsync();
+        await o.S.SignIn("old");
+        var doc = await o.OpenAsync(HomeDoc);
+        await o.S.SignIn("new");
+        Assert.False(await o.SaveAsync(doc, 2, o.S.Me, o.Colleague));
+        var id = Assert.Single(await ListAsync(o, o.S.Me)).Id;
+        Assert.Null((await GetAsync(o, id)).DownloadedAt);
+
+        Assert.Equal(HttpStatusCode.NoContent, (await o.Http.PostAsync($"{Url}/{id}/downloaded", null)).StatusCode);
+
+        Assert.NotNull((await GetAsync(o, id)).DownloadedAt);
+        Assert.NotNull(Assert.Single(await ListAsync(o, o.S.Me)).DownloadedAt);
+        Assert.Null(Assert.Single(await ListAsync(o, o.Colleague)).DownloadedAt);
+        o.Be(o.Stranger);
+        Assert.Equal(HttpStatusCode.NotFound, (await o.Http.PostAsync($"{Url}/{id}/downloaded", null)).StatusCode);
+
+        Assert.False(await o.SaveAsync(doc, 2, o.S.Me));   // opened from the copy, closed again
+        Assert.Null(Assert.Single(await ListAsync(o, o.S.Me)).DownloadedAt);
     }
 
     /// Opened by someone who has signed out since; the one who typed simply may not write there.
@@ -293,6 +337,7 @@ public class KeptEditTests
         var doc = await o.OpenAsync(HomeDoc);
         await o.S.SignIn("new");
         Assert.False(await o.SaveAsync(doc, 2, o.S.Me, o.Colleague));
+        var first = Assert.Single(await ListAsync(o, o.S.Me));
         await o.S.SignIn("old");
         Assert.True(await o.SaveAsync(doc, 2, o.S.Me));
         await o.S.SignIn("new");
@@ -300,7 +345,10 @@ public class KeptEditTests
 
         Assert.False(await o.SaveAsync(doc, 2, o.S.Me));
 
-        Assert.Equal("available", Assert.Single(await ListAsync(o, o.S.Me)).State);
+        var fresh = Assert.Single(await ListAsync(o, o.S.Me));
+        Assert.Equal("available", fresh.State);
+        Assert.Equal("saved", (await GetAsync(o, first.Id)).State);   // a new item, so it gets its own notification
+        Assert.NotEqual(first.Id, fresh.Id);
         Assert.Empty(await ListAsync(o, o.Colleague));
         Assert.Equal(["99701"], o.Pushes.Sent.Where(p => p.Event == RealtimeEvents.EditsKept).Select(p => p.Nik));
     }

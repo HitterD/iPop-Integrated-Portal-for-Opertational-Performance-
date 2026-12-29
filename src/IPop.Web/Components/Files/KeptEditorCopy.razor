@@ -1,0 +1,61 @@
+@* What the editor page shows after "Close and get my copy" (mockup ipop-files-rejected-save, 11 and 12). *@
+@inject AuthState Auth
+@inject IJSRuntime JS
+
+<div class="ed-msg" role="status">
+    @if (Step == KeptStep.Preparing)
+    {
+        <i data-lucide="loader-circle" class="spin ed-spin" aria-hidden="true"></i>
+        <strong>Preparing your edited copy…</strong>
+        <span>This takes a few seconds.</span>
+    }
+    else if (Step == KeptStep.Slow)
+    {
+        <i data-lucide="loader-circle" class="spin ed-spin" aria-hidden="true"></i>
+        <strong>Your copy isn’t ready yet</strong>
+        <span>Someone else may still have the document open. You can leave this page. We’ll notify you when your copy is ready.</span>
+        <div class="ed-acts"><button type="button" class="ed-btn" @onclick="OnBack"><span>Back to Files</span></button></div>
+    }
+    else if (Item is not null)
+    {
+        var copy = shown ?? Item;
+        <div class="ed-art"><i data-lucide="@(phase == KeptDownload.Done || copy.State == "saved" ? "check" : copy.HasCopy ? "file-down" : "file-x")" aria-hidden="true"></i></div>
+        <strong>@(copy.State == "saved" ? "Your edits were saved" : !copy.HasCopy ? "There is no copy to download" : phase == KeptDownload.Done ? "Your edited copy is downloaded" : "Your edited copy is ready")</strong>
+        <span class="ed-file2">@copy.FileName</span>
+        @if (copy.HasCopy)
+        {
+            <span>The file on the NAS is unchanged. You can download your copy until @copy.Until, also from Notifications.</span>
+            @if (phase == KeptDownload.Failed) { <span class="ed-fail" role="alert">@KeptDownload.FailedText</span> }
+        }
+        else { <span>@KeptEditPreview.GoneText(copy)</span> }
+        <div class="ed-acts">
+            @if (copy.HasCopy)
+            {
+                <button type="button" class="ed-btn @(phase == KeptDownload.Done ? "" : "primary")" disabled="@(phase == KeptDownload.Downloading)" @onclick="Download">
+                    <i data-lucide="@(phase switch { KeptDownload.Downloading => "loader-circle", KeptDownload.Failed => "rotate-cw", _ => "download" })" class="@(phase == KeptDownload.Downloading ? "spin" : "")" aria-hidden="true"></i>
+                    <span>@(phase switch { KeptDownload.Downloading => "Downloading…", KeptDownload.Done => "Download again", KeptDownload.Failed => "Try again", _ => "Download edited copy" })</span>
+                </button>
+            }
+            <button type="button" class="ed-btn" @onclick="OnBack"><span>Back to Files</span></button>
+        </div>
+    }
+</div>
+
+@code {
+    [Parameter] public KeptStep Step { get; set; }
+    [Parameter] public KeptEditDto? Item { get; set; }
+    [Parameter] public EventCallback OnBack { get; set; }
+
+    private string phase = KeptDownload.Ready;
+    private KeptEditDto? shown;   // newer than Item: the copy turned out to be gone
+
+    private async Task Download()
+    {
+        if (Item is null || phase == KeptDownload.Downloading) return;
+        phase = KeptDownload.Downloading;
+        phase = await KeptEditCopies.DownloadAsync(Auth, JS, Item.Id, Item.FileName) ? KeptDownload.Done : KeptDownload.Failed;
+        if (phase == KeptDownload.Failed) shown = (await KeptEditCopies.GetAsync(Auth, Item.Id)).Item ?? shown;
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender) => await JS.InvokeVoidAsync("ipop.icons");
+}

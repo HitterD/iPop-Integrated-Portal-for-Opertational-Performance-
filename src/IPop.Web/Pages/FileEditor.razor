@@ -5,13 +5,15 @@
 @inject IJSRuntime JS
 @inject NavigationManager Nav
 @inject PhoneState Phone
+@inject HttpClient Http
+@using IPop.Web.Components.Files
 
 <PageTitle>@(string.IsNullOrWhiteSpace(fileName) ? "Document Editor" : fileName) - iPop Docs</PageTitle>
 
 <div class="@(Phone.IsPhone ? "m-files-editor" : "editor-page ed")">
     @if (Phone.IsPhone)
     {
-        @if (!Embedded) { <header class="m-files-editor-head"><button type="button" @onclick="BackToPhoneFiles"><i data-lucide="chevron-left"></i>Files</button><strong>@fileName</strong><button type="button" @onclick="DownloadFile" disabled="isDownloading" aria-label="Download"><i data-lucide="download"></i></button></header> }
+        @if (!Embedded) { <header class="m-files-editor-head"><button type="button" @onclick="BackToPhoneFiles"><i data-lucide="chevron-left"></i>Files</button><strong>@fileName</strong>@if (!NotSaved) { <button type="button" @onclick="DownloadFile" disabled="@isDownloading" aria-label="Download"><i data-lucide="download"></i></button> }</header> }
     }
     else
     {
@@ -24,11 +26,23 @@
         </span>
         <span class="ed-status @StatusPillClass" title="@StatusPillTooltip"><span class="ed-dot"></span>@StatusPillText</span>
         <span class="ed-spacer"></span>
+        @if (!NotSaved)
+        {
         <button type="button" class="ed-btn" title="Download a copy" @onclick="DownloadFile" disabled="@isDownloading">
             <i data-lucide="@(isDownloading ? "loader-circle" : "download")" class="@(isDownloading ? "spin" : "")"></i><span>Download</span>
         </button>
+        }
         <button type="button" class="ed-btn" title="Close and return to Files" @onclick="CloseEditor"><span>Done</span></button>
     </header>
+    }
+
+    @if (kept is not null && keptStep == KeptStep.None)
+    {
+        <div class="ed-strip" role="alert">
+            <i data-lucide="triangle-alert" aria-hidden="true"></i>
+            <p><b>Your edits aren’t being saved to the NAS.</b> Close the document to download a copy with your edits.</p>
+            <button type="button" class="ed-btn primary" @onclick="CloseForCopy"><span>Close and get my copy</span></button>
+        </div>
     }
 
     <main class="@(Phone.IsPhone ? "m-files-editor-canvas" : "editor-canvas-container")">
@@ -50,6 +64,11 @@
                     <button type="button" class="ed-btn" @onclick="DownloadFile"><i data-lucide="download"></i><span>Download instead</span></button>
                 </div>
             </div>
+        </div>
+
+        @* Always there: ONLYOFFICE replaces the host below by its iframe, so Blazor can't insert anything in front of it. *@
+        <div class="editor-overlay-msg kept @(keptStep != KeptStep.None ? "show" : "hide")" style="z-index:31">
+            @if (keptStep != KeptStep.None) { <KeptEditorCopy Step="keptStep" Item="kept" OnBack="BackToFolder" /> }
         </div>
 
         <div id="@PlaceholderId" class="editor-frame-host"></div>
@@ -81,7 +100,7 @@
 
     private string StatusPillClass =>
         isConnecting ? "connecting" :
-        !string.IsNullOrEmpty(errorMessage) ? "error" :
+        !string.IsNullOrEmpty(errorMessage) || NotSaved ? "error" :
         isSaving ? "saving" : "saved";
 
     private bool ViewOnly => ModeParam == "view";
@@ -90,12 +109,14 @@
         isConnecting ? "Connecting…" :
         !string.IsNullOrEmpty(errorMessage) ? "Not connected" :
         ViewOnly ? "View only" :
+        NotSaved ? "Not saved" :
         isSaving ? "Saving…" : "Saved to NAS";
 
     private string StatusPillTooltip =>
         isConnecting ? "Connecting to collaboration server..." :
         !string.IsNullOrEmpty(errorMessage) ? (errorMessage ?? "") :
         ViewOnly ? "Opened for reading: nothing you do here is saved to the NAS" :
+        NotSaved ? "Your edits aren’t being saved to the NAS" :
         isSaving ? "Changes are being saved periodically to Synology NAS..." :
         "All changes saved to Synology NAS";
 
@@ -103,6 +124,7 @@
     {
         await Phone.StartAsync();
         dotNetRef = DotNetObjectReference.Create(this);
+        WatchKeptEdits();
     }
 
     protected override async Task OnParametersSetAsync()
@@ -238,17 +260,9 @@
         {
             var cleanServer = ServerParam.Trim();
             var cleanPath = PathParam.Trim();
-            var res = await Auth.SendAsync(HttpMethod.Get, $"/api/files/download?server={Uri.EscapeDataString(cleanServer)}&path={Uri.EscapeDataString(cleanPath)}");
-            if (res.IsSuccessStatusCode)
-            {
-                var bytes = await res.Content.ReadAsByteArrayAsync();
-                var mime = GetMimeType(fileName);
-                await JS.InvokeVoidAsync("ipop.downloadBlob", Convert.ToBase64String(bytes), mime, fileName);
-            }
-            else
-            {
-                errorMessage = "Failed to download file from Synology.";
-            }
+            var link = await FileLinks.GetAsync(Auth, Http, cleanServer, cleanPath, FileLinks.Download);
+            if (link.Url is null) errorMessage = link.Message ?? "Failed to download file from Synology.";
+            else await FileLinks.SaveAsync(JS, link.Url, fileName);
         }
         catch (Exception ex)
         {
@@ -285,19 +299,6 @@
         _ => "var(--accent)"
     };
 
-    private static string GetMimeType(string name) => GetFileExt(name) switch
-    {
-        ".docx" => "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-        ".doc" => "application/msword",
-        ".rtf" => "application/rtf",
-        ".pptx" => "application/vnd.openxmlformats-officedocument.presentationml.presentation",
-        ".ppt" => "application/vnd.ms-powerpoint",
-        ".xlsx" => "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-        ".xls" => "application/vnd.ms-excel",
-        ".csv" => "text/csv",
-        _ => "application/octet-stream"
-    };
-
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
         await JS.InvokeVoidAsync("ipop.icons");
@@ -305,6 +306,7 @@
 
     public void Dispose()
     {
+        StopKeptEdits();
         _ = JS.InvokeVoidAsync("ipop.destroyOnlyOffice", PlaceholderId);
         dotNetRef?.Dispose();
     }
