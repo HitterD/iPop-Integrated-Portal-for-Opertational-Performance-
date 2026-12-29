@@ -13,6 +13,8 @@ namespace IPop.Infrastructure.Meetings;
 /// Call these after the change is committed; a failure is logged and never fails what the person did.
 public static class MeetingNeeds
 {
+    private const string InvitedEvent = "meeting.invited";
+
     /// A meeting's calendar row. Cancelling deletes the row, so it is read before.
     public sealed record EventOf(Guid MeetingId, Guid EventId);
 
@@ -24,6 +26,31 @@ public static class MeetingNeeds
             var mail = await db.Meetings.AsNoTracking().Where(m => m.Id == meetingId).Select(m => m.SourceMailId).FirstOrDefaultAsync();
             await NeedsHelper.ResolveAsync(db, needs, [userId], Keys([meetingId], events, [mail]), NotificationNeed.Rsvp);
         });
+
+    /// The person got into the meeting or said no themselves: besides <see cref="AnsweredAsync"/>, their invitation is read and its
+    /// toasts close on every device. Reminders and "Meeting updated" have the same key and stay as they are.
+    /// The Notifier (1.10 and later) closes its popup when it hears notificationsChanged and finds the row read.
+    public static async Task SettledAsync(IPopDbContext db, INotificationNeeds? needs, IRealtime realtime, Guid meetingId, Guid userId, ILogger? log)
+    {
+        var read = 0;
+        await NeedsHelper.QuietlyAsync(log, "invitation read", async () =>
+        {
+            var keys = Keys([meetingId], await EventsOfMeetingAsync(db, meetingId, default), []);
+            var mine = db.NotificationDeliveries.AsNoTracking().Where(d => d.UserId == userId && d.Request.EventType == InvitedEvent).WithKeys(keys);
+            // A second join finds nothing here and sends nothing.
+            var open = await mine.Where(NotificationViews.Unread).Union(mine.Where(d => d.Needs == NotificationNeed.Rsvp && d.NeedsResolvedAt == null))
+                .Select(d => new { d.RequestId, At = d.DeliveredAt ?? d.CreatedAt }).ToListAsync();
+            var now = DateTime.UtcNow;
+            read = await NotificationGroupActions.ApplyAsync(db, userId, "read", keys, null, null, now, default, InvitedEvent);
+            foreach (var d in open.Where(d => d.At > now - NotificationCleanup.ToastLife))
+                NotificationCleanup.StageClose(db, [userId], $"notif:{d.RequestId:N}", d.RequestId);
+            await db.SaveChangesAsync();
+        });
+        await AnsweredAsync(db, needs, meetingId, userId, log);
+        if (read > 0)
+            await NeedsHelper.QuietlyAsync(log, "invitation read, telling the devices", async () =>
+                await realtime.ToUsersAsync(await db.Users.AsNoTracking().Where(u => u.Id == userId).Select(u => u.Nik).ToListAsync(), RealtimeEvents.NotificationsChanged));
+    }
 
     /// Before cancelling one meeting.
     public static Task<List<EventOf>> EventsOfMeetingAsync(IPopDbContext db, Guid meetingId, CancellationToken ct) =>

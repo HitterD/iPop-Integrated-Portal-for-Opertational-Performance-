@@ -13,10 +13,12 @@ public static class NotificationGroupActions
     public static readonly string[] All = ["done", "undone", "read", "unread", "snooze", "unsnooze", "delete"];
 
     /// Returns how many notifications changed. Nothing newer than <paramref name="upTo"/> is touched: news that arrived after the
-    /// person looked stays as it is.
-    public static async Task<int> ApplyAsync(IPopDbContext db, Guid userId, string action, IReadOnlyCollection<string> keys, DateTime? upTo, DateTime? until, DateTime now, CancellationToken ct)
+    /// person looked stays as it is. <paramref name="eventType"/>: only this kind of news in the group (null = all of it).
+    public static async Task<int> ApplyAsync(IPopDbContext db, Guid userId, string action, IReadOnlyCollection<string> keys, DateTime? upTo, DateTime? until, DateTime now, CancellationToken ct,
+        string? eventType = null)
     {
         var rows = db.NotificationDeliveries.Where(d => d.UserId == userId).WithKeys(keys);
+        if (eventType is not null) rows = rows.Where(d => d.Request.EventType == eventType);
         if (upTo is { } seen)
         {
             seen = seen.Kind == DateTimeKind.Local ? seen.ToUniversalTime() : DateTime.SpecifyKind(seen, DateTimeKind.Utc);

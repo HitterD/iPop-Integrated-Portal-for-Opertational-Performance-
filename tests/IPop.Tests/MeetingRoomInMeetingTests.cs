@@ -325,6 +325,25 @@ public class MeetingRoomInMeetingTests
         Assert.DoesNotContain(toasts.Active, t => t.Message.Contains("disconnected"));
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task The_server_hears_that_I_am_in_the_meeting_only_when_the_media_connected(bool connected)
+    {
+        var meeting = Guid.NewGuid();
+        var api = new Api();
+        api.Post["/api/meeting-rooms/arabika/join"] = (HttpStatusCode.OK,
+            $$"""{"key":"arabika","name":"Arabika","liveKitRoom":"hall-arabika-{{meeting:N}}","url":"wss://x","token":"t","videoAllowed":true,"identity":"me"}""");
+        using var ctx = Context(out var state, api);
+        ctx.JSInterop.Setup<bool>("ipopRooms.join", _ => true).SetResult(connected);
+
+        Assert.Equal(connected ? null : "connect_failed", (await state.JoinAsync("arabika")).Error);
+
+        var told = $"/api/meeting-rooms/meetings/{meeting}/entered";
+        if (connected) await WaitUntil(() => { lock (api.Posts) return api.Posts.Contains(told); });
+        else Assert.DoesNotContain(told, api.Posts);
+    }
+
     [Fact]
     public async Task Disconnected_outside_a_takeover_does_not_rejoin()
     {

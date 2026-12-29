@@ -78,7 +78,7 @@ public static partial class MeetingEndpoints
             var (attendee, actedBy, denied) = await CalendarDelegateEndpoints.ResolveOwnerAsync(db, userId.Value, req.OnBehalfOf, DelegateLevel.Full, ct);
             if (denied is not null) return denied;
             var result = await ApplyRsvpAsync(db, id, attendee, req.Response, req.Note, ct, actedBy);
-            if (result == RsvpResult.Applied) await MeetingNeeds.AnsweredAsync(db, NeedsOf(http), id, attendee, NotifyLog(http));
+            if (result == RsvpResult.Applied) await CloseInvitationAsync(http, db, realtime, id, attendee, req.Response, byDelegate: actedBy is not null, ct);
             if (result == RsvpResult.Applied) await NotifyMeetingChangedAsync(db, realtime, id, [userId.Value], ct);
             return result switch
             {

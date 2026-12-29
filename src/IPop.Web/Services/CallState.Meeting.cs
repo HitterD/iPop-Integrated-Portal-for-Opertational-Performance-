@@ -71,6 +71,7 @@ public partial class CallState
             await _js.InvokeVoidAsync("ipopAudio.stopAudioTones");
             _selfRef ??= DotNetObjectReference.Create(this);
             var ok = await _js.InvokeAsync<bool>("ipopGroupCall.join", join.LiveKitUrl, join.LiveKitToken, _selfRef);
+            if (ok) _ = TellMeetingEnteredAsync(join.MeetingId);
             if (!ok) WebRtcState = "failed";
             else if (Current is { } live && live.Id == join.MeetingId) await NativeCallStartedAsync(live, join.Title);   // Android: call mode
             StateChanged?.Invoke();
@@ -86,6 +87,14 @@ public partial class CallState
         {
             _groupGate.Release();
         }
+    }
+
+    /// Connected to a meeting (room or voice): the server closes its invitation on all my devices, and takes "no answer yet" as yes.
+    /// Asking for the token is not enough: the connection can still fail, and /meet asks for it just to show the title.
+    internal async Task TellMeetingEnteredAsync(Guid meetingId)
+    {
+        try { using var _ = await _auth.SendAsync(HttpMethod.Post, $"/api/meeting-rooms/meetings/{meetingId}/entered"); }
+        catch (Exception e) when (e is HttpRequestException or TaskCanceledException) { }
     }
 
     private async Task<CallRoomDto?> LeaveMeetingAsync()

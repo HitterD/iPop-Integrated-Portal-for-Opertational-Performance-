@@ -29,8 +29,11 @@ public sealed partial class MeetingRoomState
     /// The connection dropped and LiveKit is getting it back.
     public bool Reconnecting => Room is not null && ConnectionState == "reconnecting";
 
+    private static Guid? MeetingOf(MeetingRoomJoinDto room) =>
+        room.LiveKitRoom.Length > 32 && Guid.TryParseExact(room.LiveKitRoom[^32..], "N", out var meeting) ? meeting : null;
+
     private Task RememberVisitAsync(MeetingRoomJoinDto room) =>
-        room.LiveKitRoom.Length > 32 && Guid.TryParseExact(room.LiveKitRoom[^32..], "N", out var meeting)
+        MeetingOf(room) is { } meeting
             ? Quietly(() => js.InvokeVoidAsync("sessionStorage.setItem", VisitKey, JsonSerializer.Serialize(new Visit(room.Key, room.Name, meeting, room.Identity))).AsTask())
             : Task.CompletedTask;
 
