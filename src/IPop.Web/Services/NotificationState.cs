@@ -32,6 +32,8 @@ public class ShellNotificationBanner
     public bool IsPaused { get; set; }
     /// No timer: it goes when the person closes it (the summary).
     public bool Stays { get; init; }
+    /// The copy this banner offers to download (KeptEditNotice); null for every other banner.
+    public Guid? KeptEdit { get; init; }
     public CancellationTokenSource Cts { get; } = new();
 
     public ShellNotificationBanner(Guid id, ShellNotificationItem item)
@@ -272,7 +274,9 @@ public partial class NotificationState : IDisposable
 
         // The banner is the single on-screen surface for incoming notifications; toasts are
         // reserved for feedback on the user's own actions, so the two never duplicate.
-        AddBanner(Masked(delivery.HideContent ? Hidden(item, delivery.EventType) : item));
+        // Unsaved edits wait on screen until the person closes the card or has the copy.
+        var keptEdit = KeptEditNotice.Is(delivery.EventType) ? KeptEditNotice.IdOf(delivery.TargetUrl) : null;
+        AddBanner(Masked(delivery.HideContent ? Hidden(item, delivery.EventType) : item), stays: keptEdit is not null, keptEdit);
         if (delivery.Sound == "none") return;   // a KPI mail: shown, not heard
         var (module, urgent) = SoundFor(delivery.EventType, item.Priority);
         if (delivery.Sound == "long") PlaySound("ipopSound.playFor", module, urgent, true);   // URGENT: heard longer

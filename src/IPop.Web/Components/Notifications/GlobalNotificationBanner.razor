@@ -1,7 +1,9 @@
+@using IPop.Web.Components.Files
 @using IPop.Web.Services
 @inject NotificationState Notifs
 @inject NavigationManager Nav
 @inject IJSRuntime JS
+@inject AuthState Auth
 @implements IDisposable
 
 <div class="apple-banner-host" aria-live="polite" aria-atomic="true" style="display: @(Notifs.CurrentEnableNotifications ? "block" : "none")">
@@ -27,9 +29,19 @@
                     </span>
                 </div>
                 <div class="nb-title">@item.Title</div>
-                @if (Notifs.CurrentShowPreview && !string.IsNullOrWhiteSpace(item.Body))
+                @if (b.KeptEdit is not null && KeptEditText(b.Id) is { } keptText)
+                {
+                    <div class="nb-desc @(keptStates[b.Id] == "failed" ? "err" : "")" role="status">@keptText</div>
+                }
+                else if (Notifs.CurrentShowPreview && !string.IsNullOrWhiteSpace(item.Body))
                 {
                     <div class="nb-desc">@NotificationPreview.Of(item.Body, item.TargetUrl)</div>
+                }
+                @if (b.KeptEdit is { } copy && keptStates.GetValueOrDefault(b.Id) is not ("saved" or "gone"))
+                {
+                    <div class="nb-acts" @onclick:stopPropagation>
+                        <KeptEditDownloadButton @key="b.Id" Id="copy" OnState="s => KeptEditState(b.Id, copy, s)" OnDone="() => KeptEditDone(b.Id)" />
+                    </div>
                 }
             </div>
             <button type="button" class="apple-banner-close" title="Close" aria-label="Close notification" @onclick="() => Notifs.DismissBanner(b.Id)" @onclick:stopPropagation>
@@ -78,6 +90,37 @@
     private void OnPreferencesChanged()
     {
         _ = InvokeAsync(StateHasChanged);
+    }
+
+    // ── Edits that were not saved: the button is Files' own, the sentence above it follows what the download does ──
+    private readonly Dictionary<Guid, string> keptStates = [];
+
+    private string? KeptEditText(Guid banner) => keptStates.GetValueOrDefault(banner) switch
+    {
+        "failed" => "The download didn’t finish. Your copy is still available.",
+        "done" => "Your copy is downloaded. The file on the NAS is unchanged.",
+        "editing" => "The document is still open. Close it, then try again.",
+        "saved" => "Your edits are in the file on the NAS now, so there is nothing to download.",
+        "gone" => "Your edited copy is no longer available.",
+        _ => null,   // the notification's own text
+    };
+
+    /// The banner may be older than the copy: after a failed download the server says whether there is still one to try again.
+    private async Task KeptEditState(Guid banner, Guid copy, string state)
+    {
+        if (state == KeptDownload.Failed)
+        {
+            var (item, gone) = await KeptEditCopies.GetAsync(Auth, copy);
+            state = gone ? "gone" : item?.State switch { null or "available" => state, "editing" => "editing", "saved" => "saved", _ => "gone" };
+        }
+        keptStates[banner] = state;
+    }
+
+    /// Downloaded: the card has done its work, and the notification counts as read.
+    private Task KeptEditDone(Guid banner)
+    {
+        keptStates.Remove(banner);
+        return Notifs.MarkReadAsync(banner);
     }
 
     private async Task HandleClick(ShellNotificationBanner banner)
