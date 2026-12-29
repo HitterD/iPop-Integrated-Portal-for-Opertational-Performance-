@@ -27,7 +27,7 @@ public static class MeetingNeeds
             await NeedsHelper.ResolveAsync(db, needs, [userId], Keys([meetingId], events, [mail]), NotificationNeed.Rsvp);
         });
 
-    /// The person got into the meeting or said no themselves: besides <see cref="AnsweredAsync"/>, their invitation is read and its
+    /// The person got into the meeting or answered it themselves: besides <see cref="AnsweredAsync"/>, their invitation is read and its
     /// toasts close on every device. Reminders and "Meeting updated" have the same key and stay as they are.
     /// The Notifier (1.10 and later) closes its popup when it hears notificationsChanged and finds the row read.
     public static async Task SettledAsync(IPopDbContext db, INotificationNeeds? needs, IRealtime realtime, Guid meetingId, Guid userId, ILogger? log)

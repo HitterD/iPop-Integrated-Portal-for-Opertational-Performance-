@@ -54,6 +54,28 @@ public sealed partial class MeetingInviteRingTests
     }
 
     [Theory]
+    [InlineData("accept")]
+    [InlineData("maybe")]
+    public async Task Saying_yes_or_maybe_outside_the_ring_ends_it_and_reads_the_invitation(string answer)
+    {
+        await using var h = await Host.StartAsync();
+        var m = h.Book(-5);
+        await h.OkAsync(h.Org, $"meetings/{m.Id}/invite", new { userIds = new[] { h.Andi.Id, h.Budi.Id } });
+        await h.PublishAsync("meeting.reminder", CallsLink(m), h.Budi);
+
+        await h.OkAsync(h.Budi, $"/api/meetings/{m.Id}/rsvp", new { response = answer });
+
+        Assert.Equal(0, (await h.OkAsync(h.Budi, "rings", get: true)).GetArrayLength());
+        Assert.Equal(1, (await h.OkAsync(h.Andi, "rings", get: true)).GetArrayLength());
+        Assert.Equal($"user:{h.Budi.Id}", Assert.Single(h.Hub.Sent, s => s.Method == MeetingRingEvents.Ended).Group);
+        Assert.DoesNotContain(h.Hub.Sent, s => s.Method == MeetingRingEvents.Answered);   // only a "no" is told to whoever invited
+        Assert.Equal((true, false), h.Invitation(m, h.Budi));
+        Assert.Equal(["meeting.reminder"], h.UnreadOf(m, h.Budi));
+        using var db = h.T.Verify();
+        Assert.True((await h.Rings(db).NewestAsync(m.Id, [h.Budi.Id], default)).Single().IsSettled);   // so no invitation toast follows
+    }
+
+    [Theory]
     [InlineData("pending", "accept")]
     [InlineData("decline", "decline")]
     [InlineData("maybe", "maybe")]

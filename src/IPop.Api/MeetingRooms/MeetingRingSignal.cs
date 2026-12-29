@@ -49,9 +49,9 @@ public sealed class MeetingRingSignal(IPopDbContext db, MeetingRings rings, IHub
         }
     }
 
-    /// The person said no outside the ring card (Notifications, Calls, Calendar, the Notifier).
-    public static Task DeclinedAsync(HttpContext http, Guid userId, Guid meetingId, CancellationToken ct) =>
-        Of(http) is { } signal ? signal.SettleAsync(userId, meetingId, MeetingRingEvents.Declined, ct) : Task.CompletedTask;
+    /// The person answered outside the ring card (Notifications, Calls, Calendar, mail, the Notifier): nobody rings on for it.
+    public static Task RepliedAsync(HttpContext http, Guid userId, Guid meetingId, bool declined, CancellationToken ct) =>
+        Of(http) is { } signal ? signal.SettleAsync(userId, meetingId, declined ? MeetingRingEvents.Declined : MeetingRingEvents.Replied, ct) : Task.CompletedTask;
 
     /// The person's browser is connected to the meeting: who had not answered yet has now said yes (any other answer stays),
     /// and the invitation is dealt with on every device. A join that never connected does not come here.
