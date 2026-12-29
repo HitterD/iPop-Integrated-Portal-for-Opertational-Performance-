@@ -110,11 +110,15 @@
         if (sending || !CanSend) return;
         if (Rooms.ChatPicks.Count > 0) { _ = Rooms.SendPicksAsync(); StateHasChanged(); return; }
         sending = true;
+        // The box is free at once for the next message; a refused text comes back, in front of what was typed since.
         var text = Rooms.ChatDraft;
+        Rooms.ChatDraft = "";
+        StateHasChanged();
         try
         {
             var err = await Rooms.SendChatAsync(text);
-            if (err is null) { if (Rooms.ChatDraft == text) Rooms.ChatDraft = ""; Rooms.ChatRefusals = []; return; }
+            if (err is null) { Rooms.ChatRefusals = []; return; }
+            Rooms.ChatDraft = Rooms.ChatDraft.Length == 0 ? text : text + "\n" + Rooms.ChatDraft;
             await OnRefused.InvokeAsync(err switch
             {
                 "rate_limited" => "Slow down — you're sending messages too fast.",
@@ -131,6 +135,7 @@
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
         if (firstRender) await CallAsync("ipopMeetingChat.bind", rootRef, self = DotNetObjectReference.Create(this), Phone.IsPhone);
+        await CallAsync("ipop.icons");
         if (grownFor != Rooms.ChatDraft.Length) { grownFor = Rooms.ChatDraft.Length; await CallAsync("ipopMeetingChat.grow", rootRef); }
         // New lines: follow the bottom unless the reader scrolled up (ipop.scrollBottom soft mode). Progress is no new line.
         var count = Rooms.Chat.Count + Rooms.ChatOutbox.Count;

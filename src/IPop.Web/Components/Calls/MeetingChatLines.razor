@@ -56,7 +56,7 @@
     {
         var run = before is not null && Continues(before.UserId, before.SentAt, MyId, s.At);
         before = new(s.Id, MyId, MyName, s.Text, s.At, "text");
-        <div class="mr-m mine @(run ? "run" : "")" @key="s.Id">
+        <div class="mr-m mine @(run ? "run" : "")" @key="@(("sending", s.Id))">
             @if (!run) { <span class="mr-mono mr-m-av" style="background:@MeetingRoomOverlay.Tint(MyId)" aria-hidden="true">@MeetingRoomOverlay.Initials(MyName)</span> }
             <div class="mr-bub">
                 @if (!run) { <span class="mr-nm">You<time>@Local(s.At)</time></span> }

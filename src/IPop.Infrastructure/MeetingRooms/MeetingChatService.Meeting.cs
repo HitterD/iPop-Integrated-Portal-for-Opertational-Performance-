@@ -25,7 +25,7 @@ public sealed partial class MeetingChatService
     public async Task<MeetingChatResult> SendImagesAsync(Guid userId, string key, Guid meetingId, Guid id, string? text,
         IReadOnlyList<MeetingChatStoredImage> images, CancellationToken ct)
     {
-        var body = text?.Trim() ?? "";
+        var body = text?.ReplaceLineEndings("\n").Trim() ?? "";   // a multipart form sends CRLF
         if (images.Count == 0) return new(null, "empty");
         if (body.Length > MeetingChat.MaxLength) return new(null, "too_long");
         // Again: the upload may have taken minutes, and the person can have been taken off the meeting since.

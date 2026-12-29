@@ -16,7 +16,9 @@ public sealed partial class MeetingRoomState
         bool TextIsNote = false, bool Deleted = false, IReadOnlyList<MeetingChatImageDto>? Images = null)
     {
         public string Body => TextIsNote || Deleted ? "" : Text;
-        public IReadOnlyList<AttachmentDto> Attachments { get; } = Deleted || Images is null ? [] :
+        /// Built once per line; a deleted copy (record "with" copies the field) has none.
+        public IReadOnlyList<AttachmentDto> Attachments => Deleted ? [] : attachments;
+        private readonly IReadOnlyList<AttachmentDto> attachments = Images is null ? [] :
             [.. Images.Select(i => new AttachmentDto(i.Id, string.IsNullOrEmpty(i.Name) ? "Image" : i.Name, i.Size, i.Mime,
                 $"/api/meeting-rooms/chat/images/{i.Id}/thumbnail", i.Width, i.Height))];
     }

@@ -118,9 +118,9 @@ public sealed class MeetingChatImageTests : IDisposable
     [Fact]
     public async Task Pictures_of_each_kind_are_one_message_with_their_real_type_and_size()
     {
-        var (r, m) = await Send(org, " Server room ", null, ("a.jpg", Picture("jpg", 40, 20, orientation: 6)), ("b.png", Picture("png")), ("c.webp", Picture("webp")), ("photo.html", Picture("gif")));
+        var (r, m) = await Send(org, " Server\r\nroom ", null, ("a.jpg", Picture("jpg", 40, 20, orientation: 6)), ("b.png", Picture("png")), ("c.webp", Picture("webp")), ("photo.html", Picture("gif")));
         Assert.Equal(200, (r as IStatusCodeHttpResult)?.StatusCode ?? 200);
-        Assert.Equal("Server room", m!.Text);
+        Assert.Equal("Server\nroom", m!.Text);
         Assert.False(m.TextIsNote);
         Assert.Equal(["image/jpeg", "image/png", "image/webp", "image/gif"], m.Images!.Select(i => i.Mime));
         Assert.Equal((20, 40), (m.Images![0].Width, m.Images[0].Height));   // the camera was held upright

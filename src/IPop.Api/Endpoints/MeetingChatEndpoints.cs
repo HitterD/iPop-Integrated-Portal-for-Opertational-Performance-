@@ -77,7 +77,7 @@ public static class MeetingChatEndpoints
         if (!Guid.TryParse(form["id"], out var messageId) || messageId == Guid.Empty) return Refuse(422, "id_required", "id is required.");
         if (form.Files.Count == 0) return Refuse(422, "file_required", "Choose a picture first.");
         if (form.Files.Count > MeetingChat.MaxImages) return Refuse(422, "too_many_images", $"Send at most {MeetingChat.MaxImages} pictures at a time.");
-        var text = form["text"].ToString();
+        var text = form["text"].ToString().ReplaceLineEndings("\n");
         if (text.Trim().Length > MeetingChat.MaxLength) return MeetingRoomEndpoints.ChatSendResponse(new(null, "too_long"));
         if (await chat.SentAsync(me, meetingId, messageId, ct) is { } already) return Results.Ok(already);
 

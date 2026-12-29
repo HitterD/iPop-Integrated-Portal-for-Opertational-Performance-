@@ -127,26 +127,28 @@
 .mh-foot { padding: 12px 16px; border-top: 1px solid var(--line-soft); font-size: 12.5px; color: var(--ink-2); line-height: 1.45; }
 
 /* Phone */
-body.is-phone .mr-bub { max-width: 280px; }
-body.is-phone .mc-media { width: 264px; }
-body.is-phone .mc-media .att-grid.g-4 { grid-template-rows: repeat(2, 100px); }
-body.is-phone .mc .mr-in-wrap { min-height: 44px; border-radius: 22px; padding: 0 2px 0 14px; }
-body.is-phone .mc textarea.mr-in { height: 44px; padding: 12px 0; line-height: 20px; max-height: 124px; font-size: 16px; }
-body.is-phone .mc .mr-emoji-btn { margin-bottom: 0; } body.is-phone .mc .mr-emoji-btn + .mr-emoji-btn { margin-left: -6px; }
-body.is-phone .mr-meet .mc-th .rm { width: 26px; height: 26px; right: -6px; top: -6px; } body.is-phone .mr-meet .mc-th .rm::after { content: ""; position: absolute; inset: -9px; }
-body.is-phone .mc-th { width: 60px; height: 60px; } body.is-phone .mc-tray { gap: 9px; padding-top: 6px; }
-body.is-phone .mr-meet .mc-st button { height: 40px; padding: 0 14px; font-size: 13px; } body.is-phone .mr-meet .mc-err button { width: 40px; height: 40px; margin: -9px -6px; }
-body.is-phone .mc-x { display: none !important; }
-body.is-phone .mc-talk { left: 12px; z-index: 23; bottom: calc(184px + var(--m-safe-b, 0px)); }
-body.is-phone .mh-top button { width: 44px; height: 44px; }
-body.is-phone .mk-detail .ir.chat .v { min-width: 44px; min-height: 44px; }
-body.is-phone .mr-meet > .att-viewer.in-place { inset: 0 0 calc(110px + var(--m-safe-b, 0px)) 0; border-radius: 0; z-index: 22; background: #0b0b0c; padding-bottom: 0; }
-body.is-phone .mr-meet:has(> .att-viewer.in-place) :is(.ph-sheet, .ph-scrim) { visibility: hidden; }
-body.is-phone .in-place .av-nav, body.is-phone .in-place .lb-zoom-grp, body.is-phone .in-place .lb-sep { display: none !important; }
-body.is-phone .att-viewer.wa-gallery.in-place .av-stage { padding: 8px; }
-body.is-phone .att-viewer.wa-gallery.in-place .lb-sender { display: flex; }
-body.is-phone .mr-meet .in-place .av-acts button { width: 44px; height: 44px; }
-body.is-phone .mr-meet .mc-peek { left: 20px; right: 20px; width: auto; top: calc(72px + var(--m-safe-t, 0px)); bottom: auto; }
-body.is-phone .mc-lines img { -webkit-touch-callout: none; }
-body.is-phone [data-mc-hold] { -webkit-user-select: none; user-select: none; }
+@media (max-width: 767px), (max-height: 500px) and (max-width: 932px) and (pointer: coarse) {
+  body .mr-bub { max-width: 280px; }
+  body .mc-media { width: 264px; }
+  body .mc-media .att-grid.g-4 { grid-template-rows: repeat(2, 100px); }
+  body .mc .mr-in-wrap { min-height: 44px; border-radius: 22px; padding: 0 2px 0 14px; }
+  body .mc textarea.mr-in { height: 44px; padding: 12px 0; line-height: 20px; max-height: 124px; font-size: 16px; }
+  body .mc .mr-emoji-btn { margin-bottom: 0; } body .mc .mr-emoji-btn + .mr-emoji-btn { margin-left: -6px; }
+  body .mr-meet .mc-th .rm { width: 26px; height: 26px; right: -6px; top: -6px; } body .mr-meet .mc-th .rm::after { content: ""; position: absolute; inset: -9px; }
+  body .mc-th { width: 60px; height: 60px; } body .mc-tray { gap: 9px; padding-top: 6px; }
+  body .mr-meet .mc-st button { height: 40px; padding: 0 14px; font-size: 13px; } body .mr-meet .mc-err button { width: 40px; height: 40px; margin: -9px -6px; }
+  body .mc-x { display: none !important; }
+  body .mc-talk { left: 12px; z-index: 23; bottom: calc(184px + var(--m-safe-b, 0px)); }
+  body .mh-top button { width: 44px; height: 44px; }
+  body .mk-detail .ir.chat .v { min-width: 44px; min-height: 44px; }
+  body .mr-meet > .att-viewer.in-place { inset: 0 0 calc(110px + var(--m-safe-b, 0px)) 0; border-radius: 0; z-index: 22; background: #0b0b0c; padding-bottom: 0; }
+  body .mr-meet:has(> .att-viewer.in-place) :is(.ph-sheet, .ph-scrim) { visibility: hidden; }
+  body .in-place .av-nav, body .in-place .lb-zoom-grp, body .in-place .lb-sep { display: none !important; }
+  body .att-viewer.wa-gallery.in-place .av-stage { padding: 8px; }
+  body .att-viewer.wa-gallery.in-place .lb-sender { display: flex; }
+  body .mr-meet .in-place .av-acts button { width: 44px; height: 44px; }
+  body .mr-meet .mc-peek { left: 20px; right: 20px; width: auto; top: calc(72px + var(--m-safe-t, 0px)); bottom: auto; }
+  body .mc-lines img { -webkit-touch-callout: none; }
+  body [data-mc-hold] { -webkit-user-select: none; user-select: none; }
+}
 @media (prefers-reduced-motion: reduce) { .mr-meet .mc-peek { animation: none; } }
