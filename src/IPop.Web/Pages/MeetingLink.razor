@@ -39,7 +39,11 @@
                     "password_required" => "Ask someone in the meeting to invite you, or use its Meeting ID and passcode.",
                     _ => "Use the passcode from your invitation.",
                 })</p>
-                <button type="button" class="ml-btn primary" @onclick="() => dialog = true"><i data-lucide="key-round"></i>Enter Meeting ID and passcode</button>
+                @if (problem == "failed")
+                {
+                    <button type="button" class="ml-btn primary" @onclick="RetryAsync"><i data-lucide="refresh-cw"></i>Try again</button>
+                }
+                <button type="button" class="ml-btn @(problem == "failed" ? "" : "primary")" @onclick="() => dialog = true"><i data-lucide="key-round"></i>Enter Meeting ID and passcode</button>
             </div>
         </div>
     }
@@ -124,6 +128,13 @@
         try { passcode = await JS.InvokeAsync<string?>("ipopMeetingLink.take", Code); }
         catch (Exception e) when (e is JSException or InvalidOperationException or TaskCanceledException) { passcode = null; }
         loading = true;
+        await LoadAsync();
+    }
+
+    private async Task RetryAsync()
+    {
+        (problem, loading) = (null, true);
+        StateHasChanged();
         await LoadAsync();
     }
 

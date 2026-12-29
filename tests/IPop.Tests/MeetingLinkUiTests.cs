@@ -129,6 +129,19 @@ public class MeetingLinkUiTests
     }
 
     [Fact]
+    public void A_first_load_that_fails_offers_Try_again_and_it_works()
+    {
+        var api = new Api();
+        api.Opens.Enqueue((HttpStatusCode.BadGateway, "{}"));
+        api.Opens.Enqueue((HttpStatusCode.OK, Link(MeetingLinkState.Ready)));
+        using var ctx = Ctx(api, storedPasscode: null);
+        var cut = ctx.Render<MeetingLink>(p => p.Add(c => c.MeetingId, MeetingId));
+        cut.WaitForAssertion(() => Assert.Equal("Try again", cut.Find(".ml-btn.primary").TextContent.Trim()));
+        cut.Find(".ml-btn.primary").Click();
+        cut.WaitForAssertion(() => Assert.Contains("Join meeting", cut.Markup));
+    }
+
+    [Fact]
     public void Too_early_counts_down_to_the_opening_minute_and_offers_Add_to_Calendar()
     {
         var api = new Api();

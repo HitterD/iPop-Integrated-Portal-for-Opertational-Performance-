@@ -35,6 +35,13 @@ public sealed class MeetingRings(IPopDbContext db, ILiveKitRoomAdmin liveKit, IP
 
         var ids = invited.Where(id => id != inviter).Distinct().ToList();
         var since = now - Again;
+        // One at a time per meeting until the rings are saved: two people inviting the same colleague together ring them once.
+        await using var turn = db.Database.IsNpgsql() && db.Database.CurrentTransaction is null ? await db.Database.BeginTransactionAsync(ct) : null;
+        if (turn is not null)
+        {
+            var lockKey = $"ipop-meeting-ring-{meetingId:N}";
+            await db.Database.ExecuteSqlInterpolatedAsync($"SELECT pg_advisory_xact_lock(hashtext({lockKey}))", ct);
+        }
         // Busy, quiet hours, meeting notifications off, on a call: the same answer the push gives.
         var skip = await PushDispatcher.NotRungAsync(db, ids, now, ct);
         skip.UnionWith(rooms.Values.SelectMany(x => x));
@@ -53,6 +60,7 @@ public sealed class MeetingRings(IPopDbContext db, ILiveKitRoomAdmin liveKit, IP
         db.MeetingRings.AddRange(ring);
         foreach (var r in ring) PushDispatcher.StageMeetingRing(db, r.Id);   // one save: a ring is never without its push
         await db.SaveChangesAsync(ct);
+        if (turn is not null) await turn.CommitAsync(ct);
         var from = await db.Users.AsNoTracking().Where(u => u.Id == inviter).Select(u => u.Name).FirstOrDefaultAsync(ct) ?? "";
         return ring.Select(r => new Rung(r.UserId, Dto(r, m.Title, key, from, here.Count, now))).ToList();
     }

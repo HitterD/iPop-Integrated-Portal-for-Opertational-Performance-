@@ -16,7 +16,8 @@ public partial class CallState
     /// Set by MeetingRoomState: in a room already, so nobody is rung out of it.
     public Func<bool>? InMeetingRoom { get; set; }
 
-    /// The ring went away: "joined" | "declined" (here or on another device), "missed" (time ran out, or a call came first).
+    /// The ring went away: "joined" | "declined" (here or on another device), "missed" (time ran out, or a call or another
+    /// meeting came first).
     public event Action<MeetingRingDto, string>? MeetingRingClosed;
 
     /// Someone I rang said no.
@@ -62,6 +63,8 @@ public partial class CallState
     internal async Task ShowMeetingRingAsync(MeetingRingDto ring)
     {
         if (ring.SecondsLeft <= 0 || HasLiveCall || InMeetingRoom?.Invoke() == true || MeetingRing?.RingId == ring.RingId) return;
+        // A newer ring takes the card. The older one was missed, unless it is the same meeting ringing again.
+        if (MeetingRing is { } older) await CloseMeetingRingAsync(older.MeetingId == ring.MeetingId ? "replaced" : "missed");
         MeetingRing = ring;
         _ringTimer?.Cancel();
         var timer = _ringTimer = new CancellationTokenSource();

@@ -34,6 +34,8 @@ public class ShellNotificationBanner
     public bool Stays { get; init; }
     /// The copy this banner offers to download (KeptEditNotice); null for every other banner.
     public Guid? KeptEdit { get; init; }
+    /// The running meeting this missed invitation offers to join; null for every other banner.
+    public Guid? JoinMeeting { get; init; }
     public CancellationTokenSource Cts { get; } = new();
 
     public ShellNotificationBanner(Guid id, ShellNotificationItem item)
@@ -234,12 +236,18 @@ public partial class NotificationState : IDisposable
     internal Func<string?, bool>? InviteShownAsRing { get; set; }
     private NotificationDeliveryState? _heldInvite;
 
-    internal void ReleaseHeldInvite(bool show)
+    /// The ring is over. <paramref name="missed"/> = the meeting nobody answered for: its banner shows now, with Join, and stays
+    /// until the person closes it (they were not looking for 30 seconds). Null = answered: no banner.
+    internal void ReleaseHeldInvite(Guid? missed)
     {
         if (_heldInvite is not { } held) return;
         _heldInvite = null;
-        if (show) OnNotificationReceived(held);
+        if (missed is not { } meeting) return;
+        _missedRing = meeting;
+        try { OnNotificationReceived(held); }
+        finally { _missedRing = null; }
     }
+    private Guid? _missedRing;
 
     internal void OnNotificationReceived(NotificationDeliveryState delivery)
     {
@@ -290,7 +298,7 @@ public partial class NotificationState : IDisposable
         // reserved for feedback on the user's own actions, so the two never duplicate.
         // Unsaved edits wait on screen until the person closes the card or has the copy.
         var keptEdit = KeptEditNotice.Is(delivery.EventType) ? KeptEditNotice.IdOf(delivery.TargetUrl) : null;
-        AddBanner(Masked(delivery.HideContent ? Hidden(item, delivery.EventType) : item), stays: keptEdit is not null, keptEdit);
+        AddBanner(Masked(delivery.HideContent ? Hidden(item, delivery.EventType) : item), stays: keptEdit is not null || _missedRing is not null, keptEdit, _missedRing);
         if (delivery.Sound == "none") return;   // a KPI mail: shown, not heard
         var (module, urgent) = SoundFor(delivery.EventType, item.Priority);
         if (delivery.Sound == "long") PlaySound("ipopSound.playFor", module, urgent, true);   // URGENT: heard longer

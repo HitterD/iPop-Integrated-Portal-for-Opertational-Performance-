@@ -3,6 +3,7 @@ using Bunit;
 using IPop.Application.MeetingRooms;
 using IPop.Application.Notifications;
 using IPop.Web.Components.Calls;
+using IPop.Web.Components.Notifications;
 using IPop.Web.Services;
 using Microsoft.AspNetCore.Components;
 using Microsoft.Extensions.DependencyInjection;
@@ -105,8 +106,42 @@ public class MeetingRingCardTests
         Assert.Empty(k.Notifs.ActiveBanners);
         if (!missed) cut.Find(".callx-decline").Click();
         cut.WaitForAssertion(() => Assert.Empty(cut.FindAll(".callx-incoming")), TimeSpan.FromSeconds(5));
-        if (missed) cut.WaitForAssertion(() => Assert.Single(k.Notifs.ActiveBanners), TimeSpan.FromSeconds(5));
+        if (missed) cut.WaitForAssertion(() => Assert.Equal((Meeting, true), (k.Notifs.ActiveBanners.Single().JoinMeeting, k.Notifs.ActiveBanners.Single().Stays)), TimeSpan.FromSeconds(5));
         else Assert.Empty(k.Notifs.ActiveBanners);
+    }
+
+    [Fact]
+    public async Task The_banner_of_a_missed_ring_joins_the_meeting_and_an_ordinary_invitation_has_no_Join()
+    {
+        using var k = Make();
+        var card = k.Ctx.Render<MeetingRingCard>();
+        k.Ctx.ComponentFactories.AddStub<ChatPopupStack>();
+        var banners = k.Ctx.Render<GlobalNotificationBanner>();
+        await banners.InvokeAsync(() => k.Notifs.OnNotificationReceived(Invited()));
+        Assert.Empty(banners.FindAll("[data-a=join]"));
+
+        await card.InvokeAsync(() => k.Calls.ShowMeetingRingAsync(Ring(0.3)));
+        await card.InvokeAsync(() => k.Notifs.OnNotificationReceived(Invited()));
+        banners.WaitForAssertion(() => Assert.Equal("Join", Assert.Single(banners.FindAll("[data-a=join]")).TextContent.Trim()), TimeSpan.FromSeconds(5));
+        await banners.InvokeAsync(() => banners.Find("[data-a=join]").Click());
+        banners.WaitForAssertion(() => Assert.EndsWith($"/calls?tab=scheduled&meeting={Meeting}&join=1", k.Ctx.Services.GetRequiredService<NavigationManager>().Uri));
+        banners.WaitForAssertion(() => Assert.Empty(banners.FindAll("[data-a=join]")));
+    }
+
+    [Fact]
+    public async Task A_ring_for_another_meeting_takes_the_card_and_the_first_one_counts_as_missed()
+    {
+        using var k = Make();
+        var closed = new List<(Guid, string)>();
+        k.Calls.MeetingRingClosed += (r, why) => closed.Add((r.MeetingId, why));
+        var cut = k.Ctx.Render<MeetingRingCard>();
+        await cut.InvokeAsync(() => k.Calls.ShowMeetingRingAsync(Ring()));
+        await cut.InvokeAsync(() => k.Notifs.OnNotificationReceived(Invited()));
+        await cut.InvokeAsync(() => k.Calls.ShowMeetingRingAsync(Ring() with { MeetingId = Guid.NewGuid(), Title = "Budget talk" }));
+        Assert.Contains("Budget talk", cut.Find(".callx-incoming").TextContent);
+        Assert.Equal([(Meeting, "missed")], closed);
+        cut.WaitForAssertion(() => Assert.Equal(Meeting, k.Notifs.ActiveBanners.Single().JoinMeeting));
+        Assert.Equal(2, k.Ctx.JSInterop.Invocations["ipopAudio.playRingtone"].Count);
     }
 
     private static NotificationDeliveryState Invited() => new(Guid.NewGuid(), Guid.NewGuid(), "sent", "in_app", 1, DateTime.UtcNow, null, null,

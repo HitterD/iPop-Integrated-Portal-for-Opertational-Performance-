@@ -20,6 +20,26 @@ public sealed class MeetingInvites(IPopDbContext db, ILiveKitRoomAdmin liveKit, 
 
     public async Task<Outcome> InviteAsync(Guid inviter, Guid meetingId, IReadOnlyCollection<Guid> people, CancellationToken ct)
     {
+        try { return await TryInviteAsync(inviter, meetingId, people, ct); }
+        catch (Exception e) when (IsRace(e))
+        {
+            // Someone invited the same people at the same moment and won: look again, once.
+            db.ChangeTracker.Clear();
+            return await TryInviteAsync(inviter, meetingId, people, ct);
+        }
+    }
+
+    /// The other invitation wrote the same person first (23505), or the two waited for each other (40P01, 40001). EF hands these
+    /// over wrapped, a deadlock even as an InvalidOperationException.
+    private static bool IsRace(Exception e)
+    {
+        for (var x = e; x is not null; x = x.InnerException)
+            if (x is Npgsql.PostgresException { SqlState: "23505" or "40P01" or "40001" }) return true;
+        return false;
+    }
+
+    private async Task<Outcome> TryInviteAsync(Guid inviter, Guid meetingId, IReadOnlyCollection<Guid> people, CancellationToken ct)
+    {
         var m = await db.Meetings.Include(x => x.Attendees).FirstOrDefaultAsync(x => x.Id == meetingId, ct);
         if (m is null || HallBooking.RoomKey(m.Location) is not { } key) return new("not_found", [], []);
         var organizer = m.OrganizerId == inviter;
@@ -69,15 +89,7 @@ public sealed class MeetingInvites(IPopDbContext db, ILiveKitRoomAdmin liveKit, 
             if (m.ReminderMinutes is > 0 and var minutes && Utc(m.StartAt).AddMinutes(-minutes) is var sendAt && sendAt > now)
                 foreach (var id in added)
                     db.MeetingReminders.Add(new MeetingReminder { Id = Guid.NewGuid(), MeetingId = m.Id, UserId = id, SendAt = sendAt });
-            try { await db.SaveChangesAsync(ct); }
-            catch (DbUpdateException) when (added.Count > 0)
-            {
-                // Two people invited the same person at the same moment (unique MeetingId + UserId): look again, once.
-                db.ChangeTracker.Clear();
-                if (await db.MeetingAttendees.AsNoTracking().AnyAsync(a => a.MeetingId == meetingId && added.Contains(a.UserId), ct))
-                    return await InviteAsync(inviter, meetingId, people, ct);
-                throw;
-            }
+            await db.SaveChangesAsync(ct);
         }
         return new(null, results, [.. added, .. again]);
     }

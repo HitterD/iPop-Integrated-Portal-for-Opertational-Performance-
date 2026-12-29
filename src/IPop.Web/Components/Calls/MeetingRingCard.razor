@@ -43,7 +43,7 @@
     }
 
     private void OnState() { if (shown != CallSvc.MeetingRing?.RingId) _ = InvokeAsync(StateHasChanged); }
-    private void OnClosed(MeetingRingDto ring, string reason) => _ = InvokeAsync(() => notifs?.ReleaseHeldInvite(show: reason == "missed"));
+    private void OnClosed(MeetingRingDto ring, string reason) => _ = InvokeAsync(() => notifs?.ReleaseHeldInvite(missed: reason == "missed" ? ring.MeetingId : null));
     private void OnAnswered(MeetingRingAnsweredDto a) => _ = InvokeAsync(() => Toasts.Show($"{a.Name} can't join right now.", ToastKind.Info));
 
     private async Task JoinAsync()
