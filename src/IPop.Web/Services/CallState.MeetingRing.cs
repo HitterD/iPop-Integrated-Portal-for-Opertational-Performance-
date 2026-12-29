@@ -40,7 +40,7 @@ public partial class CallState
             _ringWatched = true;
             // A real call wins: the ring becomes the notification it already is. Signed out: nothing rings on.
             StateChanged += () => { if (MeetingRing is not null && (HasLiveCall || !_auth.IsAuthenticated)) _ = CloseMeetingRingAsync("missed", silence: !HasLiveCall); };
-            _auth.On<Guid>(RealtimeEvents.MeetingChanged, id => { if (MeetingRing?.MeetingId == id) _ = RecheckMeetingRingAsync(id); });
+            _auth.On<Guid>(RealtimeEvents.MeetingChanged, OnMeetingChanged);
         }
         _ = LoadMeetingRingsAsync();
     }
@@ -56,6 +56,12 @@ public partial class CallState
     {
         try { if (await _auth.GetAsync<List<MeetingRingDto>>("/api/meeting-rooms/rings") is { Count: > 0 } live) await ShowMeetingRingAsync(live[0]); }
         catch (Exception e) when (e is HttpRequestException or TaskCanceledException or System.Text.Json.JsonException) { }
+    }
+
+    /// Empty = several meetings at once (a whole series): the one that rings may be among them.
+    internal void OnMeetingChanged(Guid id)
+    {
+        if (MeetingRing is { } ring && (id == Guid.Empty || ring.MeetingId == id)) _ = RecheckMeetingRingAsync(ring.MeetingId);
     }
 
     /// Cancelled, or I was taken off it: the server no longer lists the ring.

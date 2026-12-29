@@ -99,7 +99,7 @@ public static partial class CalendarEndpoints
                 if (sr != SaveResult.Ok) return ErrorFor(sr, seriesIssue);
                 await MeetingNeeds.RemovedFromEventAsync(db, MeetingEndpoints.NeedsOf(http), id, touched, MeetingEndpoints.NotifyLog(http));
                 await MeetingNeeds.MovedEventAsync(db, realtime, id, MeetingEndpoints.NotifyLog(http));
-                await MeetingEndpoints.NotifyCalendarChangedAsync(db, realtime, touched.Append(sOwner).Append(userId.Value), ct);
+                await MeetingEndpoints.NotifySeriesChangedAsync(db, realtime, touched.Append(sOwner).Append(userId.Value), ct);
                 await IPop.Infrastructure.MeetingRooms.MeetingRemovals.RefreshInboxesAsync(db, realtime, touched, ct);
                 var seriesLog = MeetingEndpoints.NotifyLog(http);
                 var notified = new HashSet<Guid>();
@@ -152,7 +152,7 @@ public static partial class CalendarEndpoints
                 var (sr, sTitle, sPeople, count) = await DeleteSeriesAsync(db, id, sOwner, scope, ct, sActed);
                 if (sr != SaveResult.Ok) return Error(sr);
                 await MeetingNeeds.CancelledAsync(db, MeetingEndpoints.NeedsOf(http), events, MeetingEndpoints.NotifyLog(http));
-                await MeetingEndpoints.NotifyCalendarChangedAsync(db, realtime, sPeople.Append(sOwner).Append(userId.Value), ct);
+                await MeetingEndpoints.NotifySeriesChangedAsync(db, realtime, sPeople.Append(sOwner).Append(userId.Value), ct);
                 await MeetingEndpoints.PublishBestEffortAsync(notifs, MeetingEndpoints.NotifyLog(http), "meeting.cancelled",
                     $"Meetings cancelled: {sTitle}", $"{count} upcoming \"{sTitle}\" meetings have been cancelled.",
                     sPeople.Where(a => a != userId.Value).ToList(), "high", "/calendar", sOwner);

@@ -227,6 +227,17 @@ test('headset plugged in and made the default by Windows: one move, Undo really 
   assert.deepEqual(plain(two.h.told), [['OnDeviceSwitched', 'Switched to Mic A', false]]);
 });
 
+test('Undo before Windows makes the headset the default: the call stays on the laptop', async () => {
+  const hs = [dev('audioinput', 'hs-in', 'Headset (Jabra Evolve2)', 'g9'), dev('audiooutput', 'hs-out', 'Headphones (Jabra Evolve2)', 'g9')];
+  const { h, p } = await live(withDefault(spk, 'mic-a', 'spk-a'));
+  await h.plug(withDefault([...spk, ...hs], 'mic-a', 'spk-a'));
+  assert.equal(await h.api.undo(), true);
+  p.calls.length = 0; h.told.length = 0;
+  await h.plug(withDefault([...spk, ...hs], 'hs-in', 'hs-out'));   // a moment later
+  assert.deepEqual(plain(p.calls), [['output', 'spk-a'], ['input', 'mic-a']]);
+  assert.deepEqual(h.told, []);
+});
+
 test('headset pulled out while a monitor becomes the default: back to the laptop, not the monitor', async () => {
   const laptop = [dev('audioinput', 'mic-a', 'Microphone Array (Realtek(R) Audio)', 'g1'), dev('audiooutput', 'spk-a', 'Speakers (Realtek(R) Audio)', 'g1')];
   const hs = dev('audiooutput', 'hs-out', 'Headphones (Jabra Evolve2)', 'g9');

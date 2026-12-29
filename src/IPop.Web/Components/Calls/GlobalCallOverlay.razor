@@ -626,9 +626,13 @@ else if (!string.IsNullOrEmpty(CallSvc.LastEndReason))
     private void OnDeviceSwitched(string message, bool canUndo) => _ = InvokeAsync(() =>
     {
         var icon = AudioPanel.ToastIcon(message);
+        // Plugged in and pulled out again: only where the sound is now matters.
+        if (deviceToast is { } old) Toasts.DismissImmediate(old);
         if (canUndo) Toasts.ShowUndo(message, UndoDeviceSwitch, "Undo", 8000, icon);
         else Toasts.ShowDetailed(null, message, ToastKind.Info, icon);
+        deviceToast = Toasts.Active.LastOrDefault(t => t.Message == message)?.Id;
     });
+    private Guid? deviceToast;
 
     private async Task UndoDeviceSwitch()
     {

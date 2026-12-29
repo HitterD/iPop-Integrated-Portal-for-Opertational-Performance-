@@ -129,6 +129,25 @@ public class MeetingLinkUiTests
     }
 
     [Fact]
+    public void Staying_in_the_other_meeting_keeps_the_preview_running()
+    {
+        var api = new Api();
+        api.Opens.Enqueue((HttpStatusCode.OK, Link(MeetingLinkState.Ready)));
+        using var ctx = Ctx(api, storedPasscode: null);
+        var rooms = ctx.Services.GetRequiredService<MeetingRoomState>();
+        rooms.ConfirmLeave = _ => Task.FromResult(false);
+        rooms.SetForTest(new("toraja", "Toraja", "hall-toraja", "ws://localhost:1", "t", true, "me"));
+        var cut = ctx.Render<MeetingLink>(p => p.Add(c => c.MeetingId, MeetingId));
+        cut.WaitForAssertion(() => cut.Find(".ml-btn.primary.big"));
+        cut.Find(".ml-btn.primary.big").Click();
+        cut.WaitForAssertion(() => Assert.False(cut.Find(".ml-btn.primary.big").HasAttribute("disabled")));
+        Assert.Empty(ctx.JSInterop.Invocations["ipopMeetingPrep.stop"]);
+        Assert.Empty(ctx.JSInterop.Invocations["ipopAudio.stopMicTest"]);
+        Assert.Empty(cut.FindAll(".ml-err"));
+        Assert.DoesNotContain(api.Calls, c => c.Path.EndsWith("/join"));
+    }
+
+    [Fact]
     public void A_first_load_that_fails_offers_Try_again_and_it_works()
     {
         var api = new Api();

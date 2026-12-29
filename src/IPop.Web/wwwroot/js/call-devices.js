@@ -26,6 +26,7 @@
     let known = null;        // the devices seen last, see scan()
     const arrived = new Map();   // device id → when it was plugged in: Windows often makes a new device the default a moment later
     const JUST_NOW = 6000;
+    const refused = new Map();   // device id → until when: Undo took the call off it, so Windows making it the default a moment later is ignored
     let previewing = false;  // the prep screen shows the pickers: no call yet, but the choice belongs to the meeting about to start
     let lastSwitch = null;   // the selection an automatic switch replaced, for Undo
     let timer = 0;
@@ -166,6 +167,7 @@
         sel.input = null;
         sel.output = null;
         lastSwitch = null;
+        refused.clear();
         touched.input = touched.output = touched.route = false;
     }
 
@@ -252,6 +254,7 @@
         if (!def || !was || def === was || touched[side]) return null;
         if (def === cur) return null;                       // the default came to where the call already is
         if (cur === null && !now[side].has(was)) return { id: home(), again: true };
+        if (Date.now() < (refused.get(def) || 0)) return cur === null ? { id: was, quiet: true } : null;
         const intruder = Date.now() - (arrived.get(def) || 0) < JUST_NOW && !isHeadset(now[side].get(def), now.all);
         if (intruder) return cur === null ? { id: was, quiet: true } : null;   // a monitor made itself the default: stay
         return { id: null, again: true };                   // the person changed the default: follow it
@@ -323,6 +326,7 @@
         lastSwitch = null;
         if (!prev) return false;
         let ok = true;
+        for (const id of [sel.input, sel.output]) if (id) refused.set(id, Date.now() + JUST_NOW);
         if (prev.input !== undefined && prev.input !== sel.input) ok = (await applyInput(prev.input)) && ok;
         if (prev.output !== undefined && prev.output !== sel.output) ok = (await applyOutput(prev.output)) && ok;
         if (prev.route && route()) { ok = route().set(prev.route) && ok; routeSet = true; }

@@ -213,8 +213,11 @@
     };
   }
 
+  let quietMic = null;   // the microphone whose alert was closed: Mute and Unmute do not bring it back
+  const micId = t => t?.getSettings?.().deviceId || t?.id || null;
   let silent = null;   // { timer, ctx, source, analyser, track, rule, shown }
   function stopSilence() {
+    quietMic = null;
     if (!silent) return;
     clearInterval(silent.timer);
     try { silent.ctx?.close(); } catch { /* already closed */ }
@@ -240,6 +243,7 @@
           s.source = s.ctx.createMediaStreamSource(new MediaStream([track]));
           s.source.connect(s.analyser);
           s.track = track; s.rule = createSilence();
+          if (quietMic && quietMic === micId(track)) s.rule.dismiss(); else quietMic = null;
         }
         if (s.ctx.state !== 'running') { s.ctx.resume().catch(() => {}); s.rule.hold(Date.now()); return; }
         s.analyser.getFloatTimeDomainData(buf);
@@ -327,7 +331,7 @@
     watchMuted: (on, opts) => { last = { on: !!on && get().hint, opts }; return held() ? (watcher.pause(), Promise.resolve(false)) : watcher.watch(last.on, opts); },
     setHold: v => { appHold = !!v; reapply(); },
     dismiss: () => watcher.dismiss(), watching: () => watcher.active,
-    applyToRoom, deviceIdOf, watchSilence, stopSilence, dismissSilence: () => silent?.rule?.dismiss(), micProblem, micPermission,
+    applyToRoom, deviceIdOf, watchSilence, stopSilence, dismissSilence: () => { quietMic = micId(silent?.track); silent?.rule?.dismiss(); }, micProblem, micPermission,
   };
   api.pauseWatch = () => watcher.pause();
   if (typeof module !== 'undefined') { module.exports = { DEFAULTS, DETECT, BITRATE, normalize, metered, resolveQuality, captureOptions, publishOptions, levelDb, createDetector, createWatcher, createSilence, micProblem, applyToRoom, deviceIdOf }; return; }

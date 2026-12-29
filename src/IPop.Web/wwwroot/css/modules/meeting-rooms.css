@@ -244,6 +244,7 @@ body:has(.mr-meet:not(.mr-hidden)) .toast-host { z-index: 1190; }
 }
 /* The panel sits over the stage's right edge: shrink the stage so the shared screen and strip stay visible. */
 .mr-meet:has(> .mr-chat) #mr-stage.mr-stage { right: 378px; }
+.mr-meet:has(> .mr-people) #mr-stage.mr-stage { right: 338px; }
 .mr-chat h4 { display: flex; align-items: center; gap: 8px; margin: 0; padding: 14px 16px 10px; font-size: 15px; font-weight: 700; border-bottom: .5px solid rgba(255,255,255,.08); }
 .mr-chat-t { flex: 1; }
 .mr-chat-back { display: none; }
@@ -283,7 +284,7 @@ body:has(.mr-meet:not(.mr-hidden)) .toast-host { z-index: 1190; }
 @media (max-width: 767px), (max-height: 500px) and (max-width: 932px) and (pointer: coarse) {
   /* Phone (mockup "Phone"): main speaker, own camera as picture-in-picture, compact dock, chat full screen. */
   .mr-share-btn, .mr-recwrap, .mr-people-btn, .mr-div { display: none !important; }
-  .mr-meet:has(> .mr-chat) #mr-stage.mr-stage { right: 10px; }
+  .mr-meet:has(> :is(.mr-chat, .mr-people)) #mr-stage.mr-stage { right: 10px; }
   #mr-stage.grid .mr-strip:has(> .mr-tile:nth-child(2)) .mr-tile.local {
     position: absolute; right: 12px; bottom: 12px; width: 92px; height: 124px; aspect-ratio: auto; z-index: 4; border-radius: 16px;
     box-shadow: 0 10px 24px rgba(0,0,0,.5); border: 1.5px solid rgba(255,255,255,.25);

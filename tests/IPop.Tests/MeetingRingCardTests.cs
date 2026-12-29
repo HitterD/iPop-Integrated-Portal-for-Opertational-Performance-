@@ -215,6 +215,22 @@ public class MeetingRingCardTests
         cut.WaitForAssertion(() => Assert.Empty(k.Notifs.ActiveBanners));
     }
 
+    [Fact]
+    public async Task A_changed_series_names_no_meeting_so_the_ring_and_the_missed_banner_both_ask_again()
+    {
+        using var k = Make();
+        var cut = await MissedAsync(k, DateTime.UtcNow.AddHours(1));
+        k.Api.Open = _ => (HttpStatusCode.OK, Link(MeetingLinkState.Cancelled, DateTime.UtcNow.AddHours(1)));
+        await cut.InvokeAsync(() => k.Notifs.RecheckMissedRings(Guid.Empty));
+        cut.WaitForAssertion(() => Assert.Empty(k.Notifs.ActiveBanners));
+
+        await cut.InvokeAsync(() => k.Calls.ShowMeetingRingAsync(Ring()));
+        await cut.InvokeAsync(() => k.Calls.OnMeetingChanged(Guid.NewGuid()));
+        Assert.DoesNotContain(k.Api.Sent, s => s.StartsWith("/api/meeting-rooms/rings"));
+        await cut.InvokeAsync(() => k.Calls.OnMeetingChanged(Guid.Empty));
+        cut.WaitForAssertion(() => Assert.Contains(k.Api.Sent, s => s.StartsWith("/api/meeting-rooms/rings")));
+    }
+
     [Theory]
     [InlineData("detail")]
     [InlineData("other device")]
