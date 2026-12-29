@@ -29,8 +29,21 @@
 .mr-reconn { animation: mx-late .2s 1.5s both; }
 @keyframes mx-late { from { opacity: 0; visibility: hidden; } to { opacity: 1; visibility: visible; } }
 
-/* ---------- The ring card is on screen: toasts (Rejoin) and banners wait under it, never on its buttons ---------- */
-@media (min-width: 768px) and (min-height: 501px), (min-width: 933px), (min-width: 768px) and (pointer: fine), (min-width: 768px) and (pointer: none) { body:has(.callx-incoming.callx-meeting) .float-stack { margin-top: 100px; } }
+/* ---------- A ring card is on screen (call, group call or meeting): toasts and banners wait under it, never on its buttons.
+   The cards differ in height (replies open, no-https warning), so the stack hangs off the card's real bottom edge; a browser
+   without anchor positioning gets a fixed distance. ---------- */
+@media (min-width: 768px) and (min-height: 501px), (min-width: 933px), (min-width: 768px) and (pointer: fine), (min-width: 768px) and (pointer: none) {
+  .callx-incoming { anchor-name: --callx-ring; }
+  body:has(.callx-incoming) .float-stack.float-stack { margin-top: 100px; }
+  body:has(.callx-incoming.vx-ring) .float-stack.float-stack { margin-top: 200px; }
+  @supports (top: anchor(--callx-ring bottom)) {
+    body:has(.callx-incoming) .float-stack.float-stack.float-stack { margin-top: 0; top: calc(anchor(--callx-ring bottom, 72px) + 10px); }
+  }
+}
+/* On a phone the ring is the whole screen: banners and chat popups come back when it is over. Toasts stay, they answer a tap. */
+@media (max-width: 767px), (max-height: 500px) and (max-width: 932px) and (pointer: coarse) {
+  body:has(.callx-incoming) .float-stack > :is(.apple-banner-host, .ncp-corner-stack) { visibility: hidden; }
+}
 
 /* ---------- "You're muted" ---------- */
 .mx-muted-live { position: absolute; inset: 0; z-index: 9; pointer-events: none; }
