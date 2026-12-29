@@ -75,6 +75,28 @@ public class NewsEditSwitchTests
     }
 
     [Fact]
+    public async Task A_late_conflict_of_the_first_post_does_not_warn_on_the_second()
+    {
+        var api = new Api();
+        api.A.SaveGate = new();
+        api.A.Conflict = true;
+        using var ctx = Context(api);
+        var cut = Open(ctx, api.A.Url);
+        Loaded(cut, "Post A");
+        await cut.Find(".nc-title").InputAsync(new ChangeEventArgs { Value = "Post A changed" });
+        await Until(() => api.A.Saves.Count == 1);
+        Go(ctx, cut, api.B.Url);
+        Answer(ctx, cut, leave: true);
+        Loaded(cut, "Post B");
+
+        api.A.SaveGate.SetResult();
+        await Task.Delay(500);
+
+        Assert.Empty(ctx.Services.GetRequiredService<ToastService>().Active);
+        Loaded(cut, "Post B");
+    }
+
+    [Fact]
     public async Task A_change_that_still_waits_for_its_autosave_is_dropped_after_leave_and_never_sent_to_the_second()
     {
         var api = new Api();
@@ -202,7 +224,8 @@ public class NewsEditSwitchTests
     {
         var api = new Api();
         using var ctx = Context(api);
-        var cut = Open(ctx, $"/news/new?draft={api.A.DraftId}");
+        // The app's router awaits its guard, so the composer is still there when the address has already changed.
+        var cut = Open(ctx, $"/news/new?draft={api.A.DraftId}", guardMs: 400);
         Loaded(cut, "Post A");
 
         Go(ctx, cut, "/no-such-page");
@@ -226,10 +249,11 @@ public class NewsEditSwitchTests
         Assert.True(done());
     }
 
-    private static IRenderedComponent<Router> Open(BunitContext ctx, string url)
+    private static IRenderedComponent<Router> Open(BunitContext ctx, string url, int guardMs = 0)
     {
         ctx.Services.GetRequiredService<NavigationManager>().NavigateTo(url);
         return ctx.Render<Router>(p => p.Add(x => x.AppAssembly, typeof(NewsCompose).Assembly)
+            .Add(x => x.OnNavigateAsync, _ => guardMs == 0 ? Task.CompletedTask : Task.Delay(guardMs))
             .Add(x => x.Found, route => b => { b.OpenComponent<RouteView>(0); b.AddAttribute(1, "RouteData", route); b.CloseComponent(); })
             .Add(x => x.NotFound, b => b.AddContent(0, "Nothing here")));
     }
@@ -275,6 +299,7 @@ public class NewsEditSwitchTests
         public TaskCompletionSource? LoadGate { get; set; }
         public TaskCompletionSource? SaveGate { get; set; }
         public bool Broken { get; set; }
+        public bool Conflict { get; set; }
         public int Loads;
         public volatile bool Answered;
         public List<NewsDraftSnapshotDto> Saves { get; } = [];
@@ -319,6 +344,7 @@ public class NewsEditSwitchTests
                 post.BaseVersions.Add(body.BaseVersion);
                 post.Saves.Add(body.Snapshot);
                 if (post.SaveGate is not null) await post.SaveGate.Task;
+                if (post.Conflict) return new(HttpStatusCode.Conflict) { Content = JsonContent.Create(new NewsDraftResultDto(false, null, "version_conflict")) };
                 post.Version++;
                 return Json(post.Draft());
             }
