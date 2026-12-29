@@ -1,10 +1,13 @@
+using System.Data.Common;
 using System.Text.Json;
 using IPop.Core.Entities;
 using IPop.Application.Calls;
 using IPop.Infrastructure.Notifications;
 using IPop.Infrastructure.Notifications.Push;
+using IPop.Infrastructure.Persistence;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.Logging.Abstractions;
 using Xunit;
 using S = IPop.Infrastructure.Notifications.Push.PushDispatcher.Status;
@@ -158,24 +161,49 @@ public class PushOutboxTests
         Assert.True(gate.TryEnter("fcm", Now));
     }
 
+    private static TaskCompletionSource Signal() => new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+    /// Says when that many push results are in the database.
+    private sealed class Saves(int results) : DbCommandInterceptor
+    {
+        private readonly TaskCompletionSource done = Signal();
+        private int n;
+        public Task Done => done.Task;
+        public override ValueTask<int> NonQueryExecutedAsync(DbCommand command, CommandExecutedEventData e, int rows, CancellationToken ct = default)
+        {
+            if (command.CommandText.Contains("\"AcceptedAt\" =") && Interlocked.Increment(ref n) == results) done.SetResult();
+            return new(rows);
+        }
+    }
+
     // ── Restart, two APIs ─────────────────────────────────────────────────────
 
-    [Fact]
-    public async Task ApiStopsWhileSending_WhatWasAcceptedIsSaved_TheRestGoesOutAfterTheRestart_NothingTwice()
+    /// The stop comes exactly when the given push has started, with four under way. A timer cannot say when that is: on a busy
+    /// machine it fires late, and the next pushes have rightly started by then.
+    [Theory]
+    [InlineData(4)]
+    [InlineData(6)]
+    public async Task ApiStopsWhileSending_WhatWasAcceptedIsSaved_TheRestGoesOutAfterTheRestart_NothingTwice(int started)
     {
         using var t = new TestDb();
         for (var i = 0; i < 10; i++) { var u = t.AddUser($"U{i}"); Device(t, u.Id); Test(t, u.Id); }
         using var stop = new CancellationTokenSource();
-        var service = new Service();
-        service.Answer = async (_, _) => { stop.CancelAfter(20); await Task.Delay(120); return PushSendOutcome.Accepted; };
+        var (service, n, stopped) = (new Service(), 0, Signal());
+        service.Answer = async (_, _) =>
+        {
+            var mine = Interlocked.Increment(ref n);
+            if (mine == started) { stop.Cancel(); stopped.SetResult(); }
+            if (mine > started - 4) await stopped.Task;
+            return PushSendOutcome.Accepted;
+        };
 
         var api = Api(t, service, options: new() { Parallel = 4 });
         await api.ExpandDueJobsAsync(Now, default);
         await api.SendDueAsync(Now, stop.Token);
 
-        Assert.Equal(4, service.Sent.Count);
-        Assert.Equal(4, Rows(t).Count(d => d.Status == S.Accepted));
-        Assert.Equal(6, Rows(t).Count(d => d is { Status: S.Queued, Attempts: 0 }));
+        Assert.Equal(started, service.Sent.Count);   // nothing new after the stop
+        Assert.Equal(started, Rows(t).Count(d => d.Status == S.Accepted));
+        Assert.Equal(10 - started, Rows(t).Count(d => d is { Status: S.Queued, Attempts: 0 }));
 
         service.Answer = (_, _) => Task.FromResult(PushSendOutcome.Accepted);
         await Api(t, service).ProcessAsync(Now, default);   // at once, not after the claim has run out
@@ -190,16 +218,18 @@ public class PushOutboxTests
         for (var i = 0; i < 5; i++) { var u = t.AddUser($"U{i}"); Device(t, u.Id); Test(t, u.Id); }
         var (service, other, n) = (new Service(), new Service(), 0);
         List<string> seen = [];
+        var saves = new Saves(4);
         service.Answer = async (_, _) =>
         {
             if (Interlocked.Increment(ref n) != 5) return PushSendOutcome.Accepted;
-            await Task.Delay(400);   // the first API is only waiting now, so the one test connection is free
+            await saves.Done.WaitAsync(TimeSpan.FromSeconds(30));   // the first API is only waiting now, so the one test connection is free
             seen = Rows(t).ConvertAll(d => d.Status);
             await Api(t, other).ProcessAsync(Now, default);
             return PushSendOutcome.Accepted;
         };
 
-        await Api(t, service).ProcessAsync(Now, default);
+        await new PushDispatcher(new IPopDbContext(new DbContextOptionsBuilder<IPopDbContext>(t.Options).AddInterceptors(saves).Options), service, Dp,
+            NullLogger<PushDispatcher>.Instance).ProcessAsync(Now, default);
 
         Assert.Equal((4, 1), (seen.Count(s => s == S.Accepted), seen.Count(s => s == S.Sending)));
         Assert.Empty(other.Sent);
@@ -213,11 +243,12 @@ public class PushOutboxTests
     {
         using var t = new TestDb();
         for (var i = 0; i < 8; i++) { var u = t.AddUser($"U{i}"); Device(t, u.Id); Test(t, u.Id); Test(t, u.Id); }
-        var (service, busy, most, twice) = (new Service(), new Dictionary<Guid, int>(), 0, false);
+        var (service, busy, most, twice, together) = (new Service(), new Dictionary<Guid, int>(), 0, false, Signal());
         service.Answer = async (s, _) =>
         {
-            lock (busy) { busy[s.Id] = busy.GetValueOrDefault(s.Id) + 1; twice |= busy[s.Id] > 1; most = Math.Max(most, busy.Values.Sum()); }
-            await Task.Delay(30);
+            lock (busy) { busy[s.Id] = busy.GetValueOrDefault(s.Id) + 1; twice |= busy[s.Id] > 1; most = Math.Max(most, busy.Values.Sum()); if (most == 3) together.TrySetResult(); }
+            await together.Task.WaitAsync(TimeSpan.FromSeconds(30));   // the first ones answer only when three are under way
+            await Task.Yield();
             lock (busy) busy[s.Id]--;
             return PushSendOutcome.Accepted;
         };
