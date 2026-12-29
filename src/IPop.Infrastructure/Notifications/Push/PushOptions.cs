@@ -11,6 +11,11 @@ public sealed class PushOptions
     public string? VapidPrivateKey { get; set; }
     /// Contact the push services can reach if the sender misbehaves (mailto: or https:).
     public string Subject { get; set; } = "mailto:it@santos.co.id";
+    /// Pushes under way at the same time in each of the four send loops (PushLane).
+    public int Parallel { get; set; } = 8;
+    /// A normal chat or notification push still waiting after this many minutes (push service or internet down) is put together with
+    /// the others for the same device. 0 = every one is sent on its own.
+    public int SummarizeAfterMinutes { get; set; } = 10;
 
     public bool IsConfigured => !string.IsNullOrWhiteSpace(VapidPublicKey) && !string.IsNullOrWhiteSpace(VapidPrivateKey);
 
