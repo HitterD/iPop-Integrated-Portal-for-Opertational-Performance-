@@ -154,6 +154,8 @@ public sealed class ToastRecord
     /// The notifications it stands for (several for "5 unread · …"); none for a live chat toast, which has <see cref="Room"/>.
     public List<Guid> Ids { get; set; } = [];
     public string? Room { get; set; }
+    /// The link of the meeting invitation this toast shows: taken down when that meeting is answered, also after a restart.
+    public string? InviteUrl { get; set; }
     public DateTime At { get; set; }
     /// The chat's inbox row was seen unread: only then does its absence mean it was read.
     public bool Seen { get; set; }

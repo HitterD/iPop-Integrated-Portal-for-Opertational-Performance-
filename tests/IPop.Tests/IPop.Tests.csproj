@@ -44,6 +44,7 @@
     <Compile Include="..\..\src\IPop.Notifier\Core\PendingDigest.cs" Link="Notifier\PendingDigest.cs" />
     <Compile Include="..\..\src\IPop.Notifier\Core\TokenUser.cs" Link="Notifier\TokenUser.cs" />
     <Compile Include="..\..\src\IPop.Notifier\Core\QuotedReply.cs" Link="Notifier\QuotedReply.cs" />
+    <Compile Include="..\..\src\IPop.Notifier\Core\MeetingRing.cs" Link="Notifier\MeetingRing.cs" />
     <Compile Include="..\..\src\IPop.Notifier\Remote\RemotePermissions.cs" Link="Notifier\RemotePermissions.cs" />
     <Compile Include="..\..\src\IPop.Notifier\Remote\IncomingFiles.cs" Link="Notifier\IncomingFiles.cs" />
     <Compile Include="..\..\src\IPop.Notifier\Remote\RemoteRejoin.cs" Link="Notifier\RemoteRejoin.cs" />

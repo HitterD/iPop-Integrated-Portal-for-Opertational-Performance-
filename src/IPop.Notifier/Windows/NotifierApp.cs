@@ -83,6 +83,7 @@ public sealed partial class NotifierApp : ApplicationContext
             _ = leaders.LoadAsync(session.Token);
         });
 
+        InitRings();
         Toasts.Init();
         Toasts.Open += path => Post(() => OpenIPop(path));
         Toasts.ChatReply += (room, text, quote) => _ = SendChatAsync(room, text, quote);
@@ -166,7 +167,9 @@ public sealed partial class NotifierApp : ApplicationContext
         if (ct.IsCancellationRequested || generation != api.Generation || !api.IsSignedIn) return;
         _ = device.RunAsync(ct);
         feed = new Feed(api, state);
-        feed.Received += n => Post(() => { if (generation != api.Generation || ct.IsCancellationRequested) return; popups.Show(n); RefreshUnreadSoon(); });
+        feed.Received += n => Post(() => { if (generation != api.Generation || ct.IsCancellationRequested) return; popups.Show(n); RefreshUnreadSoon();
+            // A cancelled or changed meeting marks its invitation read without saying so: look at what is on screen.
+            if (n.EventType is "meeting.cancelled" or "meeting.updated") SyncSoon(); });
         feed.Backlog += items => Post(() => { if (generation != api.Generation || ct.IsCancellationRequested) return; popups.ShowBacklog(items); RefreshUnreadSoon(); });
         feed.TicketChatRead += refs => Post(() => { foreach (var r in refs) Toasts.RemoveTicket(r); RefreshUnreadSoon(); SyncSoon(); });
         feed.ChatRead += room => Post(() => { if (generation != api.Generation || ct.IsCancellationRequested) return; popups.ChatRead(room); Toasts.RemoveChat(room); state.Toasts.RemoveAll(t => t.Room == room); RefreshUnreadSoon(); SyncSoon(); });
@@ -187,7 +190,9 @@ public sealed partial class NotifierApp : ApplicationContext
             if (c) lastConnectedAt = DateTime.Now;
             connected = c; UpdateTray(); if (inbox is { IsDisposed: false }) inbox.Connection(c);
             if (c) SyncSoon(); // what happened while the connection was down
+            if (c && ringFeed is { } r) _ = r.RefreshAsync(); // a server updated meanwhile may ring now
         });
+        StartRings(generation);
         try { await feed.StartAsync(ct); } catch (OperationCanceledException) { }
         SyncSoon(); // toasts from before a restart
         await RefreshUnreadAsync();
@@ -309,6 +314,7 @@ public sealed partial class NotifierApp : ApplicationContext
                     if (remoteId is { } id) await api.EndRemoteForTransitionAsync(id);
                 }
                 remoteHost = null;
+                StopRings();
                 foreach (var pair in viewers.ToList())
                 {
                     await api.EndRemoteForTransitionAsync(pair.Key);
@@ -353,6 +359,7 @@ public sealed partial class NotifierApp : ApplicationContext
     {
         session.Cancel();
         _ = feed?.StopAsync();
+        StopRings();
         popups.CloseAll();
         inbox?.Hide();
         viewer?.Close(); viewer = null;
@@ -616,7 +623,7 @@ public sealed partial class NotifierApp : ApplicationContext
     }
 
     private bool RemoteBusy() => remoteActive || viewers.Count > 0;
-    private bool Busy() => RemoteBusy() || inCall != false;
+    private bool Busy() => RemoteBusy() || ringWindow is not null || inCall != false;
     private bool? inCall;
 
     private async Task<bool?> InCallAsync()

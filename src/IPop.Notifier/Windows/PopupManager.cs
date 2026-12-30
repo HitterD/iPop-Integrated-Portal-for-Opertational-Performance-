@@ -68,6 +68,7 @@ public sealed partial class PopupManager(IPopClient api, SettingsService setting
         // Quiet ones are not marked as shown: a conversation's row comes back under the same id with a newer message.
         var fresh = items.Where(n => !n.NoCatchUp && !WasShown(n) && !backlog.Any(b => b.Id == n.Id && b.At >= n.At))
             .Select(n => Classify(n).Shielded(state.HideContent != false)).ToList(); // unknown = show no content
+        foreach (var n in fresh.Where(n => Absorb?.Invoke(n) == true).ToList()) { MarkShown(n); fresh.Remove(n); }
         foreach (var n in fresh.Where(n => n.Tier == NotifierSettings.Info)) MarkShown(n);
         foreach (var group in fresh.Where(n => n.Tier == NotifierSettings.Msg).GroupBy(n => IsConversation(n) ? "c" + (n.TargetUrl ?? n.Id.ToString()) : "m" + n.Module))
         {
@@ -78,6 +79,7 @@ public sealed partial class PopupManager(IPopClient api, SettingsService setting
             if (s.Popups != "on" || Held(newest, s)) { foreach (var n in group) Hold(n); continue; }
             var title = count > 1 ? $"{count} unread · " + newest.Title : newest.Title;
             Remember(Toasts.ShowNotice(newest with { Title = title }, api.Server), group);
+            if (count == 1) RememberInvite(newest);
         }
         // Emergencies first, so nothing that waits can stand in front of them.
         foreach (var n in fresh.Where(n => n.NeedsAction).OrderByDescending(n => PopupPolicy.Emergency(n.EventType)))
@@ -112,7 +114,8 @@ public sealed partial class PopupManager(IPopClient api, SettingsService setting
         ChatAlerts.OpenPopupOf(open.Where(w => !w.IsDisposed), w => (w.Notice.Module, w.Notice.TargetUrl), n.EventType, n.TargetUrl);
 
     private void Remember((string Tag, string Group) toast, IEnumerable<Notice> items) => ToastRecord.Remember(state.Toasts,
-        new ToastRecord { Tag = toast.Tag, Group = toast.Group, Ids = [.. items.Select(n => n.Id)], At = items.Min(n => n.At) });
+        new ToastRecord { Tag = toast.Tag, Group = toast.Group, Ids = [.. items.Select(n => n.Id)], At = items.Min(n => n.At),
+            InviteUrl = items.ToList() is [{ EventType: "meeting.invited" } one] ? one.TargetUrl : null });
 
     /// Chat and iDesk ticket chat: one toast per conversation even when many messages piled up.
     private static bool IsConversation(Notice n) => n.Module == "chat" || (n.Module == "tickets" && n.EventType == "ticket.message_created");
@@ -214,6 +217,7 @@ public sealed partial class PopupManager(IPopClient api, SettingsService setting
             return;
         }
         state.Shown.Add(n.Id);
+        if (Absorb?.Invoke(n) == true) { state.Save(); CountChanged?.Invoke(); return; }
 
         var s = settings.Effective(DateTime.UtcNow);
         n = n.Classified(s, leaders).Shielded(state.HideContent == true);
@@ -230,7 +234,7 @@ public sealed partial class PopupManager(IPopClient api, SettingsService setting
             if (!s.HideMessageToasts)
             {
                 if (popupsOff || held) Hold(n);
-                else { Remember(Toasts.ShowNotice(n, api.Server), [n]); Sounds.Play(n, s); }
+                else { Remember(Toasts.ShowNotice(n, api.Server), [n]); RememberInvite(n); Sounds.Play(n, s); }
             }
             state.Save();
             CountChanged?.Invoke();
