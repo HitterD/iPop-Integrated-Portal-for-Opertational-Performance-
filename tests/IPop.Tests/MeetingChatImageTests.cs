@@ -174,6 +174,32 @@ public sealed class MeetingChatImageTests : IDisposable
         Assert.Equal((2, 2), (t.Verify().MeetingChatMessages.Count(), FilesOnDisk));
     }
 
+    /// Damage the decoder answers with all kinds of exceptions, not only its own "invalid content".
+    [Theory]
+    [InlineData("webp", 30, -1)]   // animated, cut: InvalidOperationException
+    [InlineData("webp", 0, 24)]    // animated, one byte: ArgumentOutOfRangeException
+    [InlineData("webp", 0, 44)]    // animated, one byte: NullReferenceException
+    [InlineData("webp", 12, -1)]   // ImageFormatException
+    [InlineData("jpg", 21, -1)]    // NullReferenceException
+    [InlineData("png", 41, -1)]    // ArgumentOutOfRangeException
+    [InlineData("png", 49, -1)]    // IndexOutOfRangeException
+    public async Task No_damage_in_a_picture_fails_the_whole_message(string kind, int keep, int zeroAt)
+    {
+        using var img = new Image<Rgb24>(64, 48);
+        for (var y = 0; y < 48; y++) for (var x = 0; x < 64; x++) img[x, y] = new Rgb24((byte)(x * 7), (byte)(y * 11), (byte)(x * y));
+        using var ms = new MemoryStream();
+        if (kind == "webp") { using var red = new Image<Rgb24>(64, 48, Color.Red); img.Frames.AddFrame(red.Frames.RootFrame); img.SaveAsWebp(ms); }
+        else if (kind == "jpg") img.SaveAsJpeg(ms);
+        else img.SaveAsPng(ms);
+        var bytes = ms.ToArray();
+        if (keep > 0) bytes = bytes[..keep]; else bytes[zeroAt] = 0;
+
+        var (r, m) = await Send(org, "x", null, ("ok.png", Picture("png")), ("bad." + kind, bytes));
+        Assert.Null(Code(r));
+        Assert.Equal(["ok.png"], m!.Images!.Select(i => i.Name));
+        Assert.Equal(["bad." + kind], m.Refused);
+    }
+
     [Fact]
     public async Task A_file_server_that_says_nothing_fails_the_upload_and_trying_again_sends_once()
     {

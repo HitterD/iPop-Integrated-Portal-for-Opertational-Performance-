@@ -96,7 +96,7 @@ public static class MeetingChatEndpoints
                 continue;
             }
             content.Position = 0;
-            var made = ChatEndpoints.TryCreateThumbnail(content, ChatEndpoints.ImageThumbMaxEdge, out var thumb, out var w, out var h);
+            var (made, thumb, w, h) = Thumbnail(content);
             if (made == ChatEndpoints.ThumbResult.TooManyPixels)
                 return Refuse(422, "image_too_large", $"'{name}' is larger than {ChatEndpoints.MaxImageMegapixels} megapixels. Send a smaller picture.");
             if (made != ChatEndpoints.ThumbResult.Ok || thumb is null) { broken.Add(name); continue; }
@@ -212,7 +212,18 @@ public static class MeetingChatEndpoints
             var turned = info.Metadata.ExifProfile?.TryGetValue(ExifTag.Orientation, out var o) == true && o.Value is >= 5 and <= 8;
             return (k.Item1, k.Item2, turned);
         }
-        catch (Exception e) when (e is UnknownImageFormatException or InvalidImageContentException or NotSupportedException) { return null; }
+        // A damaged file makes the decoder throw almost anything (null reference, index out of range, …).
+        catch (Exception) { return null; }
+    }
+
+    private static (ChatEndpoints.ThumbResult Made, byte[]? Thumb, int? Width, int? Height) Thumbnail(Stream content)
+    {
+        try
+        {
+            var made = ChatEndpoints.TryCreateThumbnail(content, ChatEndpoints.ImageThumbMaxEdge, out var thumb, out var width, out var height);
+            return (made, thumb, width, height);
+        }
+        catch (Exception) { return (ChatEndpoints.ThumbResult.Failed, null, null, null); }   // as in Inspect
     }
 
     /// Keeps the name but never an extension that says something else than the content.
