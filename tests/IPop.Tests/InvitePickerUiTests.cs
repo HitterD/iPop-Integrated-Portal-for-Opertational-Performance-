@@ -193,6 +193,125 @@ public class InvitePickerUiTests
         Assert.Equal("false", cut.Find(".ip-in").GetAttribute("aria-expanded"));
     }
 
+    // ---------------------------------------------------------------- BIGIS 1070: ready for the next name
+
+    [Fact]
+    public void Picking_a_searched_person_clears_the_search_and_keeps_the_cursor()
+    {
+        var api = Fixture();
+        api.SearchResult = new([Fina], []);
+        using var ctx = Context(api);
+        List<InvitePersonDto>? sel = null;
+        var cut = Render(ctx, changed: v => sel = v);
+        cut.Find(".ip-in").Focus();
+        cut.Find(".ip-in").Input("fin");
+        cut.WaitForAssertion(() => Assert.NotNull(Row(cut, "Fina Oktaviani")));
+        var focused = Focuses(ctx);
+
+        Row(cut, "Fina Oktaviani").Click();
+
+        Assert.Equal(["Fina Oktaviani"], sel!.Select(p => p.Name).ToArray());
+        cut.WaitForAssertion(() => Assert.Equal("", cut.Find(".ip-in").GetAttribute("value")));
+        Assert.Equal("Suggested · people you meet often", cut.FindAll(".ip-sec")[0].TextContent.Trim());
+        Assert.Equal(focused + 1, Focuses(ctx));
+        // A second Enter must not add whoever happens to be first in the suggestions.
+        cut.Find(".ip-in").KeyDown("Enter");
+        Assert.Single(sel!);
+    }
+
+    [Fact]
+    public void Removing_a_person_keeps_what_was_typed()
+    {
+        var api = Fixture();
+        api.SearchResult = new([Fina], []);
+        using var ctx = Context(api);
+        List<InvitePersonDto>? sel = null;
+        var cut = Render(ctx, [Fina, Beny], changed: v => sel = v);
+        cut.Find(".ip-in").Focus();
+        cut.Find(".ip-in").Input("fin");
+        cut.WaitForAssertion(() => Assert.NotNull(Row(cut, "Fina Oktaviani")));
+
+        cut.Find(".ip-chip .xx[aria-label='Remove Beny Saputra']").Click();
+        Assert.Equal("fin", cut.Find(".ip-in").GetAttribute("value"));
+        Row(cut, "Fina Oktaviani").Click();                  // un-toggle from the list
+
+        Assert.Empty(sel!);
+        Assert.Equal("fin", cut.Find(".ip-in").GetAttribute("value"));
+    }
+
+    [Fact]
+    public void Confirming_a_searched_group_clears_the_search_and_keeps_the_cursor()
+    {
+        var api = Fixture();
+        api.SearchResult = new([], [new("chat", IctGroup, "ICT IPOP", 4, "#2e9e5b")]);
+        using var ctx = Context(api);
+        var cut = Render(ctx);
+        cut.Find(".ip-in").Focus();
+        cut.Find(".ip-in").Input("ict");
+        cut.WaitForAssertion(() => Assert.Equal("ict", cut.Find(".ip-row mark").TextContent.ToLowerInvariant()));
+        Row(cut, "ICT IPOP").Click();
+        cut.WaitForAssertion(() => cut.Find(".ip-toast"));
+        Assert.Equal("ict", cut.Find(".ip-in").GetAttribute("value"));   // asking is not adding yet
+        var focused = Focuses(ctx);
+
+        cut.Find(".ip-toast-yes").Click();
+
+        cut.WaitForAssertion(() => Assert.Equal("", cut.Find(".ip-in").GetAttribute("value")));
+        Assert.Equal(4, cut.FindAll(".ip-chip").Count);
+        Assert.Equal(focused + 1, Focuses(ctx));
+    }
+
+    /// Review of #418: Book/Save pressed right after a pick must already have the person, however slow free/busy is.
+    [Fact]
+    public void A_picked_person_reaches_the_form_before_free_busy_answers()
+    {
+        var api = Fixture();
+        api.SearchResult = new([Fina], []);
+        using var ctx = Context(api);
+        List<InvitePersonDto>? sel = null;
+        var cut = Render(ctx, changed: v => sel = v);
+        cut.Find(".ip-in").Focus();
+        cut.WaitForAssertion(() => Assert.NotNull(Row(cut, "Jason Kristanto")));
+        api.BusyGate = new();
+        cut.Find(".ip-in").Input("fin");
+        cut.WaitForAssertion(() => Assert.NotNull(Row(cut, "Fina Oktaviani")));
+        var focused = Focuses(ctx);
+
+        Row(cut, "Fina Oktaviani").Click();
+
+        Assert.Equal(["Fina Oktaviani"], sel?.Select(p => p.Name).ToArray() ?? []);
+        Assert.Equal("", cut.Find(".ip-in").GetAttribute("value"));
+        Assert.Equal(focused + 1, Focuses(ctx));
+        cut.Find(".ip-in").KeyDown("Enter");                 // still waiting: nobody else gets added
+        Assert.Single(sel!);
+        api.BusyGate.SetResult();
+    }
+
+    [Fact]
+    public void A_confirmed_group_reaches_the_form_before_free_busy_answers()
+    {
+        var api = Fixture();
+        api.SearchResult = new([], [new("chat", IctGroup, "ICT IPOP", 4, "#2e9e5b")]);
+        using var ctx = Context(api);
+        List<InvitePersonDto>? sel = null;
+        var cut = Render(ctx, changed: v => sel = v);
+        cut.Find(".ip-in").Focus();
+        cut.WaitForAssertion(() => Assert.NotNull(Row(cut, "Jason Kristanto")));
+        api.BusyGate = new();
+        cut.Find(".ip-in").Input("ict");
+        cut.WaitForAssertion(() => Assert.Equal("ict", cut.Find(".ip-row mark").TextContent.ToLowerInvariant()));
+        Row(cut, "ICT IPOP").Click();
+        cut.WaitForAssertion(() => cut.Find(".ip-toast-yes"));
+
+        cut.Find(".ip-toast-yes").Click();
+
+        Assert.Equal(4, sel?.Count ?? 0);
+        Assert.Equal("", cut.Find(".ip-in").GetAttribute("value"));
+        api.BusyGate.SetResult();
+    }
+
+    private static int Focuses(BunitContext ctx) => ctx.JSInterop.Invocations["Blazor._internal.domWrapper.focus"].Count;
+
     [Fact]
     public void Capacity_warning_above_the_room_size()
     {
@@ -249,6 +368,8 @@ public class InvitePickerUiTests
         public Dictionary<string, (string State, DateTime? From, DateTime? To)> Busy { get; } = [];
         public Dictionary<Guid, List<InvitePersonDto>> Expand { get; } = [];
         public List<string> BusyBodies { get; } = [];
+        /// Set: free/busy does not answer until the test lets it.
+        public TaskCompletionSource? BusyGate { get; set; }
         public List<string> Queries { get; } = [];
         private int suggestionGets;
         public int SuggestionGets => Volatile.Read(ref suggestionGets);
@@ -265,6 +386,7 @@ public class InvitePickerUiTests
             {
                 var body = await request.Content!.ReadAsStringAsync(ct);
                 lock (BusyBodies) BusyBodies.Add(body);
+                if (BusyGate is { } gate) await gate.Task;
                 var keys = JsonDocument.Parse(body).RootElement.GetProperty("keys").EnumerateArray().Select(k => k.GetString()!).ToList();
                 return Json(keys.Select(k => Busy.TryGetValue(k, out var b) ? new PersonBusyDto(k, b.State, b.From, b.To) : new PersonBusyDto(k, "free", null, null)).ToList());
             }

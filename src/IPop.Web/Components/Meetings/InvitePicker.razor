@@ -307,8 +307,27 @@
 
     private async Task ToggleAsync(InvitePersonDto p)
     {
-        if (current.RemoveAll(c => c.Key == p.Key) == 0) current.Add(p);
-        await PublishAsync();
+        var adding = current.RemoveAll(c => c.Key == p.Key) == 0;
+        if (adding) current.Add(p);
+        var told = PublishAsync();             // the form knows before anything waits: Book/Save may come next
+        if (adding) await ReadyForNextAsync();
+        await told;
+    }
+
+    /// After inviting: the search text goes and the cursor stays, ready for the next name.
+    private async Task ReadyForNextAsync()
+    {
+        var shown = Task.CompletedTask;
+        if (query.Length > 0)
+        {
+            searchCts?.Cancel();
+            loading = false;
+            query = "";
+            shown = ShowSuggestionsAsync();    // the rows are up before free/busy answers: don't wait for it
+            active = -1;                       // a second Enter must not add whoever is first now
+        }
+        await FocusInputAsync();
+        await shown;
     }
 
     private async Task RemoveAsync(InvitePersonDto p)
@@ -334,7 +353,9 @@
         foreach (var p in pg.People)
             if (current.All(c => c.Key != p.Key)) current.Add(p);
         addedGroups.Add(pg.Group.Id);
-        await PublishAsync();
+        var told = PublishAsync();
+        await ReadyForNextAsync();
+        await told;
     }
 
     private async Task PublishAsync()

@@ -34,7 +34,7 @@
                 var calling = IsCalling(r);
                 <li>
                     <button type="button" class="callx-add-opt" role="option" aria-selected="false" disabled="@(calling || busyKey is not null)"
-                            @onclick="() => Add(r)">
+                            @onmousedown:preventDefault="true" @onclick="() => Add(r)">
                         <PersonAvatar UserId="@r.UserId" Name="@r.Name" Size="28" Decorative="true" />
                         <span class="callx-add-txt"><strong>@r.Name</strong><small>@r.PositionLabel</small></span>
                         <span class="callx-add-state">@(calling ? "Calling…" : busyKey == Key(r) ? "Adding…" : "Add")</span>
@@ -106,12 +106,26 @@
     private async Task Add(MemberSearchRow r)
     {
         busyKey = Key(r);
+        var typed = query;
         try
         {
             var error = await CallSvc.InviteAsync(Key(r));
-            if (error is null) Toasts.Show($"Calling {r.Name}…", ToastKind.Success);
+            if (error is null)
+            {
+                Toasts.Show($"Calling {r.Name}…", ToastKind.Success);
+                if (query == typed) ClearSearch();     // the next name may already be typed
+            }
             else Toasts.Show(error, ToastKind.Error);
         }
         finally { busyKey = null; }
+        try { await inputRef.FocusAsync(); } catch (Exception ex) when (ex is JSException or InvalidOperationException) { }
+    }
+
+    private void ClearSearch()
+    {
+        cts?.Cancel();
+        query = "";
+        results = [];
+        loading = false;
     }
 }
