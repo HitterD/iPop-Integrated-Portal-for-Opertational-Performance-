@@ -21,10 +21,11 @@ public sealed class MeetingRingSoundTests
         public List<string> Did { get; } = [];
         public MeetingRingSound Sound { get; }
         public bool Sounds => Did.LastOrDefault() == "play";
-        public Kit(params Guid[]? here)
+        public Kit(params Guid[]? here) : this(null, here) { }
+        public Kit(Func<FakeTimeProvider, TimeProvider>? wrap, Guid[]? here)
         {
             if (here is not null) Answer.SetResult(here);
-            Sound = new(() => Answer.Task, () => { Did.Add("play"); return Task.CompletedTask; }, () => { Did.Add("stop"); return Task.CompletedTask; }, Clock);
+            Sound = new(() => Answer.Task, () => { Did.Add("play"); return Task.CompletedTask; }, () => { Did.Add("stop"); return Task.CompletedTask; }, wrap?.Invoke(Clock) ?? Clock);
             Sound.Start(Ring);
         }
         public void After(double seconds) => Clock.Advance(TimeSpan.FromSeconds(seconds));
@@ -84,6 +85,37 @@ public sealed class MeetingRingSoundTests
         Assert.Equal(["play"], unknown.Did);
         unknown.Answer.SetResult([Here]);
         Assert.True(SpinWait.SpinUntil(() => !unknown.Sounds, 2000));
+    }
+
+    /// The PC's clock can be set back (time sync) and a timer can fire early; both once left the tab silent until the ring was over.
+    private sealed class OddClock(FakeTimeProvider real, TimeSpan early) : TimeProvider
+    {
+        public TimeSpan Back { get; set; }
+        public override DateTimeOffset GetUtcNow() => real.GetUtcNow() - Back;
+        public override long GetTimestamp() => real.GetTimestamp();
+        public override long TimestampFrequency => real.TimestampFrequency;
+        public override ITimer CreateTimer(TimerCallback callback, object? state, TimeSpan due, TimeSpan period) =>
+            real.CreateTimer(callback, state, due > early * 2 ? due - early : due, period);
+    }
+
+    [Theory]
+    [InlineData(0.05, 0)]
+    [InlineData(3600, 0)]
+    [InlineData(0, 0.15)]
+    public void A_clock_set_back_or_an_early_timer_never_leaves_it_silent(double back, double early)
+    {
+        OddClock? odd = null;
+        var k = new Kit(real => odd = new OddClock(real, TimeSpan.FromSeconds(early)), [Here]);
+        void Steps(int tenths) { for (var i = 0; i < tenths; i++) k.After(0.1); }
+        odd!.Back = TimeSpan.FromSeconds(back);
+        Steps(17);
+        Assert.Equal(["play"], k.Did);                     // no word from the Notifier
+        k.Says(true);
+        odd.Back *= 2;
+        Steps(48);
+        Assert.Equal(["play", "stop"], k.Did);
+        Steps(4);
+        Assert.Equal(["play", "stop", "play"], k.Did);     // its last word ran out
     }
 
     [Theory]

@@ -18,14 +18,17 @@ public sealed class MeetingRingSound(Func<Task<IReadOnlyCollection<Guid>>> askTh
     private readonly Lock gate = new();
     private Current? ring;
 
-    private sealed class Current(Guid id, DateTimeOffset waitUntil)
+    /// Moments are clock.GetTimestamp(), which only runs forward: the PC's own clock may be set back while it rings.
+    private long In(TimeSpan span) => clock.GetTimestamp() + (long)(span.TotalSeconds * clock.TimestampFrequency);
+
+    private sealed class Current(Guid id, long waitUntil)
     {
         public Guid Id { get; } = id;
-        public DateTimeOffset WaitUntil { get; } = waitUntil;
+        public long WaitUntil { get; } = waitUntil;
         /// The Notifiers on this PC (0 or 1); null = not answered yet.
         public IReadOnlyCollection<Guid>? Mine { get; set; }
         /// Until when each Notifier of this person counts as sounding; may come before we know which one is here.
-        public Dictionary<Guid, DateTimeOffset> SoundingUntil { get; } = [];
+        public Dictionary<Guid, long> SoundingUntil { get; } = [];
         /// Closed there with X: seen, so this ring stays silent here too.
         public HashSet<Guid> Dismissed { get; } = [];
         public bool Playing { get; set; }
@@ -39,27 +42,27 @@ public sealed class MeetingRingSound(Func<Task<IReadOnlyCollection<Guid>>> askTh
         lock (gate)
         {
             ring?.Over.Cancel();
-            ring = mine = new Current(ringId, clock.GetUtcNow() + Wait);
+            ring = mine = new Current(ringId, In(Wait));
         }
         _ = AskAsync(mine);
-        CheckIn(mine, Wait);
+        _ = CheckAtAsync(mine, mine.WaitUntil);
     }
 
     public void Heard(MeetingRingSoundingDto word)
     {
         Current mine;
-        TimeSpan? again = null;
+        long? until = null;
         lock (gate)
         {
             if (ring is not { } now || now.Id != word.RingId) return;
             mine = now;
-            if (word.Sounding) again = Holds;
+            if (word.Sounding) until = In(Holds);
             else if (word.Reason == MeetingRingEvents.SoundDismissed) now.Dismissed.Add(word.DeviceId);
-            else if (word.Reason == MeetingRingEvents.SoundEnded) again = AfterEnd;
-            if (again is { } hold) now.SoundingUntil[word.DeviceId] = clock.GetUtcNow() + hold;
+            else if (word.Reason == MeetingRingEvents.SoundEnded) until = In(AfterEnd);
+            if (until is { } hold) now.SoundingUntil[word.DeviceId] = hold;
             else now.SoundingUntil.Remove(word.DeviceId);
         }
-        if (again is { } t) CheckIn(mine, t);
+        if (until is { } at) _ = CheckAtAsync(mine, at);
         _ = DecideAsync(mine);
     }
 
@@ -78,11 +81,14 @@ public sealed class MeetingRingSound(Func<Task<IReadOnlyCollection<Guid>>> askTh
         await DecideAsync(mine);
     }
 
-    private void CheckIn(Current mine, TimeSpan after) => _ = CheckAsync(mine, after);
-
-    private async Task CheckAsync(Current mine, TimeSpan after)
+    /// Looks again once that moment has really passed: a timer may fire a little early, and then nothing would look any more.
+    private async Task CheckAtAsync(Current mine, long moment)
     {
-        try { await Task.Delay(after, clock, mine.Over.Token); }
+        try
+        {
+            while (clock.GetElapsedTime(clock.GetTimestamp(), moment) is { Ticks: > 0 } left)
+                await Task.Delay(TimeSpan.FromMilliseconds(Math.Ceiling(left.TotalMilliseconds)), clock, mine.Over.Token);
+        }
         catch (OperationCanceledException) { return; }
         await DecideAsync(mine);
     }
@@ -92,7 +98,7 @@ public sealed class MeetingRingSound(Func<Task<IReadOnlyCollection<Guid>>> askTh
         lock (gate)
         {
             if (ring != mine) return Task.CompletedTask;
-            var now = clock.GetUtcNow();
+            var now = clock.GetTimestamp();
             var sound = mine.Mine is { } here
                 ? !here.Any(d => mine.Dismissed.Contains(d) || mine.SoundingUntil.GetValueOrDefault(d) > now) && (here.Count == 0 || now >= mine.WaitUntil)
                 : now >= mine.WaitUntil;
