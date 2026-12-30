@@ -67,3 +67,9 @@ test('jumps proportionally when scrolled deep into top or bottom spacer', () => 
   assert.equal(jumpBottom.kind, 'jump');
   assert.ok(jumpBottom.targetIndex >= 350 && jumpBottom.targetIndex < 400);
 });
+
+test('a shorter list (phone keyboard) keeps only a reader who was at the newest message', () => {
+  assert.equal(W.keepsNewest(0, 582, 280), true);
+  assert.equal(W.keepsNewest(600, 582, 280), false, 'reading history: stay there');
+  assert.equal(W.keepsNewest(0, 280, 582), false, 'keyboard closed: nothing to do');
+});

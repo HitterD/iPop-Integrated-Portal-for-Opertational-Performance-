@@ -25,6 +25,11 @@
   }
   body.m-hide-tabbar .main { padding-bottom: 0; }
   body.m-hide-tabbar .m-tabbar { display: none; }
+  /* iOS keyboard open (ph-kit.js): the frame is exactly the visible part, so headers stay on top and bottom bars
+     sit on the keyboard. `top`, never `transform`: sheets, dialogs and overlays inside .shell are position: fixed. */
+  body.ph-kb-open .shell { position: relative; top: var(--ph-vt, 0px); height: var(--ph-vh, 100dvh); min-height: 0; }
+  body.ph-kb-open .main { height: 100%; min-height: 0; padding-bottom: 0; }
+  body.ph-kb-open .main-panel { --m-safe-b: 0px; } /* the home indicator is under the keyboard */
 
   /* ---------- Compact topbar ---------- */
   .topbar.v6-topbar {

@@ -296,6 +296,7 @@
   .mlx .mqr-in { min-height: 44px; }
   /* Quick reply / composer bar stays above the on-screen keyboard (--ph-kb from ph-kit.js). */
   .mlx.m-detail .mlx-read { padding-bottom: var(--ph-kb, 0px); }
+  body.ph-kb-open .mlx.m-detail .mlx-read { padding-bottom: 0; } /* the shell already ends at the keyboard */
 
   /* M2: Mailboxes sheet. */
   .m-mail-mbx .ph-sheet-body { padding-top: 4px; }
