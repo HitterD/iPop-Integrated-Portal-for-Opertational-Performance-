@@ -24,11 +24,13 @@ public static class NotifierPresence
 
     /// The Notifier on the browser's own PC, for sound: only when it is certain, or nobody would ring. The address must be a known
     /// one of the local network and fit exactly one of the PCs (<paramref name="onlinePcs"/>: all of them, whatever the version).
+    /// That PC must also own the address: one the server sees but the PC does not have is a gateway's, with other PCs behind it.
     public static int? CertainPc(string? label, string? browserIp, IReadOnlyList<NotifierPc> onlinePcs)
     {
         if (!IsWindowsBrowser(label) || !IsLocal(browserIp)) return null;
         var fits = Enumerable.Range(0, onlinePcs.Count).Where(i => IsSamePc(browserIp, onlinePcs[i], unknownIsSame: false)).Take(2).ToList();
-        return fits.Count == 1 ? fits[0] : null;
+        return fits.Count == 1 && Normalize(browserIp) is var b && Normalize(onlinePcs[fits[0]].RemoteIp) == b
+            && Addresses(onlinePcs[fits[0]].LocalIps).Contains(b) ? fits[0] : null;
     }
 
     /// 10/8, 172.16/12, 192.168/16. Behind a public address there can be several PCs.
@@ -44,7 +46,7 @@ public static class NotifierPresence
     {
         if (Normalize(browserIp) is not { } b) return unknownIsSame;
         var remote = Normalize(pc.RemoteIp);
-        var locals = (pc.LocalIps ?? "").Split([',', ';', ' '], StringSplitOptions.RemoveEmptyEntries).Select(Normalize).OfType<string>().ToList();
+        var locals = Addresses(pc.LocalIps);
         if (remote is null && locals.Count == 0) return unknownIsSame;
         return b == remote || locals.Contains(b);
     }
@@ -57,6 +59,9 @@ public static class NotifierPresence
     /// the summary comes twice a day, so missing it is worse than seeing it twice.
     public static bool CoversDigest(string? label, string? browserIp, IEnumerable<NotifierPc> showingPcs) =>
         CoversBrowser(label, browserIp, showingPcs, unknownIsSame: false);
+
+    private static List<string> Addresses(string? ips) =>
+        (ips ?? "").Split([',', ';', ' '], StringSplitOptions.RemoveEmptyEntries).Select(Normalize).OfType<string>().ToList();
 
     private static string? Normalize(string? ip)
     {
