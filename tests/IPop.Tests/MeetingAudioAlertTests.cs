@@ -188,7 +188,8 @@ public class MeetingAudioAlertTests
         var select = cut.FindComponents<IPop.Web.Components.AppSelect>()[0].Instance;
         var first = cut.InvokeAsync(() => select.ValueChanged.InvokeAsync("b"));
         var second = cut.InvokeAsync(() => select.ValueChanged.InvokeAsync("c"));
-        Assert.Equal(["", "b"], js.Asked);                          // not two at once
+        await cut.InvokeAsync(() => { });                            // both picks have run: the calls above only queue while the screen is busy
+        cut.WaitForAssertion(() => Assert.Equal(["", "b"], js.Asked));   // not two at once
         if (leave) await cut.InvokeAsync(() => cut.Instance.ReleaseAsync());
         js.Hold.SetResult();
         await Task.WhenAll(first, second);

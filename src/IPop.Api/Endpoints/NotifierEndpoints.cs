@@ -78,6 +78,8 @@ public static class NotifierEndpoints
             // address is only our own proxy's.
             var mine = IPAddress.TryParse(address, out var ip) && !IPop.Api.Notifier.ClientAddress.IsTrustedProxy(ip, cfg)
                 ? NotifierPresence.CertainPc(label, address, online.ConvertAll(d => new NotifierPc(d.RemoteIp, d.LocalIps))) : null;
+            if (mine is { } m && await IPop.Api.Notifier.SharedAddress.IsAsync(db, address!, userId.Value, online[m].MachineName, DateTime.UtcNow, ct))
+                mine = null;
             Guid[] thisPcRingDevices = mine is { } i && NotifierPresence.TellsRingSound(online[i].AppVersion) ? [online[i].Id] : [];
             // Where "Open in iPop" goes: the public web address (prod: https://ipop.santos.co.id), not the API host.
             var webBase = cfg["Notifier:WebBase"] ?? cfg["Oidc:WebBase"];

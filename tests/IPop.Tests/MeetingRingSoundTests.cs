@@ -173,18 +173,19 @@ public sealed class MeetingRingSoundTests
 
     [Theory]
     [InlineData("Edge · Windows", "192.168.1.5", 0)]
-    [InlineData("Edge · Windows", "10.0.0.7", 1)]          // one of its own addresses
+    [InlineData("Edge · Windows", "10.0.0.7", null)]       // the PC's own, but its Notifier is seen from elsewhere
+    [InlineData("Edge · Windows", "192.168.127.1", null)]  // a gateway: the server sees it, no PC has it
     [InlineData("Chrome · Android", "192.168.1.5", null)]
     [InlineData("Edge · Windows", "192.168.1.99", null)]
     [InlineData("Edge · Windows", "203.0.113.9", null)]    // public: several PCs can share it
     [InlineData("Edge · Windows", null, null)]
     [InlineData("Edge · Windows", "172.32.0.1", null)]
     public void Only_a_certain_PC_counts(string label, string? ip, int? pc) => Assert.Equal(pc,
-        NotifierPresence.CertainPc(label, ip, [new("192.168.1.5", null), new("203.0.113.9", "10.0.0.7"), new(null, null)]));
+        NotifierPresence.CertainPc(label, ip, [new("192.168.1.5", "172.20.0.1,192.168.1.5"), new("203.0.113.9", "10.0.0.7"), new("192.168.127.1", "192.168.0.20"), new(null, null)]));
 
     [Fact]
     public void Two_PCs_that_fit_are_a_doubt() =>
-        Assert.Null(NotifierPresence.CertainPc("Edge · Windows", "192.168.1.5", [new("192.168.1.5", null), new("192.168.1.5", null)]));
+        Assert.Null(NotifierPresence.CertainPc("Edge · Windows", "192.168.1.5", [new("192.168.1.5", "192.168.1.5"), new("192.168.1.5", "192.168.1.5")]));
 
     [Theory]
     [InlineData("1.10.3", "192.168.1.5", true)]
@@ -199,18 +200,77 @@ public sealed class MeetingRingSoundTests
         await using var h = await RemoteAuthHost.StartAsync(t);
         var me = t.AddUser("N1");
         var pc = new NotifierDevice { Id = Guid.NewGuid(), UserId = me.Id, DeviceKey = "pc-12345678", MachineName = "PC", AppVersion = version, RemoteIp = "192.168.1.5",
-            FirstSeenAt = DateTime.UtcNow, LastSeenAt = DateTime.UtcNow };
+            LocalIps = "192.168.1.5", FirstSeenAt = DateTime.UtcNow, LastSeenAt = DateTime.UtcNow };
         t.Db.NotifierDevices.Add(pc);
         t.Db.SaveChanges();
+        var (ids, body) = await RingDevices(h, me, from);
+        Assert.Equal(named ? [pc.Id] : [], ids);
+        Assert.DoesNotContain(pc.DeviceKey, body);
+    }
+
+    [Theory]
+    [InlineData("nobody", true)]
+    [InlineData("my own browser and sign-in", true)]
+    [InlineData("my reinstalled Notifier", true)]
+    [InlineData("someone's sign-in long ago", true)]
+    [InlineData("someone's sign-in", false)]
+    [InlineData("someone's browser", false)]
+    [InlineData("someone's Notifier, now off", false)]
+    [InlineData("my other PC, now off", false)]
+    public async Task A_shared_address_names_no_Notifier(string alsoThere, bool named)
+    {
+        using var t = new TestDb();
+        await using var h = await RemoteAuthHost.StartAsync(t);
+        var (me, other) = (t.AddUser("N1"), t.AddUser("N2"));
+        var now = DateTime.UtcNow;
+        NotifierDevice Pc(User who, string machine, DateTime seen) => new() { Id = Guid.NewGuid(), UserId = who.Id, DeviceKey = "pc-" + Guid.NewGuid().ToString("N"),
+            MachineName = machine, AppVersion = "1.10.3", RemoteIp = "192.168.1.5", LocalIps = "192.168.1.5", FirstSeenAt = seen, LastSeenAt = seen };
+        AuthSession SignIn(User who, DateTime at) => new() { Id = Guid.NewGuid(), UserId = who.Id, RefreshTokenHash = Guid.NewGuid().ToString(),
+            IpAddress = "192.168.1.5", CreatedAt = at, ExpiresAt = at.AddDays(90) };
+        PushSubscription Browser(User who) => new() { Id = Guid.NewGuid(), UserId = who.Id, Endpoint = "https://push.test/" + Guid.NewGuid(),
+            P256dh = "k", Auth = "a", ClientIp = "192.168.1.5", CreatedAt = now, LastSeenAt = now };
+        var mine = Pc(me, "PC", now);
+        t.Db.NotifierDevices.Add(mine);
+        var hourAgo = now.AddHours(-1);
+        switch (alsoThere)
+        {
+            case "my own browser and sign-in": t.Db.AddRange(Browser(me), SignIn(me, now)); break;
+            case "my reinstalled Notifier": t.Db.Add(Pc(me, "PC", hourAgo)); break;
+            case "someone's sign-in long ago": t.Db.Add(SignIn(other, now.AddDays(-8))); break;
+            case "someone's sign-in": t.Db.Add(SignIn(other, hourAgo)); break;
+            case "someone's browser": t.Db.Add(Browser(other)); break;
+            case "someone's Notifier, now off": t.Db.Add(Pc(other, "PC", hourAgo)); break;
+            case "my other PC, now off": t.Db.Add(Pc(me, "LAPTOP", hourAgo)); break;
+        }
+        t.Db.SaveChanges();
+
+        var (ids, _) = await RingDevices(h, me, "192.168.1.5");
+        Assert.Equal(named ? [mine.Id] : [], ids);
+    }
+
+    [Fact]
+    public async Task Behind_a_gateway_the_one_Notifier_online_is_not_named()
+    {
+        using var t = new TestDb();
+        await using var h = await RemoteAuthHost.StartAsync(t);
+        var me = t.AddUser("N1");
+        t.Db.NotifierDevices.Add(new NotifierDevice { Id = Guid.NewGuid(), UserId = me.Id, DeviceKey = "pc-12345678", MachineName = "PC", AppVersion = "1.10.3",
+            RemoteIp = "192.168.127.1", LocalIps = "192.168.0.20", FirstSeenAt = DateTime.UtcNow, LastSeenAt = DateTime.UtcNow });
+        t.Db.SaveChanges();
+
+        var (ids, _) = await RingDevices(h, me, "192.168.127.1");
+        Assert.Empty(ids);
+    }
+
+    private static async Task<(List<Guid> Ids, string Body)> RingDevices(RemoteAuthHost h, User me, string? from)
+    {
         using var req = new HttpRequestMessage(HttpMethod.Get, "/api/notifier/me");
         req.Headers.Add("X-Test-Nik", me.Nik);
         req.Headers.TryAddWithoutValidation("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/151.0.0.0 Safari/537.36");
         if (from is not null) req.Headers.Add("X-Forwarded-For", from);
         using var res = await h.Client.SendAsync(req);
         var body = await res.Content.ReadAsStringAsync();
-        var ids = JsonDocument.Parse(body).RootElement.GetProperty("thisPcRingDevices").EnumerateArray().Select(x => x.GetGuid());
-        Assert.Equal(named ? [pc.Id] : [], ids);
-        Assert.DoesNotContain(pc.DeviceKey, body);
+        return (JsonDocument.Parse(body).RootElement.GetProperty("thisPcRingDevices").EnumerateArray().Select(x => x.GetGuid()).ToList(), body);
     }
 }
 
