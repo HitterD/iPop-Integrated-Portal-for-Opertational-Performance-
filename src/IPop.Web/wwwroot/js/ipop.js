@@ -566,8 +566,11 @@ window.ipop = {
   // Member-picker combobox: portal the suggestion popup to <body> and pin it
   // under the input. Unlike positionSelect, no .app-select coupling and no
   // single-global-pop assumption — each call portals its own pop.
-  positionPopup(trigger, pop) {
-    pop._ppHost = pop.parentElement;
+  // Runs on every render while the list is open, so it moves the pop only once: appending it again
+  // would restart its opening animation (a flicker on every mouse move) and lose the real host.
+  // With dotnet, Escape in the input closes only the list (CloseSuggestions), not the dialog behind it.
+  positionPopup(trigger, pop, dotnet) {
+    if (!trigger || !pop) return false;
     // Once portalled to <body> the pop leaves its host's stacking context, so a flat
     // z-index lands it behind whatever overlay holds the input (calendar drawer z 901,
     // meetings modal 190, ...). Sit just above the highest z-indexed ancestor instead:
@@ -577,7 +580,11 @@ window.ipop = {
       const v = parseInt(getComputedStyle(el).zIndex, 10);
       if (!isNaN(v)) z = Math.max(z, v + 10);
     }
-    document.body.appendChild(pop);
+    if (pop.parentElement !== document.body) {
+      pop._ppHost = pop.parentElement;
+      document.body.appendChild(pop);
+      if (dotnet) window.ipop._ppBindEscape(trigger, pop, dotnet);
+    }
     const place = () => {
       const tr = trigger.getBoundingClientRect();
       pop.style.position = "fixed";
@@ -598,6 +605,7 @@ window.ipop = {
       window.removeEventListener("scroll", window.ipop._ppPlace, true);
       window.removeEventListener("resize", window.ipop._ppPlace);
     }
+    window.ipop._ppPop = pop;
     window.ipop._ppPlace = () => place();
     window.addEventListener("scroll", window.ipop._ppPlace, true);
     window.addEventListener("resize", window.ipop._ppPlace);
@@ -611,18 +619,29 @@ window.ipop = {
     document.querySelectorAll("body > .member-picker-pop").forEach(p => p.remove());
     return true;
   },
-  closePopup() {
-    if (window.ipop._ppPlace) {
+  // Stopped at the input, before document: the global shortcut and Blazor's own handlers both listen there.
+  _ppBindEscape(trigger, pop, dotnet) {
+    const onKey = e => {
+      if (!pop.isConnected) { trigger.removeEventListener("keydown", onKey); return; }
+      if (e.key !== "Escape" || e.isComposing) return;
+      e.stopPropagation(); e.preventDefault();
+      dotnet.invokeMethodAsync("CloseSuggestions").catch(() => { });
+    };
+    trigger.addEventListener("keydown", onKey);
+  },
+  // pop given (its picker is going away): put it back in its host, which Blazor is about to remove.
+  // Always: drop lists whose picker is already gone. Another picker's open list is left alone.
+  closePopup(pop) {
+    if (pop && pop._ppHost && pop._ppHost.isConnected) pop._ppHost.appendChild(pop);
+    document.querySelectorAll("body > .member-picker-pop").forEach(p => {
+      if (p._ppHost && !p._ppHost.isConnected) p.remove();
+    });
+    const open = window.ipop._ppPop;
+    if (window.ipop._ppPlace && !(open && open.parentElement === document.body)) {
       window.removeEventListener("scroll", window.ipop._ppPlace, true);
       window.removeEventListener("resize", window.ipop._ppPlace);
-      window.ipop._ppPlace = null;
+      window.ipop._ppPlace = window.ipop._ppPop = null;
     }
-    const pops = document.querySelectorAll(".member-picker-pop");
-    pops.forEach(p => {
-      if (!p._ppHost || p._ppHost === p.parentElement) return;
-      // The picker that owned it may already be gone (e.g. its row closed on pick): drop the orphan.
-      if (p._ppHost.isConnected) p._ppHost.appendChild(p); else p.remove();
-    });
     return true;
   },
   // Row/card action menus (Projects board, list, task drawer). The menu is portalled to
