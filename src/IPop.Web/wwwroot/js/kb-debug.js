@@ -4,14 +4,25 @@
 // it off. The flag lives in sessionStorage. Only reads the page; nothing leaves the phone except through Copy.
 (function (root) {
   const KEY = 'ipop-kbdebug', doc = root.document;
-  let stop = null;
+  let stop = null, pending = false;
 
   function flag(url) {
     const m = /[?&]kbdebug=([01])(?=&|#|$)/.exec(String(url || ''));
     return m ? m[1] === '1' : null;
   }
   function apply(on) {
+    if (!on) pending = false;
     try { on ? root.sessionStorage.setItem(KEY, '1') : root.sessionStorage.removeItem(KEY); } catch { }
+    if (on && !doc.body) {
+      if (!pending) {
+        pending = true;
+        doc.addEventListener('DOMContentLoaded', () => {
+          const run = pending; pending = false;
+          if (run) apply(true);
+        }, { once: true });
+      }
+      return;
+    }
     if (on && !stop) stop = start();
     else if (!on && stop) { stop(); stop = null; }
   }
