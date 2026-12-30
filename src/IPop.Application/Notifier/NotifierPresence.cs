@@ -18,6 +18,23 @@ public static class NotifierPresence
     /// The version is the one the app reports with its heartbeat; missing or unreadable = an old one.
     public static bool ShowsDigest(string? appVersion) => Version.TryParse(appVersion, out var v) && v >= ShowsDigestFrom;
 
+    /// First Notifier that says when it is sounding a meeting ring (kontrak-dering-dobel.md).
+    public static readonly Version TellsRingSoundFrom = new(1, 10, 3);
+    public static bool TellsRingSound(string? appVersion) => Version.TryParse(appVersion, out var v) && v >= TellsRingSoundFrom;
+
+    /// The Notifier on the browser's own PC, for sound: only when it is certain, or nobody would ring. The address must be a known
+    /// one of the local network and fit exactly one of the PCs (<paramref name="onlinePcs"/>: all of them, whatever the version).
+    public static int? CertainPc(string? label, string? browserIp, IReadOnlyList<NotifierPc> onlinePcs)
+    {
+        if (!IsWindowsBrowser(label) || !IsLocal(browserIp)) return null;
+        var fits = Enumerable.Range(0, onlinePcs.Count).Where(i => IsSamePc(browserIp, onlinePcs[i], unknownIsSame: false)).Take(2).ToList();
+        return fits.Count == 1 ? fits[0] : null;
+    }
+
+    /// 10/8, 172.16/12, 192.168/16. Behind a public address there can be several PCs.
+    private static bool IsLocal(string? ip) => Normalize(ip) is { } n && IPAddress.Parse(n).GetAddressBytes() is { Length: 4 } b
+        && (b[0] == 10 || (b[0] == 172 && b[1] is >= 16 and < 32) || (b[0] == 192 && b[1] == 168));
+
     /// Browser labels end with the OS ("Chrome · Windows"), see PushEndpoints.DeviceLabel.
     public static bool IsWindowsBrowser(string? label) => label is not null && label.EndsWith("· Windows", StringComparison.Ordinal);
 

@@ -31,8 +31,12 @@ public class MeetingRingCardTests
                 var (code, link) = open(Guid.Parse(r.RequestUri.AbsolutePath.Split('/')[^2]));
                 return new HttpResponseMessage(code) { Content = System.Net.Http.Json.JsonContent.Create(link) };
             }
+            if (r.RequestUri.AbsolutePath == "/api/notifier/me" && NotifierHere is { } pc)
+                return new HttpResponseMessage(HttpStatusCode.OK) { Content = System.Net.Http.Json.JsonContent.Create(new { thisPcOnline = true, thisPcRingDevices = new[] { pc } }) };
             return new HttpResponseMessage(HttpStatusCode.NoContent);
         }
+        /// The Notifier on this PC that tells when it sounds.
+        public Guid? NotifierHere { get; set; }
     }
 
     private sealed record Kit(BunitContext Ctx, CallState Calls, NotificationState Notifs, Api Api) : IDisposable { public void Dispose() => Ctx.Dispose(); }
@@ -69,13 +73,31 @@ public class MeetingRingCardTests
         await cut.InvokeAsync(() => k.Calls.ShowMeetingRingAsync(Ring()));
         Assert.Contains("Yudi invites you to join now", cut.Find(".callx-incoming").TextContent);
         Assert.Contains("Kalosi · 3 people in the meeting", cut.Find(".callx-incoming").TextContent);
-        Assert.Single(k.Ctx.JSInterop.Invocations["ipopAudio.playRingtone"]);
+        cut.WaitForAssertion(() => Assert.Single(k.Ctx.JSInterop.Invocations["ipopAudio.playRingtone"]));
 
         cut.Find(".callx-accept").Click();
         cut.WaitForAssertion(() => Assert.EndsWith($"/calls?tab=scheduled&meeting={Meeting}&join=1", k.Ctx.Services.GetRequiredService<NavigationManager>().Uri));
         Assert.Empty(cut.FindAll(".callx-incoming"));
         Assert.Single(k.Ctx.JSInterop.Invocations["ipopAudio.stopAudioTones"]);
         Assert.Contains(k.Api.Sent, s => s.StartsWith($"/api/meeting-rooms/meetings/{Meeting}/ring/answer") && s.Contains("join"));
+    }
+
+    [Fact]
+    public async Task While_the_Notifier_sounds_the_card_shows_without_a_sound_and_takes_over_when_that_fails()
+    {
+        using var k = Make();
+        var pc = Guid.NewGuid();
+        k.Api.NotifierHere = pc;
+        var cut = k.Ctx.Render<MeetingRingCard>();
+        var ring = Ring();
+        await cut.InvokeAsync(() => k.Calls.ShowMeetingRingAsync(ring));
+        await cut.InvokeAsync(() => k.Calls.OnMeetingRingSounding(new(ring.RingId, pc, true, null)));
+        await Task.Delay(MeetingRingSound.Wait + TimeSpan.FromMilliseconds(300));
+        Assert.NotNull(cut.Find(".callx-accept"));
+        Assert.NotNull(cut.Find(".callx-decline"));
+        Assert.Empty(k.Ctx.JSInterop.Invocations["ipopAudio.playRingtone"]);
+        await cut.InvokeAsync(() => k.Calls.OnMeetingRingSounding(new(ring.RingId, pc, false, "failed")));
+        cut.WaitForAssertion(() => Assert.Single(k.Ctx.JSInterop.Invocations["ipopAudio.playRingtone"]));
     }
 
     [Fact]

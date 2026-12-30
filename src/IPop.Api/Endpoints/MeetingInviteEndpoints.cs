@@ -53,6 +53,8 @@ public static class MeetingInviteEndpoints
         g.MapGet("/rings", async (HttpContext http, IPopDbContext db, MeetingRings rings, CancellationToken ct) =>
             await MeetingRoomEndpoints.UserIdAsync(http, db, ct) is { } me ? Results.Ok(await rings.LiveAsync(me, ct)) : Results.Unauthorized());
 
+        g.MapPost("/rings/{ringId:guid}/sounding", MeetingRingSounding.TellAsync);
+
         // decline = "can't go" (they may still join later); join = the person is on the way in, other devices stop ringing.
         g.MapPost("/meetings/{id:guid}/ring/answer", async (Guid id, RingAnswerRequest req, HttpContext http, IPopDbContext db, MeetingRingSignal signal,
             CancellationToken ct) =>

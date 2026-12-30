@@ -103,7 +103,8 @@ public sealed class MeetingRingSignal(IPopDbContext db, MeetingRings rings, IHub
     public async Task DeclineMeetingAsync(Guid userId, Guid meetingId, CancellationToken ct)
     {
         var answered = await MeetingEndpoints.ApplyRsvpAsync(db, meetingId, userId, "decline", null, ct);
-        await SettleAsync(userId, meetingId, MeetingRingEvents.Declined, ct);
+        // The answer is saved: from here on a browser that closes must not leave the other devices ringing.
+        await SettleAsync(userId, meetingId, MeetingRingEvents.Declined, CancellationToken.None);
         if (answered != MeetingEndpoints.RsvpResult.Applied) return;   // taken off the meeting meanwhile
         await MeetingNeeds.SettledAsync(db, needs, realtime, meetingId, userId, log);
         push.Notify();

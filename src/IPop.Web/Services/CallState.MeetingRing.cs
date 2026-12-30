@@ -27,12 +27,22 @@ public partial class CallState
     public event Action<MeetingRingAnsweredDto>? MeetingRingAnswered;
 
     private CancellationTokenSource? _ringTimer;
+    private MeetingRingSound? _ringSound;
+    private sealed record ThisPcDto(List<Guid>? ThisPcRingDevices = null);
+
+    /// Tests set the clock.
+    internal TimeProvider RingClock { get; set; } = TimeProvider.System;
+    private MeetingRingSound RingSound => _ringSound ??= new(
+        async () => (await _auth.GetResultAsync<ThisPcDto>("/api/notifier/me")).Value?.ThisPcRingDevices ?? [],
+        async () => { if (!_auth.IsBusy) try { await _js.InvokeVoidAsync("ipopAudio.playRingtone"); } catch (JSException) { } },
+        async () => { try { await _js.InvokeVoidAsync("ipopAudio.stopAudioTones"); } catch (JSException) { } }, RingClock);
     private bool _ringWatched;
 
     private void WatchMeetingRings(HubConnection hub)
     {
         hub.On<MeetingRingDto>(MeetingRingEvents.Ring, ShowMeetingRingAsync);
         hub.On<MeetingRingEndedDto>(MeetingRingEvents.Ended, OnMeetingRingEndedAsync);
+        hub.On<MeetingRingSoundingDto>(MeetingRingEvents.Sounding, OnMeetingRingSounding);
         hub.On<MeetingRingAnsweredDto>(MeetingRingEvents.Answered, a => MeetingRingAnswered?.Invoke(a));
         hub.Reconnected += _ => LoadMeetingRingsAsync();
         if (!_ringWatched)
@@ -50,6 +60,8 @@ public partial class CallState
         if (MeetingRing?.MeetingId == e.MeetingId) await CloseMeetingRingAsync(e.Reason);
         MeetingRingSettled?.Invoke(e.MeetingId);
     }
+
+    internal void OnMeetingRingSounding(MeetingRingSoundingDto word) => _ringSound?.Heard(word);
 
     /// Opened or reconnected while it rings.
     private async Task LoadMeetingRingsAsync()
@@ -84,7 +96,7 @@ public partial class CallState
         _ringTimer?.Cancel();
         var timer = _ringTimer = new CancellationTokenSource();
         StateChanged?.Invoke();
-        if (!_auth.IsBusy) try { await _js.InvokeVoidAsync("ipopAudio.playRingtone"); } catch (JSException) { }
+        RingSound.Start(ring.RingId);
         _ = ExpireAsync(ring, timer.Token);
     }
 
@@ -100,6 +112,7 @@ public partial class CallState
     {
         if (MeetingRing is not { } ring) return;
         MeetingRing = null;
+        _ringSound?.End();
         _ringTimer?.Cancel();
         if (silence) try { await _js.InvokeVoidAsync("ipopAudio.stopAudioTones"); } catch (JSException) { }
         MeetingRingClosed?.Invoke(ring, reason);
