@@ -104,10 +104,10 @@ public static partial class MeetingEndpoints
     /// After any answer: the ring ends and nothing waits for it any more. The invitation is read too, unless an assistant
     /// answered (the person has not seen it then).
     private static async Task CloseInvitationAsync(HttpContext http, IPopDbContext db, IRealtime realtime, Guid meetingId, Guid attendee, string? response,
-        bool byDelegate, CancellationToken ct)
+        bool byDelegate)
     {
         var declined = string.Equals(response?.Trim(), "decline", StringComparison.OrdinalIgnoreCase);
-        await IPop.Api.MeetingRooms.MeetingRingSignal.RepliedAsync(http, attendee, meetingId, declined, ct);
+        await IPop.Api.MeetingRooms.MeetingRingSignal.RepliedAsync(http, attendee, meetingId, declined, CancellationToken.None);   // the answer is saved: a closed tab changes nothing
         if (byDelegate) { await IPop.Infrastructure.Meetings.MeetingNeeds.AnsweredAsync(db, NeedsOf(http), meetingId, attendee, NotifyLog(http)); return; }
         await IPop.Infrastructure.Meetings.MeetingNeeds.SettledAsync(db, NeedsOf(http), realtime, meetingId, attendee, NotifyLog(http));
         http.RequestServices.GetService<IPop.Infrastructure.Notifications.Push.PushQueue>()?.Notify();

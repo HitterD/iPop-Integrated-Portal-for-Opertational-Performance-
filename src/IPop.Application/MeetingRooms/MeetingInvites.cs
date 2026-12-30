@@ -27,11 +27,18 @@ public record MeetingRingEndedDto(Guid RingId, Guid MeetingId, string Reason);
 /// "meetingRingAnswered" to the one who invited: "Reinge can't join".
 public record MeetingRingAnsweredDto(Guid MeetingId, Guid UserId, string Name, string Answer);
 
+/// "meetingRingSounding": the Notifier on one of this person's PCs is sounding the ring now, or just stopped
+/// (<paramref name="Reason"/>). DeviceId is the row of that PC, never its key.
+public record MeetingRingSoundingDto(Guid RingId, Guid DeviceId, bool Sounding, string? Reason);
+
 public static class MeetingRingEvents
 {
     public const string Ring = "meetingRing", Ended = "meetingRingEnded", Answered = "meetingRingAnswered";
     public const string Joined = "joined", Declined = "declined", Cancelled = "cancelled", Removed = "removed";
     /// Said yes or maybe without going in (Notifications, Calendar, mail…).
     public const string Replied = "replied";
+    public const string Sounding = "meetingRingSounding";
+    /// Why the Notifier stopped sounding: closed with X, the sound could not play, or the card is over.
+    public const string SoundDismissed = "dismissed", SoundFailed = "failed", SoundEnded = "ended";
     public static readonly TimeSpan Lasts = TimeSpan.FromSeconds(30);
 }
