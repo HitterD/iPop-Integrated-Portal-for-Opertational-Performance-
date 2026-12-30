@@ -125,6 +125,27 @@ public class MeetingChatUiTests
     }
 
     [Fact]
+    public async Task A_picture_the_server_left_out_is_named_and_the_rest_counts_as_sent()
+    {
+        using var ctx = Context(out var state);
+        var send = ctx.JSInterop.Setup<MeetingRoomState.ChatUploadAnswer?>("ipopMeetingChat.send", _ => true);
+        var cut = ctx.Render<MeetingRoomOverlay>();
+        cut.Find("button.mr-chat-btn").Click();
+        var panel = cut.FindComponent<MeetingChatPanel>();
+        await cut.InvokeAsync(() => panel.Instance.OnChatPicked([Pick("cut")], []));
+        await cut.InvokeAsync(() => panel.Instance.OnChatEnter("just this"));
+
+        // No picture could be opened: the answer is the text alone.
+        var id = state.ChatOutbox.Single().Id;
+        send.SetResult(new() { Status = 200, Body = JsonSerializer.Serialize(new { id, userId = Me, name = "Andi Pratama", text = "just this",
+            sentAt = "2026-12-30T03:00:00Z", kind = "text", refused = new[] { "cut.png" } }) });
+        cut.WaitForAssertion(() => Assert.Contains("can’t be opened as a picture.", cut.Find(".mc-err").TextContent));
+        Assert.Contains("cut.png", cut.Find(".mc-err").TextContent);
+        Assert.Empty(state.ChatOutbox);
+        Assert.Contains("just this", Assert.Single(cut.FindAll(".mr-m")).TextContent);
+    }
+
+    [Fact]
     public async Task Sender_sees_delete_on_their_own_and_the_organizer_on_all_and_everyone_sees_it_gone()
     {
         using var ctx = Context(out var state);

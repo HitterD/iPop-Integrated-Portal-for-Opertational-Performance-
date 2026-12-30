@@ -162,13 +162,18 @@ public sealed partial class MeetingRoomState
         var answer = await PostPicturesAsync(room.Key, s);
         // An expired token: this upload does not go through AuthState, so it asks for a new one itself.
         if (answer.Status == 401 && await auth.TryRestoreAsync()) answer = await PostPicturesAsync(room.Key, s);
+        var sent = answer.Status is >= 200 and < 300;
+        // Said first: the relay can have taken the outbox line already.
+        if (sent && Room?.Key == room.Key && Refused(answer.Body) is { Count: > 0 } left) { ChatRefusals = left; ChatVersion++; Raise(); }
         if (!outbox.Contains(s)) return;   // cancelled, left the room, or the relay was faster than this answer
-        if (answer.Status is >= 200 and < 300)
+        if (sent)
         {
             ChatLine? line = null;
             try { line = JsonSerializer.Deserialize<ChatLine>(answer.Body ?? "", ChatJson); } catch (JsonException) { }
             if (line is not null && Valid(line)) Merge(line, countUnread: false);
-            else { outbox.Remove(s); ReleasePicks(s.Images); _ = LoadChatAsync(); }
+            else _ = LoadChatAsync();
+            // Still waiting: no readable answer, or only the text went because no picture could be opened.
+            if (outbox.Remove(s)) ReleasePicks(s.Images);
         }
         else
         {
@@ -187,6 +192,17 @@ public sealed partial class MeetingRoomState
                 auth.AccessToken, s.Text, s.Images.Select(i => i.Id).ToArray(), selfRef) ?? new();
         }
         catch (Exception e) when (e is JSException or JSDisconnectedException or TaskCanceledException or InvalidOperationException) { return new(); }
+    }
+
+    /// The pictures the server could not open; the rest of the message was sent.
+    private static IReadOnlyList<ChatRefusal> Refused(string? body)
+    {
+        try
+        {
+            return [.. JsonSerializer.Deserialize<JsonElement>(body ?? "").GetProperty("refused").EnumerateArray()
+                .Select(n => new ChatRefusal(n.GetString() ?? "Image", "can’t be opened as a picture."))];
+        }
+        catch (Exception e) when (e is JsonException or InvalidOperationException or KeyNotFoundException) { return []; }
     }
 
     private static string? Message(string? body)

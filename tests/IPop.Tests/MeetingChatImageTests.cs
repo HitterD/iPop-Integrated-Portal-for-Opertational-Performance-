@@ -85,6 +85,7 @@ public sealed class MeetingChatImageTests : IDisposable
     }
 
     private CancellationToken request;
+    private IConfiguration config = Cfg;
 
     private async Task<(IResult Result, MeetingChatMessageDto? Message)> Send(User u, string? text, Guid? id = null, params (string Name, byte[] Bytes)[] pics)
     {
@@ -96,7 +97,7 @@ public sealed class MeetingChatImageTests : IDisposable
         http.Request.ContentType = body.Headers.ContentType!.ToString();
         http.Request.Body = new MemoryStream(await body.ReadAsByteArrayAsync());
         using var db = t.Verify();
-        var r = await MeetingChatEndpoints.SendAsync("kalosi", http, db, Chat(db), files, new Env(_root), Cfg, null, request);
+        var r = await MeetingChatEndpoints.SendAsync("kalosi", http, db, Chat(db), files, new Env(_root), config, null, request);
         return (r, (r as IValueHttpResult)?.Value as MeetingChatMessageDto);
     }
 
@@ -138,13 +139,87 @@ public sealed class MeetingChatImageTests : IDisposable
     public async Task What_is_not_a_picture_is_refused_by_its_content_and_nothing_is_stored()
     {
         var svg = Encoding.UTF8.GetBytes("<svg xmlns=\"http://www.w3.org/2000/svg\"><script>alert(1)</script></svg>");
-        foreach (var (name, bytes) in new[] { ("a.svg", svg), ("a.png", svg), ("a.jpg", Encoding.UTF8.GetBytes("<html>")), ("a.png", Picture("bmp")), ("cut.png", Picture("png")[..30]) })
+        foreach (var (name, bytes) in new[] { ("a.svg", svg), ("a.png", svg), ("a.jpg", Encoding.UTF8.GetBytes("<html>")), ("a.png", Picture("bmp")) })
             Assert.Equal("not_supported", Code((await Send(org, "x", null, ("ok.png", Picture("png")), (name, bytes))).Result));
         Assert.Equal("file_too_large", Code((await Send(org, "x", null, ("big.png", new byte[MeetingChat.MaxImageBytes + 1]))).Result));
         Assert.Equal("too_many_images", Code((await Send(org, "x", null, [.. Enumerable.Range(0, 6).Select(n => ($"{n}.png", Picture("png")))])).Result));
         Assert.Equal("file_required", Code((await Send(org, "x")).Result));
         Assert.Empty(t.Verify().MeetingChatMessages);
         Assert.Equal(0, FilesOnDisk);
+    }
+
+    /// A PNG that stopped halfway: the header is whole, so a browser still shows it in the tray.
+    private static byte[] Cut() { var whole = Picture("png", 400, 300); return whole[..(whole.Length / 2)]; }
+
+    [Fact]
+    public async Task A_broken_picture_is_left_out_and_the_others_and_the_text_still_go()
+    {
+        var (r, m) = await Send(org, "look", null, ("ok.png", Picture("png")), ("cut.png", Cut()), ("stub.png", Picture("png")[..30]));
+        Assert.Null(Code(r));
+        Assert.Equal(["ok.png"], m!.Images!.Select(i => i.Name));
+        Assert.Equal(["cut.png", "stub.png"], m.Refused);
+        Assert.Equal(("look", 2), (m.Text, FilesOnDisk));
+
+        // Nothing but broken pictures: the text goes alone.
+        var id = Guid.NewGuid();
+        var (_, alone) = await Send(org, "just this", id, ("cut.png", Cut()));
+        Assert.Equal((id, "just this", false), (alone!.Id, alone.Text, alone.TextIsNote));
+        Assert.Null(alone.Images);
+        Assert.Equal(["cut.png"], alone.Refused);
+        Assert.Equal(2, t.Verify().MeetingChatMessages.Count());
+
+        // And with no text there is nothing to send.
+        var (only, _) = await Send(org, null, null, ("cut.png", Cut()));
+        Assert.Equal("not_supported", Code(only));
+        Assert.Equal((2, 2), (t.Verify().MeetingChatMessages.Count(), FilesOnDisk));
+    }
+
+    /// Damage the decoder answers with all kinds of exceptions, not only its own "invalid content".
+    [Theory]
+    [InlineData("webp", 30, -1)]   // animated, cut: InvalidOperationException
+    [InlineData("webp", 0, 24)]    // animated, one byte: ArgumentOutOfRangeException
+    [InlineData("webp", 0, 44)]    // animated, one byte: NullReferenceException
+    [InlineData("webp", 12, -1)]   // ImageFormatException
+    [InlineData("jpg", 21, -1)]    // NullReferenceException
+    [InlineData("png", 41, -1)]    // ArgumentOutOfRangeException
+    [InlineData("png", 49, -1)]    // IndexOutOfRangeException
+    public async Task No_damage_in_a_picture_fails_the_whole_message(string kind, int keep, int zeroAt)
+    {
+        using var img = new Image<Rgb24>(64, 48);
+        for (var y = 0; y < 48; y++) for (var x = 0; x < 64; x++) img[x, y] = new Rgb24((byte)(x * 7), (byte)(y * 11), (byte)(x * y));
+        using var ms = new MemoryStream();
+        if (kind == "webp") { using var red = new Image<Rgb24>(64, 48, Color.Red); img.Frames.AddFrame(red.Frames.RootFrame); img.SaveAsWebp(ms); }
+        else if (kind == "jpg") img.SaveAsJpeg(ms);
+        else img.SaveAsPng(ms);
+        var bytes = ms.ToArray();
+        if (keep > 0) bytes = bytes[..keep]; else bytes[zeroAt] = 0;
+
+        var (r, m) = await Send(org, "x", null, ("ok.png", Picture("png")), ("bad." + kind, bytes));
+        Assert.Null(Code(r));
+        Assert.Equal(["ok.png"], m!.Images!.Select(i => i.Name));
+        Assert.Equal(["bad." + kind], m.Refused);
+    }
+
+    [Fact]
+    public async Task A_file_server_that_says_nothing_fails_the_upload_and_trying_again_sends_once()
+    {
+        var nas = new Nas(); files = nas;
+        config = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?> { ["MeetingRooms:ChatUploadTimeoutSeconds"] = "1" }).Build();
+        var id = Guid.NewGuid();
+        foreach (var silent in new Func<string, bool>[] { f => !f.EndsWith(".thumb.jpg"), f => f.EndsWith(".thumb.jpg") })
+        {
+            nas.Silent = silent;
+            var (r, _) = await Send(org, "x", id, ("a.png", Picture("png")), ("b.png", Picture("png"))).WaitAsync(TimeSpan.FromSeconds(30));
+            Assert.Equal("storage_unavailable", Code(r));
+            Assert.Empty(t.Verify().MeetingChatMessages);
+            Assert.All(nas.Uploaded, p => Assert.Contains(p, nas.Deleted));   // also the one that was cut off
+        }
+        nas.Silent = null;
+        var (_, sent) = await Send(org, "x", id, ("a.png", Picture("png")), ("b.png", Picture("png")));
+        Assert.Equal(2, sent!.Images!.Count);
+        await CleanUp();
+        Assert.Single(t.Verify().MeetingChatMessages);
+        Assert.Equal(2, t.Verify().MeetingChatImages.Count());   // no "unsent" row is left
     }
 
     [Fact]

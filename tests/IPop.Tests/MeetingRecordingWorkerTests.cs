@@ -33,7 +33,9 @@ public class MeetingRecordingWorkerTests : IDisposable
         public bool HasServiceAccount { get; init; } = true;
         public string? ServiceServer => "ict";
         public Action? OnUpload { get; set; }
-        public Task UploadAsServiceAsync(string dir, string filename, Stream content, CancellationToken ct) { OnUpload?.Invoke(); if (FailUpload || filename == FailUploadFilename) throw new IOException("NAS offline"); Uploaded.Add($"{dir}/{filename}"); return Task.CompletedTask; }
+        /// A NAS that takes the file and then says nothing: the upload only ends when the caller gives up.
+        public Func<string, bool>? Silent { get; set; }
+        public Task UploadAsServiceAsync(string dir, string filename, Stream content, CancellationToken ct) { OnUpload?.Invoke(); if (FailUpload || filename == FailUploadFilename) throw new IOException("NAS offline"); Uploaded.Add($"{dir}/{filename}"); return Silent?.Invoke(filename) == true ? Task.Delay(Timeout.Infinite, ct) : Task.CompletedTask; }
         public Task DeleteAsServiceAsync(string path, CancellationToken ct) { if (path == FailDeletePath || FailDelete?.Invoke(path) == true) throw new IOException("delete failed"); Deleted.Add(path); return Task.CompletedTask; }
         public Task<Stream> DownloadAsServiceAsync(string path, CancellationToken ct) { Downloads++; return Task.FromResult<Stream>(DownloadStream?.Invoke() ?? new MemoryStream([1, 2, 3])); }
         public Task UploadAsync(Guid userId, string server, string dir, string filename, Stream content, CancellationToken ct) => throw new NotSupportedException();

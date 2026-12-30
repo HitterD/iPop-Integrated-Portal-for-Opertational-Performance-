@@ -117,8 +117,9 @@ public interface IMeetingRecordingService
 /// Pages loaded before pictures existed drop a line with an empty <paramref name="Text"/> or an unknown kind, so Text always
 /// says something: <paramref name="TextIsNote"/> marks a sentence written for them, which newer pages do not show.
 /// ImageCount is also set when the reader may not open the pictures (Images null): someone who only has the recording.
+/// Refused: only in the answer to sending pictures, the names of those that could not be opened and were left out.
 public record MeetingChatMessageDto(Guid Id, Guid UserId, string Name, string Text, DateTime SentAt, string Kind, int? OffsetSeconds,
-    bool TextIsNote = false, bool Deleted = false, IReadOnlyList<MeetingChatImageDto>? Images = null, int ImageCount = 0);
+    bool TextIsNote = false, bool Deleted = false, IReadOnlyList<MeetingChatImageDto>? Images = null, int ImageCount = 0, IReadOnlyList<string>? Refused = null);
 /// Its files: /api/meeting-rooms/chat/images/{Id} and …/{Id}/thumbnail.
 public record MeetingChatImageDto(Guid Id, string Name, long Size, string Mime, int Width, int Height);
 public record MeetingChatResult(MeetingChatMessageDto? Message, string? Error);
