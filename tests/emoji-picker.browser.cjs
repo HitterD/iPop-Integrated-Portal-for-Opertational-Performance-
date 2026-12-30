@@ -100,6 +100,13 @@ function sits(r, mode, what) {
   const clickAndOpen = async (page, which) => {
     await page.evaluate(OPEN(which));
     await page.waitForTimeout(120);
+    // The compose popup enters with a 140 ms animation from scale(.98). A rect read before it ends is drawn 1% small, so its
+    // right edge sits 3.44 px in (1504.56 vs 1508, JavaScript tests on Dec 17 and Dec 29). Wait for the popup's own animations
+    // to end; the hostile ancestors' drift never ends and is left alone.
+    await page.evaluate(sel => Promise.race([
+      Promise.all(document.getAnimations().filter(a => a.effect?.target?.closest?.(sel)).map(a => a.finished.catch(() => {}))),
+      new Promise(r => setTimeout(r, 2000)),
+    ]), `.${which.cls}`);
   };
   const realClick = async (page, sel) => { const b = await page.locator(sel).boundingBox(); await page.mouse.click(b.x + b.width / 2, b.y + b.height / 2); };
 
