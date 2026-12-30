@@ -1,7 +1,7 @@
 # LiveKit (group calls + meeting rooms), Egress (recordings) and ONLYOFFICE.
 #
 # LiveKit uses the host network: media flows straight between browsers and the node on
-# TCP 7881 + UDP 50000-50100 + TURN UDP 3478. It runs on a node labelled ipop/media=true
+# TCP 7881 + UDP 50000-50600 + TURN UDP 3478. It runs on a node labelled ipop/media=true
 # (ipop-01 preferred, ipop-02 standby) and advertises that node's own IP (NODE_IP), so after a
 # failover clients simply get the other node's address in their next join token.
 apiVersion: v1
@@ -15,7 +15,7 @@ data:
     rtc:
       tcp_port: 7881
       port_range_start: 50000
-      port_range_end: 50100
+      port_range_end: 50600
       use_external_ip: false
     turn:
       enabled: true
