@@ -38,6 +38,8 @@ test('keyboard counts as open when the visual viewport lost a quarter of the hei
   assert.equal(K.keyboardOpen(844, 844), false);
   assert.equal(K.keyboardOpen(844, 500), true);
   assert.equal(K.keyboardOpen(844, 700), false);
+  assert.equal(K.keyboardOpen(844, 508, 1.02), true, 'iOS reports scales a hair off 1');
+  assert.equal(K.keyboardOpen(844, 563, 1.5), false, 'pinch-zoom is not a keyboard');
 });
 
 test('calendar swipe listeners detach before a disposed reference can be invoked', () => {
@@ -80,4 +82,55 @@ test('keyboard inset: what the on-screen keyboard covers of the layout viewport'
   assert.equal(K.keyboardInset(844, 544, 0), 300, 'iOS: layout stays, visual viewport shrinks');
   assert.equal(K.keyboardInset(544, 544, 0), 0, 'Android resizes-content: nothing to add');
   assert.equal(K.keyboardInset(844, 860, 0), 0, 'never negative');
+});
+
+// ---- iOS keyboard: the shell is tied to the visible part (BIGIS 1059) ----
+function keyboardPage() {
+  const fs = require('node:fs'), vm = require('node:vm');
+  const on = {}, vars = new Map(), classes = new Set();
+  const vv = { height: 844, offsetTop: 0, scale: 1, addEventListener(name, fn) { on[name] = fn; } };
+  const document = {
+    body: { classList: { toggle: (c, v) => (v ? classes.add(c) : classes.delete(c)) } },
+    documentElement: { style: { setProperty: (k, v) => vars.set(k, v), removeProperty: k => vars.delete(k) } },
+  };
+  const root = { document, visualViewport: vv, innerHeight: 844 };
+  vm.runInNewContext(fs.readFileSync(path.join(__dirname, '..', 'src/IPop.Web/wwwroot/js/ph-kit.js'), 'utf8'), { window: root, document });
+  return (state, event = 'resize') => {
+    const { innerHeight = 844, ...rest } = state;
+    root.innerHeight = innerHeight; Object.assign(vv, { offsetTop: 0, scale: 1 }, rest);
+    on[event]();
+    return { open: classes.has('ph-kb-open'), vh: vars.get('--ph-vh'), vt: vars.get('--ph-vt'), kb: vars.get('--ph-kb') };
+  };
+}
+
+test('iOS keyboard open: the shell gets the visible height and top, whatever the pan', () => {
+  const at = keyboardPage();
+  assert.deepEqual(at({ height: 508 }), { open: true, vh: '508px', vt: '0px', kb: '336px' });
+  assert.deepEqual(at({ height: 508, offsetTop: 150 }, 'scroll'), { open: true, vh: '508px', vt: '150px', kb: '186px' });
+  assert.deepEqual(at({ height: 508, offsetTop: 336 }, 'scroll'), { open: true, vh: '508px', vt: '336px', kb: '0px' });
+});
+
+test('keyboard closed: height and top are removed, even while offsetTop is still stale', () => {
+  const at = keyboardPage();
+  at({ height: 508, offsetTop: 336 });
+  assert.deepEqual(at({ height: 844, offsetTop: 40 }), { open: false, vh: undefined, vt: undefined, kb: '0px' });
+});
+
+test('pinch-zoom and the Android page resize never tie the shell', () => {
+  const at = keyboardPage();
+  const zoom = at({ height: 563, scale: 1.5 });
+  assert.deepEqual([zoom.open, zoom.vh, zoom.vt], [false, undefined, undefined]);
+  assert.deepEqual(at({ height: 508, innerHeight: 508 }), { open: false, vh: undefined, vt: undefined, kb: '0px' });
+});
+
+test('keyboard css: shell tied without transform, Chat and Mail do not pad for the keyboard twice', () => {
+  const fs = require('node:fs');
+  const css = f => fs.readFileSync(path.join(__dirname, '..', 'src/IPop.Web/wwwroot/css/mobile', f), 'utf8');
+  const shell = css('shell.css').match(/body\.ph-kb-open \.shell \{([^}]*)\}/)[1];
+  assert.match(shell, /position: relative; top: var\(--ph-vt, 0px\); height: var\(--ph-vh, 100dvh\); min-height: 0;/);
+  assert.doesNotMatch(shell, /transform/, 'position: fixed sheets and dialogs live inside .shell');
+  assert.match(css('shell.css'), /body\.ph-kb-open \.main \{ height: 100%; min-height: 0; padding-bottom: 0; \}/);
+  assert.match(css('shell.css'), /body\.ph-kb-open \.main-panel \{ --m-safe-b: 0px; \}/);
+  assert.match(css('chat.css'), /body\.ph-kb-open \.chat-area\.m-detail \.conv-pane \{ padding-bottom: 0; \}/);
+  assert.match(css('mail.css'), /body\.ph-kb-open \.mlx\.m-detail \.mlx-read \{ padding-bottom: 0; \}/);
 });

@@ -276,6 +276,7 @@
   .chat-area .v6-smile, .chat-area .v6-send { width: 40px; height: 40px; }
   /* Composer rides on the on-screen keyboard (iOS keeps the layout height; --ph-kb from ph-kit.js). */
   .chat-area.m-detail .conv-pane { padding-bottom: var(--ph-kb, 0px); }
+  body.ph-kb-open .chat-area.m-detail .conv-pane { padding-bottom: 0; } /* the shell already ends at the keyboard */
   .chat-area .msg .bubble { -webkit-touch-callout: none; }
 
   /* CH3: long-press actions sheet. */

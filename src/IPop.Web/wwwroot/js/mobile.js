@@ -151,10 +151,16 @@
     // The fixed tab bar (and any fixed footer) also covers the page: keep the caret above it.
     const bar = document.querySelector('.m-tabbar');
     if (bar && getComputedStyle(bar).display !== 'none') bottom = Math.min(bottom, bar.getBoundingClientRect().top);
+    const scrollers = [];
+    for (let a = el.parentElement; a; a = a.parentElement) {
+      if (/(auto|scroll)/.test(getComputedStyle(a).overflowY) && a.scrollHeight > a.clientHeight) scrollers.push(a);
+    }
+    // iOS keyboard: the page ends at the keyboard (css/mobile/shell.css), so a bar under its scrolling area
+    // (Mail's Reply / Forward) can hide the caret: stay above that edge. Fixed sheets did not shrink.
+    if (document.body.classList.contains('ph-kb-open') && el.closest('.main-panel')) for (const a of scrollers) bottom = Math.min(bottom, a.getBoundingClientRect().bottom);
     let d = revealDelta(caretRect(el), top, bottom);
-    for (let a = el.parentElement; d && a; a = a.parentElement) {
-      const cs = getComputedStyle(a);
-      if (!/(auto|scroll)/.test(cs.overflowY) || a.scrollHeight <= a.clientHeight) continue;
+    for (const a of scrollers) {
+      if (!d) break;
       const before = a.scrollTop; a.scrollTop += d; d -= a.scrollTop - before;
     }
     if (d) root.scrollBy(0, d);

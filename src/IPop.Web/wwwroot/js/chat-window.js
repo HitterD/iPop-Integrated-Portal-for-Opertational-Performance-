@@ -33,8 +33,13 @@
     return null;
   }
 
+  /** The list got shorter while the reader was at the newest message (gap = px below the view before that). */
+  function keepsNewest(gap, was, now) {
+    return now < was && gap < 80;
+  }
+
   if (typeof module === 'object' && module.exports) {
-    module.exports = { computeWindowAction, estimateTargetIndex, DEFAULT_STEP };
+    module.exports = { computeWindowAction, keepsNewest, estimateTargetIndex, DEFAULT_STEP };
   }
   if (!root || !root.document) return;
 
@@ -228,6 +233,9 @@
           const w = list.clientWidth || 0;
           const h = list.clientHeight || 0;
           if (w !== lastW || h !== lastH) {
+            // Phone keyboard: the list got shorter. A reader at the newest message stays there.
+            const gap = list.scrollHeight - list.scrollTop - lastH;
+            if (keepsNewest(gap, lastH, h) && ipop.mobile && ipop.mobile.isMobile()) list.scrollTop = list.scrollHeight;
             lastW = w;
             lastH = h;
             s.dirty = true;

@@ -28,9 +28,10 @@
     return 'desktop';
   }
 
-  /** On-screen keyboard: the visual viewport lost more than a quarter of the layout height. */
-  function keyboardOpen(layoutHeight, visualHeight) {
-    return layoutHeight > 0 && visualHeight < layoutHeight * 0.75;
+  /** On-screen keyboard: the visual viewport lost more than a quarter of the layout height.
+      A pinch-zoom shrinks it as well, so only at (about) scale 1. */
+  function keyboardOpen(layoutHeight, visualHeight, scale) {
+    return layoutHeight > 0 && visualHeight < layoutHeight * 0.75 && Math.abs((scale || 1) - 1) < 0.05;
   }
 
   /** Long-press (Wave 2, CH3): held 450 ms without moving more than 10 px (a move is a scroll). */
@@ -61,9 +62,15 @@
     const kb = () => {
       if (!document.body) return;
       const vv = root.visualViewport;
-      document.body.classList.toggle('ph-kb-open', keyboardOpen(root.innerHeight, vv.height));
+      const open = keyboardOpen(root.innerHeight, vv.height, vv.scale);
+      const css = document.documentElement.style;
+      document.body.classList.toggle('ph-kb-open', open);
+      // iOS pans the page under the keyboard: css/mobile/shell.css ties the shell to the visible part.
+      // Removed on close, so a late offsetTop never leaves the page shifted.
+      if (open) { css.setProperty('--ph-vh', vv.height + 'px'); css.setProperty('--ph-vt', vv.offsetTop + 'px'); }
+      else { css.removeProperty('--ph-vh'); css.removeProperty('--ph-vt'); }
       // Phone composers (chat, mail quick reply, meeting chat) sit on the keyboard: --ph-kb lifts them.
-      document.documentElement.style.setProperty('--ph-kb', keyboardInset(root.innerHeight, vv.height, vv.offsetTop) + 'px');
+      css.setProperty('--ph-kb', keyboardInset(root.innerHeight, vv.height, vv.offsetTop) + 'px');
     };
     root.visualViewport.addEventListener('resize', kb);
     root.visualViewport.addEventListener('scroll', kb);
