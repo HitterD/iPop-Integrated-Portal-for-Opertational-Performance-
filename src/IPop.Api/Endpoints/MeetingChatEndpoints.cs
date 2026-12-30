@@ -81,23 +81,38 @@ public static class MeetingChatEndpoints
         if (text.Trim().Length > MeetingChat.MaxLength) return MeetingRoomEndpoints.ChatSendResponse(new(null, "too_long"));
         if (await chat.SentAsync(me, meetingId, messageId, ct) is { } already) return Results.Ok(already);
 
-        // Every file is checked before the first one is stored.
+        // Every file is checked before the first one is stored. A damaged picture is left out; the rest still goes.
+        var broken = new List<string>();
         var pictures = new List<(IFormFile File, string Name, string Mime, byte[] Thumb, int Width, int Height)>();
         foreach (var file in form.Files)
         {
             var name = ChatEndpoints.SanitizeFileName(file.FileName);
             if (file.Length > MeetingChat.MaxImageBytes) return Refuse(422, "file_too_large", $"'{name}' is larger than 10 MB.");
             await using var content = file.OpenReadStream();
-            if (Inspect(content) is not { } format) return Refuse(422, "not_supported", $"'{name}' is not a JPG, PNG, WebP or GIF picture.");
+            if (Inspect(content) is not { } format)
+            {
+                if (!StartsAsPicture(content)) return Refuse(422, "not_supported", $"'{name}' is not a JPG, PNG, WebP or GIF picture.");
+                broken.Add(name);
+                continue;
+            }
             content.Position = 0;
             var made = ChatEndpoints.TryCreateThumbnail(content, ChatEndpoints.ImageThumbMaxEdge, out var thumb, out var w, out var h);
             if (made == ChatEndpoints.ThumbResult.TooManyPixels)
                 return Refuse(422, "image_too_large", $"'{name}' is larger than {ChatEndpoints.MaxImageMegapixels} megapixels. Send a smaller picture.");
-            if (made != ChatEndpoints.ThumbResult.Ok || thumb is null) return Refuse(422, "not_supported", $"'{name}' cannot be opened as a picture.");
+            if (made != ChatEndpoints.ThumbResult.Ok || thumb is null) { broken.Add(name); continue; }
             var (width, height) = format.Turned ? (h!.Value, w!.Value) : (w!.Value, h!.Value);
             pictures.Add((file, NameFor(name, format.Extensions), format.Mime, thumb, width, height));
         }
 
+        if (pictures.Count == 0)
+        {
+            if (text.Trim().Length == 0) return Refuse(422, "not_supported", $"'{broken[0]}' cannot be opened as a picture.");
+            var alone = await chat.SendAsync(me, key, text, ct, messageId);
+            return MeetingRoomEndpoints.ChatSendResponse(WithRefused(alone, broken));
+        }
+
+        // A file server that takes a file and then says nothing would leave the sender on "Sending" for the gateway's 30 minutes.
+        var patience = TimeSpan.FromSeconds(cfg.GetValue("MeetingRooms:ChatUploadTimeoutSeconds", 60));
         var folder = $"/{(cfg["Synology:ChatFolder"] ?? "/home/chat").Trim().Trim('/')}/meetings/{meetingId}";
         var stored = new List<MeetingChatStoredImage>();
         var tried = new List<(Guid Id, string Path, string Thumbnail)>();   // written down before the upload: it can stop halfway
@@ -111,8 +126,14 @@ public static class MeetingChatEndpoints
                 var unique = $"{id:N}{Path.GetExtension(p.Name)}";
                 var place = local ? $"chat-files/{meetingId:N}" : folder;   // as StoreAttachmentBytesAsync does
                 tried.Add((id, $"{place}/{unique}", $"{place}/{id:N}.thumb.jpg"));
-                var s = await ChatEndpoints.StoreAttachmentBytesAsync(http, files, env, meetingId, folder, unique, id, p.File, $"{id:N}.thumb.jpg", p.Thumb, isImage: true, ct);
+                using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                deadline.CancelAfter(patience);
+                (string Server, string StoredPath, string? ThumbnailPath, IResult? Error) s;
+                try { s = await ChatEndpoints.StoreAttachmentBytesAsync(http, files, env, meetingId, folder, unique, id, p.File, $"{id:N}.thumb.jpg", p.Thumb, isImage: true, deadline.Token); }
+                catch (OperationCanceledException) when (!ct.IsCancellationRequested) { return Silent(); }
                 if (s.Error is not null) return s.Error;
+                // A thumbnail that timed out is swallowed inside: a silent file server must not count as sent.
+                if (deadline.IsCancellationRequested && !ct.IsCancellationRequested) return Silent();
                 stored.Add(new(id, p.Name, p.File.Length, p.Mime, s.Server, s.StoredPath, s.ThumbnailPath, p.Width, p.Height));
                 if (cache is not null && s.Server != "local" && s.ThumbnailPath is { } kept && kept != s.StoredPath)
                     await cache.KeepAsync(s.Server, kept, p.Thumb, ct);
@@ -120,12 +141,27 @@ public static class MeetingChatEndpoints
             var result = await chat.SendImagesAsync(me, key, meetingId, messageId, text, stored, ct);
             // A second try that arrived while the first was still saving gets the first one's message: these copies go.
             saved = result.Message?.Images?.Any(i => i.Id == stored[0].Id) == true;
-            return MeetingRoomEndpoints.ChatSendResponse(result);
+            return MeetingRoomEndpoints.ChatSendResponse(WithRefused(result, broken));
         }
         finally
         {
             if (!saved) await DiscardAsync(http, db, files, cache, env, meetingId, local ? "local" : files.ServiceServer!, tried, [.. stored.Select(x => x.Id)]);
         }
+    }
+
+    private static IResult Silent() => Refuse(503, "storage_unavailable", "The file server is not reachable right now. Try again in a moment.");
+
+    private static MeetingChatResult WithRefused(MeetingChatResult result, List<string> broken) =>
+        broken.Count == 0 || result.Message is not { } m ? result : result with { Message = m with { Refused = broken } };
+
+    /// The first bytes say JPG, PNG, WebP or GIF: a picture that is damaged, not some other kind of file.
+    private static bool StartsAsPicture(Stream content)
+    {
+        content.Position = 0;
+        Span<byte> head = stackalloc byte[12];
+        head = head[..content.ReadAtLeast(head, head.Length, throwOnEndOfStream: false)];
+        return head.StartsWith((ReadOnlySpan<byte>)[0xFF, 0xD8, 0xFF]) || head.StartsWith((ReadOnlySpan<byte>)[0x89, 0x50, 0x4E, 0x47])
+            || head.StartsWith("GIF8"u8) || (head.Length == 12 && head.StartsWith("RIFF"u8) && head[8..].SequenceEqual("WEBP"u8));
     }
 
     /// Cancelled, refused or failed: nothing was sent, so nothing stays in storage, the picture whose upload was cut off included.
