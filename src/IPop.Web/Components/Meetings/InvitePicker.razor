@@ -307,8 +307,23 @@
 
     private async Task ToggleAsync(InvitePersonDto p)
     {
-        if (current.RemoveAll(c => c.Key == p.Key) == 0) current.Add(p);
+        var adding = current.RemoveAll(c => c.Key == p.Key) == 0;
+        if (adding) { current.Add(p); await ReadyForNextAsync(); }
         await PublishAsync();
+    }
+
+    /// After inviting: the search text goes and the cursor stays, ready for the next name.
+    private async Task ReadyForNextAsync()
+    {
+        if (query.Length > 0)
+        {
+            searchCts?.Cancel();
+            loading = false;
+            query = "";
+            await ShowSuggestionsAsync();
+            active = -1;                       // a second Enter must not add whoever is first now
+        }
+        await FocusInputAsync();
     }
 
     private async Task RemoveAsync(InvitePersonDto p)
@@ -334,6 +349,7 @@
         foreach (var p in pg.People)
             if (current.All(c => c.Key != p.Key)) current.Add(p);
         addedGroups.Add(pg.Group.Id);
+        await ReadyForNextAsync();
         await PublishAsync();
     }
 

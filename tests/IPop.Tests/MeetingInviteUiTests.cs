@@ -181,6 +181,65 @@ public class MeetingInviteUiTests
         cut.WaitForAssertion(() => Assert.Contains("Only the organizer can invite people.", cut.Find(".minv-note.bad").TextContent));
     }
 
+    // ---------------------------------------------------------------- BIGIS 1070: ready for the next name
+
+    [Fact]
+    public void Picking_a_searched_person_clears_the_search_and_keeps_the_cursor()
+    {
+        // The search finds Andi as a person only; the unfiltered list also holds the direct chat with Andi.
+        var api = new Api { Invitation = Dto(), WithPeople = true, PeopleOnly = true };
+        using var ctx = Context(api);
+        var cut = Panel(ctx);
+        cut.Find(".minv-s-chat").Click();
+        cut.WaitForAssertion(() => Assert.Equal(4, cut.FindAll(".minv-pick").Count));
+        cut.Find(".minv-search input").Input("finance");
+        cut.WaitForAssertion(() => Assert.Single(cut.FindAll(".minv-pick")));
+        var focused = Focuses(ctx);
+
+        cut.Find(".minv-pick").Click();
+
+        cut.WaitForAssertion(() => Assert.Equal(4, cut.FindAll(".minv-pick").Count));   // the whole list again, Andi once
+        Assert.Equal("", cut.Find(".minv-search input").GetAttribute("value"));
+        Assert.Equal("true", cut.FindAll(".minv-pick").Single(b => b.TextContent.Contains("Andi")).GetAttribute("aria-checked"));
+        Assert.Contains("Invite 1", cut.Find(".minv-send").TextContent);
+        Assert.Equal(focused + 1, Focuses(ctx));
+    }
+
+    [Fact]
+    public void Unchecking_keeps_what_was_typed()
+    {
+        var api = new Api { Invitation = Dto(), WithPeople = true, PeopleOnly = true };
+        using var ctx = Context(api);
+        var cut = Panel(ctx);
+        cut.Find(".minv-s-chat").Click();
+        cut.WaitForAssertion(() => Assert.Equal(4, cut.FindAll(".minv-pick").Count));
+        cut.FindAll(".minv-pick").Single(b => b.TextContent.Contains("Andi")).Click();
+        cut.Find(".minv-search input").Input("finance");
+        cut.WaitForAssertion(() => Assert.Contains(api.Paths, p => p.StartsWith("/api/chat/people")));
+        cut.WaitForAssertion(() => Assert.Single(cut.FindAll(".minv-pick")));
+        var focused = Focuses(ctx);
+
+        cut.Find(".minv-pick").Click();
+
+        Assert.Equal("finance", cut.Find(".minv-search input").GetAttribute("value"));
+        Assert.Contains("disabled", cut.Find(".minv-send").OuterHtml);
+        Assert.Equal(focused, Focuses(ctx));
+    }
+
+    [Fact]
+    public void On_a_phone_ticking_a_listed_chat_does_not_open_the_keyboard()
+    {
+        using var ctx = Context(new Api { Invitation = Dto(), WithPeople = true });
+        ctx.Services.GetRequiredService<PhoneState>().OnPhoneChanged(true);
+        var cut = Panel(ctx);
+        cut.Find(".minv-s-chat").Click();
+        cut.WaitForAssertion(() => Assert.Equal(4, cut.FindAll(".minv-pick").Count));
+        cut.FindAll(".minv-pick")[0].Click();
+        Assert.Equal(0, Focuses(ctx));
+    }
+
+    private static int Focuses(BunitContext ctx) => ctx.JSInterop.Invocations["Blazor._internal.domWrapper.focus"].Count;
+
     // ---------------------------------------------------------------- after booking
 
     [Fact]
@@ -394,6 +453,8 @@ public class MeetingInviteUiTests
         public Guid? FailRoom { get; set; }
         /// Two direct chats (Andi, Budi) next to the two groups.
         public bool WithPeople { get; set; }
+        /// Searching finds no chat, only Andi as a person.
+        public bool PeopleOnly { get; set; }
         public string? InviteAnswer { get; set; }
         public HttpStatusCode InviteStatus { get; set; } = HttpStatusCode.OK;
         public List<string> Invites { get; } = [];
@@ -409,6 +470,8 @@ public class MeetingInviteUiTests
             var path = uri.AbsolutePath;
             if (path.EndsWith("/invitation")) return Status == HttpStatusCode.OK ? Raw(Status, JsonSerializer.Serialize(Invitation, Web)) : Raw(Status, "{}");
             if (path == $"/api/meetings/{Meeting}" && MeetingJson is { } m) return Raw(MeetingStatus, m);
+            if (PeopleOnly && path == "/api/chat/rooms/search") return Raw(HttpStatusCode.OK, "{\"items\":[],\"total\":0,\"page\":1,\"pageSize\":15}");
+            if (PeopleOnly && path == "/api/chat/people") return Raw(HttpStatusCode.OK, $$"""{"items":[{"id":"{{Andi}}","name":"Andi","department":"Finance"}],"total":1,"page":1,"pageSize":8}""");
             if (path == "/api/chat/rooms" && uri.Query.Contains("groups"))
                 return Raw(HttpStatusCode.OK, $$"""{"items":[{"id":"{{Room1}}","type":"group","name":"Ops","lastMessageAt":"2026-12-22T02:00:00Z"},{"id":"{{Room2}}","type":"group","name":"ICT","lastMessageAt":"2026-12-22T01:00:00Z"}],"total":2,"page":1,"pageSize":15}""");
             if (path == $"/api/meeting-rooms/meetings/{Meeting}/invite" && InviteAnswer is { } answer)

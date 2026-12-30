@@ -29,7 +29,7 @@
         @foreach (var r in rows ?? [])
         {
             var on = picked.ContainsKey(r.Id);
-            <button type="button" class="minv-pick @(on ? "on" : "")" role="checkbox" aria-checked="@(on ? "true" : "false")" @key="r.Id" @onclick="() => Flip(r)">
+            <button type="button" class="minv-pick @(on ? "on" : "")" role="checkbox" aria-checked="@(on ? "true" : "false")" @key="r.Id" @onmousedown:preventDefault="true" @onclick="() => Flip(r)">
                 @if (r.Group) { <span class="minv-gav" style="@(r.Color is null ? null : $"background:{r.Color}")" aria-hidden="true"><i data-lucide="users"></i></span> }
                 else { <PersonAvatar UserId="@r.UserId" Name="@r.Name" Size="32" Decorative="true" /> }
                 <span class="minv-pt"><b>@r.Name</b>@if (r.Note is { Length: > 0 }) { <small>@r.Note</small> }</span>
@@ -63,13 +63,15 @@
 
     protected override async Task OnInitializedAsync() => rows = await FindAsync("", default);
 
-    private async Task SearchAsync(ChangeEventArgs e)
+    private Task SearchAsync(ChangeEventArgs e) => ShowFoundAsync(e.Value?.ToString() ?? "", 200);
+
+    private async Task ShowFoundAsync(string text, int delayMs)
     {
-        q = e.Value?.ToString() ?? "";
+        q = text;
         cts?.Cancel(); cts?.Dispose();
         cts = new CancellationTokenSource();
         var ct = cts.Token;
-        try { await Task.Delay(200, ct); } catch (TaskCanceledException) { return; }
+        try { await Task.Delay(delayMs, ct); } catch (TaskCanceledException) { return; }
         var found = await FindAsync(q.Trim(), ct);
         if (!ct.IsCancellationRequested && !disposed) rows = found;
     }
@@ -89,16 +91,30 @@
                     .Select(p => new Row(p.Id, p.Name, false, false, p.Id, p.Mark ?? p.Department, null)));
             }
             // What is picked stays in sight whatever is searched next.
-            return picked.Values.Concat(list.Where(r => !picked.ContainsKey(r.Id) && (r.UserId is not null || (r.Group && Text is not null)))).ToList();
+            var shown = picked.Values.Select(p => p.UserId).OfType<Guid>().ToHashSet();   // a person once, found as chat or as person
+            return picked.Values.Concat(list.Where(r => !picked.ContainsKey(r.Id) && !(r.UserId is { } u && shown.Contains(u))
+                && (r.UserId is not null || (r.Group && Text is not null)))).ToList();
         }
         catch (Exception e) when (e is HttpRequestException or TaskCanceledException or System.Text.Json.JsonException) { return picked.Values.ToList(); }
     }
 
-    private void Flip(Row r)
+    private async Task Flip(Row r)
     {
         if (sending) return;
         error = null;
-        if (!picked.Remove(r.Id)) picked[r.Id] = r;
+        if (picked.Remove(r.Id)) return;
+        picked[r.Id] = r;
+        // Picked: the search text goes and the cursor stays for the next name. Nothing typed on a phone: no keyboard pop-up.
+        if (q.Length == 0 && Phone.IsPhone) return;
+        var reload = q.Length > 0 ? ShowFoundAsync("", 0) : Task.CompletedTask;
+        await FocusSearchAsync();
+        await reload;
+    }
+
+    private async Task FocusSearchAsync()
+    {
+        try { await searchRef.FocusAsync(); }
+        catch (Exception e) when (e is JSException or InvalidOperationException or TaskCanceledException or JSDisconnectedException) { }
     }
 
     private async Task SendAsync()

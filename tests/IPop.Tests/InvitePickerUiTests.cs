@@ -193,6 +193,76 @@ public class InvitePickerUiTests
         Assert.Equal("false", cut.Find(".ip-in").GetAttribute("aria-expanded"));
     }
 
+    // ---------------------------------------------------------------- BIGIS 1070: ready for the next name
+
+    [Fact]
+    public void Picking_a_searched_person_clears_the_search_and_keeps_the_cursor()
+    {
+        var api = Fixture();
+        api.SearchResult = new([Fina], []);
+        using var ctx = Context(api);
+        List<InvitePersonDto>? sel = null;
+        var cut = Render(ctx, changed: v => sel = v);
+        cut.Find(".ip-in").Focus();
+        cut.Find(".ip-in").Input("fin");
+        cut.WaitForAssertion(() => Assert.NotNull(Row(cut, "Fina Oktaviani")));
+        var focused = Focuses(ctx);
+
+        Row(cut, "Fina Oktaviani").Click();
+
+        Assert.Equal(["Fina Oktaviani"], sel!.Select(p => p.Name).ToArray());
+        cut.WaitForAssertion(() => Assert.Equal("", cut.Find(".ip-in").GetAttribute("value")));
+        Assert.Equal("Suggested · people you meet often", cut.FindAll(".ip-sec")[0].TextContent.Trim());
+        Assert.Equal(focused + 1, Focuses(ctx));
+        // A second Enter must not add whoever happens to be first in the suggestions.
+        cut.Find(".ip-in").KeyDown("Enter");
+        Assert.Single(sel!);
+    }
+
+    [Fact]
+    public void Removing_a_person_keeps_what_was_typed()
+    {
+        var api = Fixture();
+        api.SearchResult = new([Fina], []);
+        using var ctx = Context(api);
+        List<InvitePersonDto>? sel = null;
+        var cut = Render(ctx, [Fina, Beny], changed: v => sel = v);
+        cut.Find(".ip-in").Focus();
+        cut.Find(".ip-in").Input("fin");
+        cut.WaitForAssertion(() => Assert.NotNull(Row(cut, "Fina Oktaviani")));
+
+        cut.Find(".ip-chip .xx[aria-label='Remove Beny Saputra']").Click();
+        Assert.Equal("fin", cut.Find(".ip-in").GetAttribute("value"));
+        Row(cut, "Fina Oktaviani").Click();                  // un-toggle from the list
+
+        Assert.Empty(sel!);
+        Assert.Equal("fin", cut.Find(".ip-in").GetAttribute("value"));
+    }
+
+    [Fact]
+    public void Confirming_a_searched_group_clears_the_search_and_keeps_the_cursor()
+    {
+        var api = Fixture();
+        api.SearchResult = new([], [new("chat", IctGroup, "ICT IPOP", 4, "#2e9e5b")]);
+        using var ctx = Context(api);
+        var cut = Render(ctx);
+        cut.Find(".ip-in").Focus();
+        cut.Find(".ip-in").Input("ict");
+        cut.WaitForAssertion(() => Assert.Equal("ict", cut.Find(".ip-row mark").TextContent.ToLowerInvariant()));
+        Row(cut, "ICT IPOP").Click();
+        cut.WaitForAssertion(() => cut.Find(".ip-toast"));
+        Assert.Equal("ict", cut.Find(".ip-in").GetAttribute("value"));   // asking is not adding yet
+        var focused = Focuses(ctx);
+
+        cut.Find(".ip-toast-yes").Click();
+
+        cut.WaitForAssertion(() => Assert.Equal("", cut.Find(".ip-in").GetAttribute("value")));
+        Assert.Equal(4, cut.FindAll(".ip-chip").Count);
+        Assert.Equal(focused + 1, Focuses(ctx));
+    }
+
+    private static int Focuses(BunitContext ctx) => ctx.JSInterop.Invocations["Blazor._internal.domWrapper.focus"].Count;
+
     [Fact]
     public void Capacity_warning_above_the_room_size()
     {

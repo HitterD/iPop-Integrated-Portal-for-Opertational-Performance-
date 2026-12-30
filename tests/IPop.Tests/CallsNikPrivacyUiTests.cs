@@ -149,6 +149,31 @@ public class CallsNikPrivacyUiTests
         cut.WaitForAssertion(() => Assert.Contains(api.Posts, p => p.Path == $"/api/calls/{room.Id}/invite" && p.Body.Contains($"\"{Peer}\"")));
     }
 
+    /// BIGIS 1070: after ringing someone the search is empty and the cursor is back in it.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void Add_person_clears_the_search_only_when_the_invite_went_through(bool ok)
+    {
+        var api = new Api { PostStatus = ok ? HttpStatusCode.OK : HttpStatusCode.Conflict };
+        api.Json["/api/directory/member-search"] = new[] { new MemberSearchRow("NIK-X", "Citra Dewi", null, "ICT", Peer) };
+        using var ctx = Context(api, out var calls);
+        var room = new CallRoomDto(Guid.NewGuid(), CallKind.User, CallStatus.Active, null, Me, DateTime.UtcNow, DateTime.UtcNow, null, null,
+            [new CallParticipantDto(Me, "NIK990001", "Bagas Tyo", CallParticipantStatus.Accepted, false, false, null)]);
+        typeof(CallState).GetProperty(nameof(CallState.Current))!.SetValue(calls, room);
+        var cut = ctx.Render<CallAddPerson>();
+        int Focuses() => ctx.JSInterop.Invocations["Blazor._internal.domWrapper.focus"].Count;
+
+        cut.Find("input").Input("Citra");
+        cut.WaitForElement(".callx-add-opt");
+        var focused = Focuses();
+        cut.Find(".callx-add-opt").Click();
+
+        cut.WaitForAssertion(() => Assert.Equal(focused + 1, Focuses()));
+        Assert.Equal(ok ? "" : "Citra", cut.Find("input").GetAttribute("value"));
+        Assert.Equal(ok ? 0 : 1, cut.FindAll(".callx-add-opt").Count);
+    }
+
     [Fact]
     public void Recents_row_with_only_a_NIK_still_calls_back_but_has_no_chat_link()
     {
@@ -209,6 +234,7 @@ public class CallsNikPrivacyUiTests
         public Dictionary<string, object?> Json { get; } = [];
         public List<(string Path, string Body)> Posts { get; } = [];
         public List<string> Gets { get; } = [];
+        public HttpStatusCode PostStatus { get; set; } = HttpStatusCode.NotFound;
 
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
         {
@@ -217,7 +243,7 @@ public class CallsNikPrivacyUiTests
             {
                 var body = request.Content is null ? "" : await request.Content.ReadAsStringAsync(ct);
                 lock (Posts) Posts.Add((path, body));
-                return new HttpResponseMessage(HttpStatusCode.NotFound);
+                return new HttpResponseMessage(PostStatus) { Content = new StringContent("null", Encoding.UTF8, "application/json") };
             }
             lock (Gets) Gets.Add(request.RequestUri.PathAndQuery);
             var hit = Json.FirstOrDefault(kv => path.StartsWith(kv.Key, StringComparison.Ordinal));
