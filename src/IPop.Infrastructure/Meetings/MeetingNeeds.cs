@@ -66,8 +66,21 @@ public static class MeetingNeeds
             .Select(x => new EventOf(x.MeetingId!.Value, x.Id)).ToListAsync(ct);
     }
 
+    /// Their invitation was read or taken away with a change that is saved now: every device looks again (the Notifier closes its popup
+    /// on this alone). Said here and not left to the push worker's "close" job: that worker can be off or behind. Assistants with
+    /// "Act on my behalf" had a copy.
+    private static Task TellAsync(IPopDbContext db, IRealtime realtime, IReadOnlyCollection<Guid> people, ILogger? log) =>
+        NeedsHelper.QuietlyAsync(log, "telling the devices", async () =>
+        {
+            if (people.Count == 0) return;
+            var niks = await db.Users.AsNoTracking().Where(u => people.Contains(u.Id)
+                    || db.CalendarDelegates.Any(d => d.DelegateId == u.Id && d.Level == DelegateLevel.Full && people.Contains(d.OwnerId)))
+                .Select(u => u.Nik).ToListAsync();
+            if (niks.Count > 0) await realtime.ToUsersAsync(niks, RealtimeEvents.NotificationsChanged);
+        });
+
     /// After a cancellation: of the meetings in <paramref name="before"/>, the invitations of those that are cancelled now.
-    public static Task CancelledAsync(IPopDbContext db, INotificationNeeds? needs, IReadOnlyCollection<EventOf> before, ILogger? log) =>
+    public static Task CancelledAsync(IPopDbContext db, INotificationNeeds? needs, IRealtime realtime, IReadOnlyCollection<EventOf> before, ILogger? log) =>
         NeedsHelper.QuietlyAsync(log, "cancelled meeting", async () =>
         {
             var ids = before.Select(e => e.MeetingId).Distinct().ToList();
@@ -76,26 +89,30 @@ public static class MeetingNeeds
             if (gone.Count == 0) return;
             var meetings = gone.Select(m => m.Id).ToList();
             var people = await db.MeetingAttendees.AsNoTracking().Where(a => meetings.Contains(a.MeetingId)).Select(a => a.UserId).Distinct().ToListAsync();
+            await TellAsync(db, realtime, people, log);
             await NeedsHelper.ResolveAsync(db, needs, people,
                 Keys(meetings, before.Where(e => meetings.Contains(e.MeetingId)), gone.Select(m => m.SourceMailId)), NotificationNeed.Rsvp);
         });
 
     /// After an edit: whoever of <paramref name="before"/> is no longer on the meeting. Their event and meeting notifications are
     /// already deleted (CalendarNotifications.StageRemovedAsync); the mail that invited them stays, but asks for nothing now.
-    public static Task RemovedAsync(IPopDbContext db, INotificationNeeds? needs, Guid meetingId, IReadOnlyCollection<Guid> before, ILogger? log) =>
+    public static Task RemovedAsync(IPopDbContext db, INotificationNeeds? needs, IRealtime realtime, Guid meetingId, IReadOnlyCollection<Guid> before, ILogger? log) =>
         NeedsHelper.QuietlyAsync(log, "person taken off a meeting", async () =>
         {
-            if (before.Count == 0 || await db.Meetings.AsNoTracking().Where(m => m.Id == meetingId).Select(m => m.SourceMailId).FirstOrDefaultAsync() is not { } mail) return;
+            if (before.Count == 0) return;
             var here = await db.MeetingAttendees.AsNoTracking().Where(a => a.MeetingId == meetingId).Select(a => a.UserId).ToListAsync();
-            await NeedsHelper.ResolveAsync(db, needs, before.Except(here).ToList(), Keys([], [], [mail]), NotificationNeed.Rsvp);
+            var gone = before.Except(here).ToList();
+            await TellAsync(db, realtime, gone, log);
+            if (gone.Count > 0 && await db.Meetings.AsNoTracking().Where(m => m.Id == meetingId).Select(m => m.SourceMailId).FirstOrDefaultAsync() is { } mail)
+                await NeedsHelper.ResolveAsync(db, needs, gone, Keys([], [], [mail]), NotificationNeed.Rsvp);
         });
 
     /// The same after an edit in Calendar, which knows the event.
-    public static Task RemovedFromEventAsync(IPopDbContext db, INotificationNeeds? needs, Guid eventId, IReadOnlyCollection<Guid> before, ILogger? log) =>
+    public static Task RemovedFromEventAsync(IPopDbContext db, INotificationNeeds? needs, IRealtime realtime, Guid eventId, IReadOnlyCollection<Guid> before, ILogger? log) =>
         NeedsHelper.QuietlyAsync(log, "person taken off an event", async () =>
         {
             if (before.Count > 0 && await db.CalendarEvents.AsNoTracking().Where(e => e.Id == eventId).Select(e => e.MeetingId).FirstOrDefaultAsync() is { } meetingId)
-                await RemovedAsync(db, needs, meetingId, before, log);
+                await RemovedAsync(db, needs, realtime, meetingId, before, log);
         });
 
     /// After an edit that may have moved these meetings: an invitation nobody answered yet waits until the new end. Only rows that

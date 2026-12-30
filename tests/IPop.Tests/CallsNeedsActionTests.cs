@@ -163,6 +163,65 @@ public sealed class CallsNeedsActionTests
         Assert.Empty(h.Open(h.Andi));
     }
 
+    /// Installed Notifiers look again only on notificationsChanged. No push worker runs here (as with Workers:Outbound=false): the
+    /// request itself must say it, and only once the invitation is no longer unread.
+    [Theory]
+    [InlineData("cancel in Calls")]
+    [InlineData("cancel in Calendar")]
+    [InlineData("cancel series")]
+    [InlineData("cancel following")]
+    [InlineData("taken off in Calls")]
+    [InlineData("taken off in Calendar")]
+    [InlineData("taken off a series")]
+    [InlineData("accept")]
+    [InlineData("decline")]
+    public async Task An_invitation_that_is_no_longer_unread_is_told_to_its_person_after_the_change(string how)
+    {
+        Host? host = null;
+        var stillUnread = new List<string>();
+        var realtime = new Hearing((nik, evt) =>
+        {
+            if (evt != RealtimeEvents.NotificationsChanged || host is null) return;
+            using var db = host.T.Verify();
+            if (db.NotificationDeliveries.Where(d => d.User.Nik == nik && d.Request.EventType == "meeting.invited").Any(NotificationViews.Unread)) stillUnread.Add(nik);
+        });
+        await using var h = host = await Host.StartAsync(realtime: realtime);
+        h.T.Db.CalendarDelegates.Add(new CalendarDelegate { Id = Guid.NewGuid(), OwnerId = h.Andi.Id, DelegateId = h.Budi.Id, Level = DelegateLevel.Full, CreatedAt = DateTime.UtcNow, UpdatedAt = DateTime.UtcNow });
+        h.T.Db.SaveChanges();
+        var ev = await h.PostAsync("/api/calendar/events", h.Org, Event("Evaluation", how is "cancel series" or "cancel following" or "taken off a series" ? "D;C:3" : null, h.Andi));
+        var (id, meeting) = (ev.GetProperty("id").GetGuid(), ev.GetProperty("meetingId").GetGuid());
+        realtime.Sent.Clear();
+        stillUnread.Clear();
+
+        var alone = new { title = "Evaluation", startAt = At, endAt = At.AddHours(1), attendeeIds = Array.Empty<Guid>(), attendeeNiks = Array.Empty<string>() };
+        await (how switch
+        {
+            "cancel in Calls" => h.PostAsync($"/api/meetings/{meeting}/cancel", h.Org, new { }),
+            "cancel in Calendar" => (Task)h.SendAsync(HttpMethod.Delete, $"/api/calendar/events/{id}", h.Org),
+            "cancel series" => h.SendAsync(HttpMethod.Delete, $"/api/calendar/events/{id}?scope=all", h.Org),
+            "cancel following" => h.SendAsync(HttpMethod.Delete, $"/api/calendar/events/{id}?scope=following", h.Org),
+            "taken off in Calls" => h.PutAsync($"/api/meetings/{meeting}", h.Org, alone),
+            "taken off in Calendar" => h.PutAsync($"/api/calendar/events/{id}", h.Org, alone),
+            "taken off a series" => h.PutAsync($"/api/calendar/events/{id}?scope=all", h.Org, alone),
+            _ => h.PostAsync($"/api/meetings/{meeting}/rsvp", h.Andi, new { response = how }),
+        });
+
+        Assert.Contains((h.Andi.Nik, RealtimeEvents.NotificationsChanged), realtime.Sent);
+        Assert.Empty(stillUnread);
+        if (how is "accept" or "decline") return;   // the assistant's own copy still tells them about it
+        Assert.Contains((h.Budi.Nik, RealtimeEvents.NotificationsChanged), realtime.Sent);
+    }
+
+    private sealed class Hearing(Action<string, string> heard) : IRealtime
+    {
+        public System.Collections.Concurrent.ConcurrentQueue<(string Nik, string Event)> Sent { get; } = [];
+        public Task ToAllAsync(string evt, object? payload = null, CancellationToken ct = default) => Task.CompletedTask;
+        public Task ToGroupAsync(string group, string evt, object? payload = null, CancellationToken ct = default) => Task.CompletedTask;
+        public Task ToUserAsync(string nik, string evt, object? payload = null, CancellationToken ct = default) => ToUsersAsync([nik], evt, payload, ct);
+        public Task ToUsersAsync(IEnumerable<string> niks, string evt, object? payload = null, CancellationToken ct = default)
+        { foreach (var n in niks) { Sent.Enqueue((n, evt)); heard(n, evt); } return Task.CompletedTask; }
+    }
+
     private sealed class SeriesRealtime : IRealtime
     {
         public System.Collections.Concurrent.ConcurrentQueue<(string Nik, string Event, object? Payload)> Sent { get; } = [];
