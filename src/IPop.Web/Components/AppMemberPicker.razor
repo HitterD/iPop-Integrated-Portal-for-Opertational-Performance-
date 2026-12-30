@@ -5,6 +5,7 @@
 @inject AuthState Auth
 @inject IJSRuntime JS
 @inject HttpClient Http
+@implements IDisposable
 
 <div class="member-picker" @ref="wrap">
     @if (Value is not null)
@@ -25,7 +26,7 @@
         <div class="member-picker-input">
             <i data-lucide="search"></i>
             <input placeholder="@(Placeholder ?? (AdminMode ? "Type a name or NIK..." : "Type a name..."))" value="@query"
-                   @oninput="OnInput" @onkeydown="OnKeyDown"
+                   @oninput="OnInput" @onkeydown="OnKeyDown" @onblur="OnBlur"
                    @ref="inputRef" aria-label="Search people" aria-expanded="@(results.Count > 0 ? "true" : "false")" />
             @if (loading)
             {
@@ -36,7 +37,8 @@
 
     @if (results.Count > 0 && Value is null)
     {
-        <div class="member-picker-pop" @ref="popRef" style="position:fixed;z-index:100" role="listbox" aria-label="People">
+        @* mousedown must not take the focus: leaving the input closes the list before the pick lands. *@
+        <div class="member-picker-pop" @ref="popRef" style="position:fixed;z-index:100" role="listbox" aria-label="People" @onmousedown:preventDefault>
             @{ var twins = MemberSearchRow.TwinNames(results); }
             @{ var tell = Detailed ? MailRecipientLabel.For(results.Concat(Existing ?? [])) : null; }
             @for (var i = 0; i < results.Count; i++)
@@ -44,7 +46,7 @@
                 var idx = i;
                 var r = results[i];
                 <button type="button" class="member-picker-opt @(activeIdx == idx ? "active" : "")" role="option" aria-selected="@(activeIdx == idx ? "true" : "false")"
-                        @onmousemove="() => activeIdx = idx" @onmousedown="() => Pick(r)">
+                        @onmousemove="() => Hover(idx)" @onmousedown="() => Pick(r)">
                     @if (tell is not null)
                     {
                         <PersonAvatar UserId="@MailRecipientKey.IdOf(r)" Nik="@(MailRecipientKey.IdOf(r) is null ? MailRecipientKey.Identity(r) : null)" Photo="@MailRecipientKey.PhotoUrl(Http.BaseAddress, r.PhotoId)" Name="@r.Name" Size="34" Decorative="true" />
@@ -93,9 +95,19 @@
     // The trimmed query the current `results` were fetched for; Enter only picks when it matches.
     private string resultsFor = "";
     private bool refocus;
+    private bool popOpen, skipRender, disposed;
+    private DotNetObjectReference<AppMemberPicker>? self;
+
+    protected override bool ShouldRender()
+    {
+        var render = !skipRender;
+        skipRender = false;
+        return render;
+    }
 
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
+        if (disposed) return;
         if (refocus)
         {
             refocus = false;
@@ -106,14 +118,59 @@
             }
         }
         await JS.InvokeVoidAsync("ipop.icons");
+        if (disposed) return;
         if (results.Count > 0)
         {
-            await JS.InvokeVoidAsync("ipop.positionPopup", inputRef, popRef);
+            popOpen = true;
+            await JS.InvokeVoidAsync("ipop.positionPopup", inputRef, popRef, self ??= DotNetObjectReference.Create(this));
         }
-        else
+        else if (popOpen)
         {
+            popOpen = false;
             await JS.InvokeVoidAsync("ipop.closePopup");
         }
+    }
+
+    /// Mouse moves over the row that is already active change nothing, so they do not render.
+    private void Hover(int idx)
+    {
+        if (activeIdx == idx) skipRender = true;
+        else activeIdx = idx;
+    }
+
+    /// Escape while the list is open (ipop.positionPopup stops the key, so the dialog behind stays open).
+    [JSInvokable] public Task CloseSuggestions() => InvokeAsync(() =>
+    {
+        if (disposed) return;
+        ResetSearch();
+        refocus = true;
+        StateHasChanged();
+    });
+
+    /// Leaving the box closes the list, and drops a search still on its way; the typed text stays.
+    private void OnBlur()
+    {
+        if (results.Count == 0 && !loading) return;
+        var typed = query;
+        ResetSearch();
+        query = typed;
+    }
+
+    /// The open list sits on body, so removing the picker does not remove it: take it back first.
+    public void Dispose()
+    {
+        disposed = true;
+        cts?.Cancel();
+        cts?.Dispose();
+        cts = null;
+        if (popOpen) _ = ReturnPopupAsync();
+        self?.Dispose();
+    }
+
+    private async Task ReturnPopupAsync()
+    {
+        try { await JS.InvokeVoidAsync("ipop.closePopup", popRef); }
+        catch (Exception e) when (e is JSException or JSDisconnectedException or OperationCanceledException) { /* page is going away */ }
     }
 
     private async Task OnInput(ChangeEventArgs e)

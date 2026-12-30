@@ -90,6 +90,9 @@ public class AppMemberPickerTests
                 .Add(c => c.ValueChanged, (MemberSearchRow? r) => Picked.Add(r)));
         }
 
+        /// The lists handed back to ipop.closePopup (the call made when the picker goes away).
+        public object?[] PopupsReturned() => [.. ctx.JSInterop.Invocations["ipop.closePopup"].SelectMany(i => i.Arguments)];
+
         public void Type(string text) => Cut.Find("input").Input(text);
         /// Awaited: KeyDown alone returns while the key is still queued if the dispatcher is busy, as it can be just
         /// after <see cref="Release"/>.
@@ -170,6 +173,68 @@ public class AppMemberPickerTests
             Assert.Equal("", cut.Find("input").GetAttribute("value"));
             Assert.Empty(cut.FindAll(".member-picker-opt"));
         });
+    }
+
+    private static async Task<Typing> Opened()
+    {
+        var t = new Typing();
+        t.Type("budi");
+        await t.Debounce();
+        Assert.Equal(["Person budi"], t.Options());
+        return t;
+    }
+
+    [Fact]
+    public async Task Escape_from_the_browser_closes_the_list_and_keeps_the_picker()
+    {
+        using var t = await Opened();
+        await t.Cut.InvokeAsync(t.Cut.Instance.CloseSuggestions);
+        Assert.Empty(t.Options());
+        Assert.Equal("", t.Cut.Find("input").GetAttribute("value"));
+        Assert.Equal("false", t.Cut.Find("input").GetAttribute("aria-expanded"));
+    }
+
+    [Fact]
+    public async Task Leaving_the_box_closes_the_list_but_keeps_the_text()
+    {
+        using var t = await Opened();
+        await t.Cut.Find("input").BlurAsync(new FocusEventArgs());
+        Assert.Empty(t.Options());
+        Assert.Empty(t.Cut.FindAll(".member-picker-empty"));
+        Assert.Equal("budi", t.Cut.Find("input").GetAttribute("value"));
+    }
+
+    [Fact]
+    public async Task A_search_still_running_when_the_box_is_left_opens_nothing()
+    {
+        using var t = new Typing();
+        t.Handler.HoldFor = "budi";
+        t.Type("budi");
+        await t.Debounce();
+        await t.Cut.Find("input").BlurAsync(new FocusEventArgs());
+        await t.Release();
+        Assert.Empty(t.Options());
+    }
+
+    [Fact]
+    public async Task Removing_the_picker_takes_its_open_list_off_the_page()
+    {
+        using var t = await Opened();
+        Assert.Empty(t.PopupsReturned());
+        t.Cut.Instance.Dispose();
+        Assert.IsType<Microsoft.AspNetCore.Components.ElementReference>(Assert.Single(t.PopupsReturned()));
+    }
+
+    [Fact]
+    public async Task Moving_the_mouse_over_the_active_name_does_not_render_again()
+    {
+        using var t = await Opened();
+        var before = t.Cut.RenderCount;
+        await t.Cut.Find(".member-picker-opt").MouseMoveAsync(new MouseEventArgs());
+        await t.Cut.Find(".member-picker-opt").MouseMoveAsync(new MouseEventArgs());
+        Assert.Equal(before, t.Cut.RenderCount);
+        await t.Enter();
+        Assert.Equal("NIK-budi", Assert.Single(t.Picked)!.Nik);
     }
 
     [Theory]
