@@ -29,7 +29,7 @@ public static class Sounds
     public static void Play(Notice n, NotifierSettings s) => Play(For(n), s, n.Long ? 2 : 1);
 
     /// A ringtone: repeats until disposed. null = sounds off.
-    public static IDisposable? Loop(string name, NotifierSettings s)
+    public static Tone? Loop(string name, NotifierSettings s)
     {
         if (!s.Sound || s.Volume <= 0) return null;
         try
@@ -41,16 +41,26 @@ public static class Sounds
                 AudioCategory = MediaPlayerAudioCategory.Alerts,
                 IsLoopingEnabled = true,
             };
-            player.MediaFailed += (_, e) => Log.Warn("sound", $"{name} not played: {e.Error}");
+            var tone = new Tone(player);
+            player.MediaFailed += (_, e) => { tone.Failed = true; Log.Warn("sound", $"{name} not played: {e.Error}"); };
             if (Environment.GetEnvironmentVariable("IPOP_NOTIFIER_QA_DIR") is { Length: > 0 })
             {
                 Log.Info("sound", "loop " + name);
                 player.PlaybackSession.PlaybackStateChanged += (p, _) => Log.Info("sound", $"{name} {p.PlaybackState} at {p.Position.TotalSeconds:0.0}s of {p.NaturalDuration.TotalSeconds:0.0}s");
             }
             player.Play();
-            return player;
+            return tone;
         }
         catch (Exception ex) { Log.Warn("sound", $"not played: {ex.GetType().Name}"); return null; }
+    }
+
+    /// A ringtone on the player, and whether it is really sounding.
+    public sealed class Tone(MediaPlayer player) : IDisposable
+    {
+        private bool disposed;
+        public volatile bool Failed;
+        public bool Playing => !disposed && !Failed && player.PlaybackSession.PlaybackState == MediaPlaybackState.Playing;
+        public void Dispose() { if (disposed) return; disposed = true; player.Dispose(); }
     }
 
     public static void Play(string? name, NotifierSettings s, int times = 1)

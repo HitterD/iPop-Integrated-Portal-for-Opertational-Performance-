@@ -8,7 +8,9 @@ public sealed partial class NotifierApp
     private RingFeed? ringFeed;
     private readonly RingGate<Notice> ringGate = new();
     private MeetingRingWindow? ringWindow;
-    private IDisposable? ringTone;
+    private Sounds.Tone? ringTone;
+    private RingSounding? ringSounding;
+    private readonly System.Windows.Forms.Timer soundBeat = new() { Interval = 250 };
     private readonly System.Windows.Forms.Timer ringTimer = new();
     /// The server pushes nothing for a cancelled meeting or a removed guest: while a card shows, its ring is looked up.
     private readonly System.Windows.Forms.Timer ringCheck = new() { Interval = 4000 };
@@ -17,6 +19,7 @@ public sealed partial class NotifierApp
     private void InitRings()
     {
         ringTimer.Tick += (_, _) => EndRing(missed: true);
+        soundBeat.Tick += (_, _) => { if (ringTone is { } tone) ringSounding?.Beat(tone.Playing, tone.Failed, Environment.TickCount64); };
         ringCheck.Tick += (_, _) => { if (ringFeed is { } feed) _ = feed.RefreshAsync(); };
         popups.Absorb = n => ringGate.Absorb(n, n.EventType, n.TargetUrl, n.TargetKey, DateTime.UtcNow);
     }
@@ -50,6 +53,8 @@ public sealed partial class NotifierApp
         var old = ringFeed;
         ringFeed = null;
         if (old is not null) _ = old.DisposeAsync().AsTask();
+        // Signing out or switching accounts: nothing is reported, the web hears nothing and sounds by itself after 5 s.
+        ringSounding = null;
         CloseRingCard();
         ringGate.Clear();
     }
@@ -71,10 +76,12 @@ public sealed partial class NotifierApp
         Log.Info("ring", "meeting ring");
         var window = new MeetingRingWindow(ring, state.HideContent == true);
         window.Answered += action => Post(() => _ = AnswerRingAsync(window, action));
-        window.FormClosed += (_, _) => { if (ReferenceEquals(ringWindow, window)) EndRing(missed: false); };
+        window.FormClosed += (_, _) => { if (ReferenceEquals(ringWindow, window)) EndRing(missed: false, RingSounding.Dismissed); };
         ringWindow = window;
         window.Show();
         ringTone = Sounds.Loop("ringtone", settings.Effective(DateTime.UtcNow));
+        ringSounding = new RingSounding(Reporter(ring.RingId));
+        soundBeat.Start();
         ringTimer.Interval = Math.Max(1, (int)left.TotalMilliseconds);
         ringTimer.Start();
         ringEndsAt = Environment.TickCount64 + ringTimer.Interval;
@@ -95,7 +102,7 @@ public sealed partial class NotifierApp
     private async Task AnswerRingAsync(MeetingRingWindow window, string action)
     {
         if (!ReferenceEquals(ringWindow, window) || ringGate.Current is not { } ring) return;
-        EndRing(missed: false);
+        EndRing(missed: false, action == "dismiss" ? RingSounding.Dismissed : RingSounding.Over);
         if (action == "join") OpenIPop(MeetingRing.JoinPath(ring.MeetingId));
         if (action is not ("join" or "decline")) return;
         try
@@ -109,17 +116,29 @@ public sealed partial class NotifierApp
         Post(() => tray.ShowBalloonTip(4000, "iPop", "Your decline wasn't sent. Open the meeting in iPop to answer.", ToolTipIcon.Warning));
     }
 
-    private void EndRing(bool missed)
+    /// "I am sounding this ring" (RingSounding), as this PC's device.
+    private Func<bool, string?, Task<int>> Reporter(Guid ringId) => async (sounding, reason) =>
+    {
+        if (api.Session?.DeviceKey is not { } deviceKey) return 0;
+        using var res = await api.SendAsync(HttpMethod.Post, $"api/meeting-rooms/rings/{ringId}/sounding",
+            sounding ? new { deviceKey, sounding } : (object)new { deviceKey, sounding, reason });
+        return (int)res.StatusCode;
+    };
+
+    private void EndRing(bool missed, string reason = RingSounding.Over)
     {
         var back = ringGate.End(missed, DateTime.UtcNow);
-        CloseRingCard();
+        CloseRingCard(reason);
         foreach (var n in back) popups.Restore(n);
     }
 
-    private void CloseRingCard()
+    private void CloseRingCard(string reason = RingSounding.Over)
     {
         ringTimer.Stop();
         ringCheck.Stop();
+        soundBeat.Stop();
+        _ = ringSounding?.Stop(reason);
+        ringSounding = null;
         ringTone?.Dispose();
         ringTone = null;
         var window = ringWindow;
